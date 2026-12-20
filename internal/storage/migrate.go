@@ -14,6 +14,7 @@ type migration struct {
 // version so schema changes stay additive.
 var migrations = []migration{
 	{version: 1, apply: migrateV1},
+	{version: 2, apply: migrateV2},
 }
 
 func migrateV1(tx *sql.Tx) error {
@@ -21,6 +22,21 @@ func migrateV1(tx *sql.Tx) error {
 		CREATE TABLE schema_version (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			version INTEGER NOT NULL
+		)`)
+	return err
+}
+
+func migrateV2(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+		CREATE TABLE cases (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			source TEXT NOT NULL,
+			subject TEXT NOT NULL,
+			severity TEXT NOT NULL,
+			escalation_level INTEGER NOT NULL,
+			next_escalation_at TEXT,
+			started_at TEXT NOT NULL,
+			UNIQUE (source, subject)
 		)`)
 	return err
 }
