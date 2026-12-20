@@ -16,6 +16,7 @@ var migrations = []migration{
 	{version: 1, apply: migrateV1},
 	{version: 2, apply: migrateV2},
 	{version: 3, apply: migrateV3},
+	{version: 4, apply: migrateV4},
 }
 
 func migrateV1(tx *sql.Tx) error {
@@ -60,6 +61,37 @@ func migrateV3(tx *sql.Tx) error {
 			payload TEXT NOT NULL
 		)`)
 	return err
+}
+
+func migrateV4(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE topic_configuration (
+			topic TEXT PRIMARY KEY,
+			configuration TEXT NOT NULL,
+			escalations TEXT NOT NULL,
+			ack_limits TEXT NOT NULL
+		)`,
+		`CREATE TABLE mute_schedules (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			topic TEXT NOT NULL,
+			target TEXT NOT NULL,
+			schedule TEXT NOT NULL
+		)`,
+		`CREATE TABLE routing_rules (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			rule TEXT NOT NULL
+		)`,
+		`CREATE TABLE targets (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			definition TEXT NOT NULL
+		)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) migrateOnLaunch() error {

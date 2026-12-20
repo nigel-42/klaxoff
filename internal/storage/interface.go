@@ -29,6 +29,30 @@ type Storage interface {
 	UpdateOutboxNextAttempt(outboxID int64, nextAttemptAt time.Time) error
 	RemoveOutboxEntriesForCase(caseID int64) error
 	ListDueOutboxEntries(now time.Time) ([]OutboxEntry, error)
+
+	GetTopicConfig(topic string) (*TopicConfig, error)
+	SaveTopicConfig(cfg TopicConfig) error
+	ListTopics() ([]string, error)
+	AddTopic(cfg TopicConfig) error
+	DeleteTopic(topic string) error
+	EditTopicEscalation(topic, severity, definition string) error
+	EditTopicAckLimits(topic, ackLimits string) error
+
+	ListMuteSchedules() ([]MuteSchedule, error)
+	SaveMuteSchedule(schedule MuteSchedule) error
+	AddMuteSchedule(schedule MuteSchedule) (*MuteSchedule, error)
+	DeleteMuteSchedule(id int64) error
+
+	ListRoutingRules() ([]RoutingRule, error)
+	SaveRoutingRules(rules []RoutingRule) error
+	AddRoutingRule(rule RoutingRule) (*RoutingRule, error)
+	DeleteRoutingRule(id int64) error
+
+	GetTarget(id int64) (*Target, error)
+	ListTargets() ([]Target, error)
+	SaveTarget(target Target) error
+	CreateTarget(target Target) (*Target, error)
+	DeleteTarget(id int64) error
 }
 
 // Case is an open stored case. History of resolved cases lives in the logs.
@@ -63,4 +87,34 @@ type OutboxEntry struct {
 	CaseID        *int64
 	NextAttemptAt time.Time
 	Payload       string
+}
+
+// TopicConfig is the full stored definition for one dotted topic name.
+// Escalations are keyed by severity. The nested JSON shapes stay open until
+// the full schema is designed.
+type TopicConfig struct {
+	Topic         string
+	Configuration string
+	Escalations   map[string]string
+	AckLimits     string
+}
+
+// MuteSchedule is a mute for one topic and target.
+type MuteSchedule struct {
+	ID       int64
+	Topic    string
+	Target   string
+	Schedule string
+}
+
+// RoutingRule is one stored routing rule.
+type RoutingRule struct {
+	ID   int64
+	Rule string
+}
+
+// Target is one recipient and channel target.
+type Target struct {
+	ID         int64
+	Definition string
 }
