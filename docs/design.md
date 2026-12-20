@@ -163,7 +163,7 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 ### Storage
 
 - SQLite is the store.
-- SQLite is kept behind a Go interface so it could move to Postgres later.
+- SQLite is kept behind a Go interface so the store stays database-agnostic.
 - Settings specific to each plugin are stored as JSON blobs that the plugin validates.
 - The active incidents table holds one open incident per source and subject. Resolving removes the incident from that table.
 - Each topic and subtopic stores its own full configuration definition.
