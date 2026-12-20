@@ -24,7 +24,10 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 
 - Format: YAML.
 - The config file holds only core settings: enabled influent and effluent plugins, ports, server time zone, database path, and log level.
+- Core config keys agreed so far: `influent_plugins` (enabled influent adapters, a list), `effluent_plugins` (enabled effluent channels, a list), `timezone` (server time zone), `database_path` (SQLite file path), and `log_level`.
+- YAML keys use underscores, for example `log_level`.
 - Detailed target, channel, schedule, and escalation configuration lives in SQLite, not in this file.
+- Log retention settings are stored in SQLite, not in the core config file. They are included now. Default prune thresholds are about 30 days and about 1 MB.
 
 ### Finding the config file
 
@@ -32,17 +35,24 @@ In order: the `--config` flag, then the `KLAXOFF_CONFIG` environment variable, t
 
 ### Overrides
 
-Settings are loaded from the config file, then overridden by environment variables, then overridden by runtime flags. Flags win.
+Config resolution order is: built-in default values, then the config file, then environment variables, then runtime flags. Later layers override earlier ones. Defaults are defined only for some config fields.
 
-Other environment variables use the `KLAXOFF_` prefix, for example `KLAXOFF_LOG_LEVEL`.
+Environment variable names use the `KLAXOFF_` prefix plus the config key in uppercase, for example `log_level` is `KLAXOFF_LOG_LEVEL`.
+
+Most or all YAML keys have a matching runtime flag. Flag names use the key with hyphens, for example `--log-level`.
 
 ### Startup and shutdown
 
-`main` loads and validates config, sets up logging, and later wires up storage and the enabled plugins. It shuts down cleanly on SIGTERM.
+`main` loads and validates config, sets up logging, and later wires up storage and the enabled plugins.
+
+A missing config file is not by itself a reason to exit. After resolving defaults, then file, then environment variables, then flags, Klaxoff checks that the required settings are present. If they are not, it writes an error and exits.
+
+SIGINT and SIGTERM are handled the same way, with one clean shutdown.
 
 ### Logging
 
 - Operational logging uses the standard library `log/slog`.
+- slog uses the text format. This can be changed later.
 - Some records are stored in the database: incoming messages, delivery results, and user acks and resolves. These are pruned periodically, as described in [docs/design.md](../design.md).
 - Other backend logs, such as startup, config problems, plugin errors, and debug output, go to slog and stay in the container logs.
 
@@ -51,11 +61,7 @@ Other environment variables use the `KLAXOFF_` prefix, for example `KLAXOFF_LOG_
 These items are needed for the skeleton and are still undecided.
 
 - Which YAML library to use.
-- Default values for config settings.
-- Runtime flag names beyond `--config`.
-- The YAML keys and structure for the core settings.
-- How environment variable names map to config settings, beyond the `KLAXOFF_` prefix and the `KLAXOFF_LOG_LEVEL` example.
-- Whether Klaxoff starts when the config file is missing.
 - The Go version for the module.
-- slog output format.
-- Whether SIGINT is handled the same way as SIGTERM.
+- The HTTP port config key. The design says ports are core config, but the key was not confirmed.
+- Which fields are required versus defaulted, besides defaults existing for some fields and the retention prune defaults of about 30 days and about 1 MB.
+- The exact retention key names.
