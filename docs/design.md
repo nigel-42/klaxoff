@@ -150,9 +150,7 @@ Targets to add soon after:
 
 Targets are mostly people and devices. The modular design should be able to reach anything.
 
-SMTP is the first effluent channel to build, because it is easy to test end to end.
-
-Writing notifications to slog would be an excellent debug / proof-of-concept effluent channel, and quicker than SMTP to get out the door for the alpha version.
+The slog effluent channel, which writes notifications as log messages, is the first effluent channel to build, before SMTP. It is a debug and proof-of-concept channel, and quicker than SMTP for the alpha version.
 
 Each send is recorded as a delivery record. See [Internal message](#internal-message) and [Logs and history](#logs-and-history).
 
@@ -176,8 +174,9 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 Static settings live in a config file. These include:
 
 - enabled plugins
-- ports
 - server time zone
+
+Settings such as the HTTP port belong to the influent plugin, not the core config.
 
 The following live in SQLite, so a future GUI or config API project can edit them:
 
