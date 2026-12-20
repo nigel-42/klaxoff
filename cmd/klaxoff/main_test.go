@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 func TestRunMissingRequiredSettingWritesError(t *testing.T) {
@@ -103,6 +106,58 @@ func TestSIGTERMCleanShutdown(t *testing.T) {
 	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
+func TestStartupCreatesAndMigratesDatabase(t *testing.T) {
+	bin := buildKlaxoff(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "klaxoff.db")
+	proc := startKlaxoffInDir(t, bin, dir, []string{
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+		"--database-path", dbPath,
+	}, withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("startup did not create database: %v", err)
+	}
+	proc.stopWithSignal(t, syscall.SIGTERM)
+}
+
+func TestStartupFailsWhenSchemaValidationFails(t *testing.T) {
+	bin := buildKlaxoff(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "klaxoff.db")
+
+	proc := startKlaxoffInDir(t, bin, dir, []string{
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+		"--database-path", dbPath,
+	}, withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE unexpected (id INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(bin, "--influent-plugins", "http", "--effluent-plugins", "slog", "--database-path", dbPath)
+	cmd.Dir = dir
+	cmd.Env = withoutKlaxoffEnv(os.Environ())
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected startup to fail, output=%q", out)
+	}
+	if !strings.Contains(string(out), "schema validation failed") {
+		t.Fatalf("output = %q, want schema validation failed", out)
+	}
+}
+
 func TestFailedValidationDoesNotWaitForSignal(t *testing.T) {
 	bin := buildKlaxoff(t)
 	cmd := exec.Command(bin)
@@ -166,9 +221,14 @@ func buildKlaxoff(t *testing.T) string {
 
 func startKlaxoff(t *testing.T, bin string, args []string, env []string) *runningProc {
 	t.Helper()
+	return startKlaxoffInDir(t, bin, t.TempDir(), args, env)
+}
+
+func startKlaxoffInDir(t *testing.T, bin, dir string, args []string, env []string) *runningProc {
+	t.Helper()
 	output := &syncBuffer{}
 	cmd := exec.Command(bin, args...)
-	cmd.Dir = t.TempDir()
+	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdout = output
 	cmd.Stderr = output

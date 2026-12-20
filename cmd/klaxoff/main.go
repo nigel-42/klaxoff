@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/nigel-42/klaxoff/internal/config"
+	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
 func main() {
@@ -36,6 +37,14 @@ func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer)
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
 	logger.Info("klaxoff starting")
+
+	store, err := storage.Open(cfg.DatabasePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
+		logger.Error("storage startup failed", "err", err)
+		return 1
+	}
+	defer store.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

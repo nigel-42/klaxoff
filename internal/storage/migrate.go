@@ -1,0 +1,101 @@
+package storage
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+type migration struct {
+	version int
+	apply   func(tx *sql.Tx) error
+}
+
+// migrations is ordered by version. Each later storage step appends the next
+// version so schema changes stay additive.
+var migrations = []migration{
+	{version: 1, apply: migrateV1},
+}
+
+func migrateV1(tx *sql.Tx) error {
+	_, err := tx.Exec(`
+		CREATE TABLE schema_version (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			version INTEGER NOT NULL
+		)`)
+	return err
+}
+
+func (s *Store) migrateOnLaunch() error {
+	version, err := s.SchemaVersion()
+	if err != nil {
+		return fmt.Errorf("schema validation failed: %w", err)
+	}
+	if err := s.ValidateSchema(); err != nil {
+		return fmt.Errorf("schema validation failed: %w", err)
+	}
+	if version == CurrentSchemaVersion {
+		return nil
+	}
+	if err := s.AttemptMigration(); err != nil {
+		return fmt.Errorf("schema migration failed: %w", err)
+	}
+	if err := s.ValidateSchema(); err != nil {
+		return fmt.Errorf("schema validation failed: %w", err)
+	}
+	got, err := s.SchemaVersion()
+	if err != nil {
+		return fmt.Errorf("schema validation failed: %w", err)
+	}
+	if got != CurrentSchemaVersion {
+		return fmt.Errorf("schema migration failed: reached version %d, want %d", got, CurrentSchemaVersion)
+	}
+	return nil
+}
+
+// AttemptMigration applies pending migrations in order and records the schema
+// version after each successful step.
+func (s *Store) AttemptMigration() error {
+	version, err := s.SchemaVersion()
+	if err != nil {
+		return err
+	}
+	if version > CurrentSchemaVersion {
+		return fmt.Errorf("database schema version %d is newer than this build (%d)", version, CurrentSchemaVersion)
+	}
+
+	for _, m := range migrations {
+		if m.version <= version {
+			continue
+		}
+		if m.version != version+1 {
+			return fmt.Errorf("missing migration from version %d to %d", version, m.version)
+		}
+		if err := applyMigration(s.db, m); err != nil {
+			return err
+		}
+		version = m.version
+	}
+	if version != CurrentSchemaVersion {
+		return fmt.Errorf("no migration path from version %d to %d", version, CurrentSchemaVersion)
+	}
+	return nil
+}
+
+func applyMigration(db *sql.DB, m migration) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("migration to version %d: %w", m.version, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := m.apply(tx); err != nil {
+		return fmt.Errorf("migration to version %d: %w", m.version, err)
+	}
+	if err := recordSchemaVersion(tx, m.version); err != nil {
+		return fmt.Errorf("migration to version %d: %w", m.version, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("migration to version %d: %w", m.version, err)
+	}
+	return nil
+}
