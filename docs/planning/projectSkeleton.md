@@ -15,6 +15,7 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 ### Module and file structure
 
 - Module path: `github.com/nigel-42/klaxoff`
+- Go version: 1.27.
 - `cmd/klaxoff/main.go` is the entry point. `cmd/` holds programs. `klaxoff/` names the one program built. A later second program would get its own folder under `cmd/`.
 - `main` stays thin: it reads config, wires packages together, and handles startup and shutdown.
 - `internal/` holds the real code, in packages for config, core, storage, influent, and effluent. The `internal/` rule stops other modules from importing them. Packages inside Klaxoff can still import them.
@@ -23,11 +24,18 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 ### Config file
 
 - Format: YAML.
-- The config file holds only core settings: enabled influent and effluent plugins, ports, server time zone, database path, and log level.
-- Core config keys agreed so far: `influent_plugins` (enabled influent adapters, a list), `effluent_plugins` (enabled effluent channels, a list), `timezone` (server time zone), `database_path` (SQLite file path), and `log_level`.
+- YAML library: `go.yaml.in/yaml/v4`.
+- The config file holds only core settings: enabled influent and effluent plugins, server time zone, database path, and log level.
+- Core config keys:
+  - `influent_plugins`: enabled influent adapters, a list. Required, no default. Defaults may be added later, once there are basic proof-of-concept influent modules.
+  - `effluent_plugins`: enabled effluent channels, a list. Required, no default. Defaults may be added later, once there are basic proof-of-concept effluent modules.
+  - `timezone`: server time zone. Required, and has a default.
+  - `database_path`: SQLite file path. Required, and has a default.
+  - `log_level`: required, and has a default.
+- The HTTP port is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. How influent plugin config is handled and parsed is still to be decided, and that question is noted on the HTTP influent planning issue (#7).
 - YAML keys use underscores, for example `log_level`.
 - Detailed target, channel, schedule, and escalation configuration lives in SQLite, not in this file.
-- Log retention settings are stored in SQLite, not in the core config file. They are included now. Default prune thresholds are about 30 days and about 1 MB.
+- Log retention settings are stored in SQLite, not in the core config file. The retention setting names are `message_log_max_days` and `message_log_max_size`, which the owner wrote as `KLAXOFF_MESSAGE_LOG_MAX_DAYS` and `KLAXOFF_MESSAGE_LOG_MAX_SIZE`. They are included now. Default prune thresholds are about 30 days and about 1 MB.
 
 ### Finding the config file
 
@@ -60,8 +68,4 @@ SIGINT and SIGTERM are handled the same way, with one clean shutdown.
 
 These items are needed for the skeleton and are still undecided.
 
-- Which YAML library to use.
-- The Go version for the module.
-- The HTTP port config key. The design says ports are core config, but the key was not confirmed.
-- Which fields are required versus defaulted, besides defaults existing for some fields and the retention prune defaults of about 30 days and about 1 MB.
-- The exact retention key names.
+- The actual default values of `timezone`, `database_path`, and `log_level`.
