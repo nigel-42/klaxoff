@@ -42,56 +42,81 @@ Adapters can run side by side, each with its own handling for its source.
 
 ### Internal message
 
-The internal message carries:
+The internal schema aligns with CloudEvents naming where reasonable. CloudEvents is not used in the first version, but a later CloudEvents input adapter should mostly pass fields through.
 
-- topic
-- severity
-- source
-- title
-- body
-- timestamps
-- a correlation key
-- a boolean severity-decrease flag
+Incoming messages are either notifications or user actions. User actions are kept separate from notifications because they come from recipients and carry different fields.
 
-Every incoming message carries a correlation key. Incoming messages also have kinds, described in [Incoming message kinds](#incoming-message-kinds).
+#### Notification
 
-The outgoing structure will likely depend on the channel.
+A notification has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve.
 
-The exact internal message schema is not yet decided. See [Open questions](#open-questions).
+- `id`: unique message ID, for diagnostics and logs. In CloudEvents, source + id identifies an event.
+- `source`: who sent it, and part of the correlation match. CloudEvents source is a URI reference, so URI-style names are preferred.
+- `type`: the message kind. Values are `klaxoff.notify`, `klaxoff.resolve`, `klaxoff.ack`, and `klaxoff.userresolve`. CloudEvents recommends a reverse-DNS prefix, which can be adopted later.
+- `subject`: the correlation key, a stable string chosen by the source. Matching uses source + subject.
+- `time`: when the source says it happened (`occurred_at`).
+- `topic`: extension attribute, a dotted path such as `wife.chores`.
+- `severity`: extension attribute, required for notify.
+- `severitydecrease`: extension attribute, boolean, defaults to false.
+- `data`: holds `title`, `body`, and an optional map of extra fields that output channels can use.
+- `received_at`: set by Klaxoff when the message arrives, not sent by the source.
+
+#### User action
+
+A user action has type `klaxoff.ack` or `klaxoff.userresolve`.
+
+- `id`, `source`, `type`, `time`, and `received_at`.
+- The incident, identified by `source` + `subject`, or by an incident ID that Klaxoff included in the notification.
+- `target`: the recipient and channel the ack applies to, since an ack mutes one target.
+- `actor`: who took the action, if known.
+
+#### CloudEvents mapping
+
+`id`, `source`, `type`, `subject`, and `time` are built-in CloudEvents attributes. `specversion`, `datacontenttype`, and `dataschema` are CloudEvents plumbing handled by a future CloudEvents adapter. `topic`, `severity`, `severitydecrease`, `target`, and `actor` would be extension attributes. Extension names use lowercase letters and digits only. A target made of two parts may be stored as one string or in `data`.
+
+#### Delivery record
+
+A delivery record is the outgoing log of a send. It holds the incident, the target, the escalation level, the time, and the result (`sent`, `failed`, or dropped by a mute), plus a delivery receipt when the channel provides one. Delivery records are internal logs and do not need to follow CloudEvents.
+
+The outgoing channel structure will likely depend on the channel.
 
 ### Incoming message kinds
 
-`notify` is a normal alert or reminder. If no incident is open for its source and correlation key, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat, and the existing incident and its escalation continue.
+`klaxoff.notify` is a normal alert or reminder. If no incident is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat, and the existing incident and its escalation continue.
 
-Source `resolve` says the condition has cleared, which matters for system status. It closes the open incident with the same source and key. A resolve with no matching open incident is recorded and ignored.
+`klaxoff.resolve` is a source resolve. It says the condition has cleared, which matters for system status. It closes the open incident with the same source and subject. A resolve with no matching open incident is recorded and ignored.
 
-User `ack` and `resolve` actions act on an incident. A user resolve closes the incident. For example, a user may resolve a critical incident that has since dropped to warning, and a later report opens a new incident.
+`klaxoff.ack` and `klaxoff.userresolve` are user actions on an incident. A user resolve closes the incident. For example, a user may resolve a critical incident that has since dropped to warning, and a later report opens a new incident.
 
 Most notifications are one-time, or are cleared by a user ack or resolve. System status needs clearing from the source.
 
 ### Correlation keys
 
-The influent source chooses the key. It is a plain, stable string, not a hash of the subject, because subject text can change while the problem stays the same. Example: `hypervisor1/disk6/low-space`.
+The influent source chooses the key, stored as `subject`. It is a plain, stable string, not a hash of the title or body, because that text can change while the problem stays the same. Example: `hypervisor1/disk6/low-space`.
 
-Matching uses source plus key, so different sources cannot collide.
+Matching uses source plus subject, so different sources cannot collide.
 
-The active incidents table holds one open incident per source and key. Resolving removes the incident from the active table. A later message with the same source and key then opens a new incident. Keeping resolved incidents elsewhere as history is a separate choice and does not affect matching. See [Open questions](#open-questions).
+The active incidents table holds one open incident per source and subject. Resolving removes the incident from the active table. A later message with the same source and subject then opens a new incident. History of resolved incidents lives in the input and output logs and does not affect matching. See [Logs and history](#logs-and-history).
 
-Repeats are normal for both system status and reminders, so both should send a key.
+Repeats are normal for both system status and reminders, so both should send a subject.
 
 The correlation key only identifies the incident. Routing does not depend on it.
 
 ### Topics
 
-Topics stay coarse, such as `homelab.storage` or `wife.chores`, and are used for routing. Routing is based on severity, with hierarchical topics that inherit configuration and allow overrides, but topics are not very granular.
+Topics are dotted hierarchies, such as `wife.chores.kitchen`. They stay coarse and are used for routing. Routing is based on severity. Topics are not very granular.
 
-The details of topic hierarchy, inheritance, and overrides are still open. See [Open questions](#open-questions).
+Each topic and subtopic stores its own full configuration definition. Klaxoff reads a topic's full config directly and does not compute inheritance at runtime.
+
+Future UIs will offer inheritance and overrides as a convenience: settings on `wife` become defaults for subtopics, sub-subtopics take defaults from one level up, and any level can override. The UI writes out the full config for each topic. Changing a parent in the UI does not reach children unless the UI copies the change down.
+
+Topic configuration includes routing targets, escalation policies, mute schedules, and ack limits.
 
 ### Severity changes
 
 An unflagged repeat can only raise an incident's severity. A repeat at the same or a lower severity leaves the incident unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
 
-Incoming messages have a boolean severity-decrease flag. A source sets it when it believes an active incident has improved. A flagged message lowers the severity only if its severity is actually lower than the incident's current severity. If no incident is open for that key, the message opens one at its own severity.
+Incoming messages have a boolean `severitydecrease` flag, which defaults to false. A source sets it when it believes an active incident has improved. A flagged message lowers the severity only if its severity is actually lower than the incident's current severity. If no incident is open for that subject, the message opens one at its own severity.
 
 When severity changes, the incident's start timestamp stays the same. The incident moves to the curve for the new severity and is positioned by the time elapsed since the start, so it is the same distance along the new curve.
 
@@ -99,6 +124,7 @@ If the elapsed time is past the end of the new curve, the incident goes to that 
 
 ### Standards
 
+- The internal schema aligns with CloudEvents naming where reasonable. CloudEvents is not used in the first version.
 - CloudEvents is a candidate envelope for later input adapters. Custom message sources will likely use CloudEvents.
 - The Prometheus Alertmanager webhook format could be translated by an input plugin.
 
@@ -120,6 +146,8 @@ Targets to add soon after:
 
 Targets are mostly people and devices. The modular design should be able to reach anything.
 
+Each send is recorded as a delivery record. See [Internal message](#internal-message) and [Logs and history](#logs-and-history).
+
 ### Plugin loading
 
 Plugins are compiled into the binary and registered at startup behind small Go interfaces. That keeps images pure Go. Input adapters use the same approach: every adapter implements one Go interface.
@@ -131,7 +159,8 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 - SQLite is the store.
 - SQLite is kept behind a Go interface so it could move to Postgres later.
 - Settings specific to each plugin are stored as JSON blobs that the plugin validates.
-- The active incidents table holds one open incident per source and correlation key. Resolving removes the incident from that table.
+- The active incidents table holds one open incident per source and subject. Resolving removes the incident from that table.
+- Each topic and subtopic stores its own full configuration definition.
 
 ### Configuration
 
@@ -147,6 +176,10 @@ The following live in SQLite, so a future GUI or config API project can edit the
 - recipient and channel targets
 - mute schedules
 - escalation policies
+- ack limits
+- topic configuration, stored in full on each topic and subtopic
+
+Retention for input and output logs is a setting.
 
 ### Reliability
 
@@ -154,6 +187,16 @@ The core saves each message durably, then tells the adapter it is safe to acknow
 
 - An HTTP adapter responds after the save.
 - An SQS adapter deletes the queue message after the save.
+
+### Logs and history
+
+Klaxoff records all inputs and all outputs. Outputs are delivery records.
+
+Records are pruned periodically so the logs do not grow without bound. Retention is a setting, and pruning runs on a schedule inside the core.
+
+These logs are diagnostic in the current design and do not drive incident matching, so pruning does not affect escalation.
+
+History of resolved incidents lives in these input and output logs.
 
 ### Escalation
 
@@ -163,17 +206,17 @@ Each escalating message is an incident with a current level, a next-escalation t
 
 A scheduler advances levels over time, following curves that depend on severity, and routes the message again at each level. Position on a curve is based on elapsed time since the incident start.
 
-A `notify` opens an incident when none is open for that source and correlation key. Repeats continue the existing incident and its escalation. Source `resolve` and user `resolve` close the incident.
+A `klaxoff.notify` opens an incident when none is open for that source and subject. Repeats continue the existing incident and its escalation. Source `klaxoff.resolve` and user `klaxoff.userresolve` close the incident.
 
 Recipients acknowledge or resolve incidents through influent plugins, such as a callback link or a chat bot reply.
 
-Acknowledgements and resolution confirmation are required. Delivery receipts are nice to have for channels that support them. Logging is wanted.
+Acknowledgements and resolution confirmation are required. Delivery receipts are nice to have for channels that support them. Logging is wanted, and is covered by the input and output logs.
 
 ### Acknowledgements
 
-An ack is a temporary mute for one target. Its limits depend on severity and escalation level. These examples are theoretical: a water reminder can be acked for 24 hours at any severity or level, while a core infrastructure alert can be acked for 1 hour during its first 4 escalation levels and after that can only be resolved.
+An ack is a temporary mute for one target. Its limits depend on severity and escalation level, and those limits are part of topic configuration. These examples are theoretical: a water reminder can be acked for 24 hours at any severity or level, while a core infrastructure alert can be acked for 1 hour during its first 4 escalation levels and after that can only be resolved.
 
-While muted, the escalation clock keeps running, because position is based on elapsed time since the start. When the mute ends, escalation continues from the level the incident has reached by then.
+A user ack names the target it applies to. While muted, the escalation clock keeps running, because position is based on elapsed time since the start. When the mute ends, escalation continues from the level the incident has reached by then.
 
 ### Muting
 
@@ -189,8 +232,4 @@ An ack is a separate, temporary mute for one target. See [Acknowledgements](#ack
 
 ## Open questions
 
-These items are still undecided.
-
-- The exact internal message schema.
-- Whether resolved incidents are kept as history.
-- Topics are hierarchical, with inheritance and overrides, but the details of that model are still open.
+No architecture questions from the decisions recorded so far remain open.
