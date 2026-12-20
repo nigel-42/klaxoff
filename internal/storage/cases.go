@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const timeLayout = time.RFC3339Nano
+const timeLayout = "2006-01-02T15:04:05.000000000Z"
 
 // FindOpenCase looks up the open case for a source and subject.
 // A missing case returns (nil, nil).
@@ -69,14 +69,32 @@ func (s *Store) UpdateEscalationState(id int64, state EscalationState) error {
 	return requireAffected(res, "update escalation state", id)
 }
 
-// RemoveCase deletes an open case when it is resolved. Scheduled messages and
-// outbox entries for the case are removed in the same step once those tables exist.
+// RemoveCase deletes an open case when it is resolved, along with its
+// scheduled messages and outbox entries.
 func (s *Store) RemoveCase(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM cases WHERE id = ?`, id)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("remove case: %w", err)
 	}
-	return requireAffected(res, "remove case", id)
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, id); err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM outbox WHERE case_id = ?`, id); err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	res, err := tx.Exec(`DELETE FROM cases WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	if err := requireAffected(res, "remove case", id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	return nil
 }
 
 // ListOpenCases returns every open case, for recovery after a restart.

@@ -7,7 +7,7 @@ import (
 )
 
 // CurrentSchemaVersion is the schema version this build migrates to.
-const CurrentSchemaVersion = 2
+const CurrentSchemaVersion = 3
 
 type tableSchema struct {
 	name    string
@@ -26,6 +26,19 @@ var expectedSchema = map[int][]tableSchema{
 		{name: "cases", columns: []string{
 			"id", "source", "subject", "severity",
 			"escalation_level", "next_escalation_at", "started_at",
+		}},
+	},
+	3: {
+		{name: "schema_version", columns: []string{"id", "version"}},
+		{name: "cases", columns: []string{
+			"id", "source", "subject", "severity",
+			"escalation_level", "next_escalation_at", "started_at",
+		}},
+		{name: "scheduled_messages", columns: []string{
+			"id", "case_id", "due_at", "payload",
+		}},
+		{name: "outbox", columns: []string{
+			"id", "case_id", "next_attempt_at", "payload",
 		}},
 	},
 }

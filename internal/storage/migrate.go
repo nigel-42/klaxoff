@@ -15,6 +15,7 @@ type migration struct {
 var migrations = []migration{
 	{version: 1, apply: migrateV1},
 	{version: 2, apply: migrateV2},
+	{version: 3, apply: migrateV3},
 }
 
 func migrateV1(tx *sql.Tx) error {
@@ -37,6 +38,26 @@ func migrateV2(tx *sql.Tx) error {
 			next_escalation_at TEXT,
 			started_at TEXT NOT NULL,
 			UNIQUE (source, subject)
+		)`)
+	return err
+}
+
+func migrateV3(tx *sql.Tx) error {
+	if _, err := tx.Exec(`
+		CREATE TABLE scheduled_messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			case_id INTEGER REFERENCES cases(id),
+			due_at TEXT NOT NULL,
+			payload TEXT NOT NULL
+		)`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`
+		CREATE TABLE outbox (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			case_id INTEGER REFERENCES cases(id),
+			next_attempt_at TEXT NOT NULL,
+			payload TEXT NOT NULL
 		)`)
 	return err
 }
