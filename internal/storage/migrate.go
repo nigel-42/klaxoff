@@ -17,6 +17,7 @@ var migrations = []migration{
 	{version: 2, apply: migrateV2},
 	{version: 3, apply: migrateV3},
 	{version: 4, apply: migrateV4},
+	{version: 5, apply: migrateV5},
 }
 
 func migrateV1(tx *sql.Tx) error {
@@ -84,6 +85,31 @@ func migrateV4(tx *sql.Tx) error {
 		`CREATE TABLE targets (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			definition TEXT NOT NULL
+		)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateV5(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE influent_channels (
+			name TEXT PRIMARY KEY,
+			settings TEXT NOT NULL,
+			blob_version INTEGER NOT NULL
+		)`,
+		`CREATE TABLE effluent_channels (
+			name TEXT PRIMARY KEY,
+			settings TEXT NOT NULL,
+			blob_version INTEGER NOT NULL
+		)`,
+		`CREATE TABLE settings (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
 		)`,
 	}
 	for _, stmt := range stmts {

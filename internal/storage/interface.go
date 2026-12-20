@@ -53,6 +53,15 @@ type Storage interface {
 	SaveTarget(target Target) error
 	CreateTarget(target Target) (*Target, error)
 	DeleteTarget(id int64) error
+
+	GetInfluentChannel(name string) (*ChannelConfig, error)
+	SetInfluentChannel(cfg ChannelConfig) error
+	GetEffluentChannel(name string) (*ChannelConfig, error)
+	SaveEffluentChannel(cfg ChannelConfig) error
+	ListEffluentChannels() ([]ChannelConfig, error)
+
+	GetRetentionSettings() (RetentionSettings, error)
+	SaveRetentionSettings(settings RetentionSettings) error
 }
 
 // Case is an open stored case. History of resolved cases lives in the logs.
@@ -118,3 +127,24 @@ type Target struct {
 	ID         int64
 	Definition string
 }
+
+// ChannelConfig is a plugin settings blob and its version. Storage saves the
+// blob as given; the core asks the plugin to validate before calling save.
+type ChannelConfig struct {
+	Name        string
+	Settings    string
+	BlobVersion int
+}
+
+// RetentionSettings are the log prune thresholds. Defaults are 30 days and 1 MiB.
+type RetentionSettings struct {
+	MessageLogMaxDays int
+	MessageLogMaxSize int64
+}
+
+const (
+	DefaultMessageLogMaxDays = 30
+	DefaultMessageLogMaxSize = 1 << 20
+	settingMessageLogMaxDays = "message_log_max_days"
+	settingMessageLogMaxSize = "message_log_max_size"
+)
