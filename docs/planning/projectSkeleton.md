@@ -34,6 +34,7 @@ Core config fields used at this time:
 - `timezone`: server time zone
 - `database_path`: SQLite file path
 - `log_level`: operational log level
+- Config file path: the path of the config file to load. This is not a field inside the config file.
 
 | Human name | Required | Default | Config file field | Environment variable | Launch flag |
 | --- | --- | --- | --- | --- | --- |
@@ -42,6 +43,7 @@ Core config fields used at this time:
 | Time zone | yes | UTC | timezone | KLAXOFF_TIMEZONE | --timezone |
 | Database path | yes | ./klaxoff.db | database_path | KLAXOFF_DATABASE_PATH | --database-path |
 | Log level | yes | error | log_level | KLAXOFF_LOG_LEVEL | --log-level |
+| Config file path | no | ./klaxoff.yaml | none | KLAXOFF_CONFIG | --config |
 
 Defaults for `influent_plugins` and `effluent_plugins` may be added later, once there are basic proof-of-concept influent and effluent modules.
 
