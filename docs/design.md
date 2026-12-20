@@ -44,11 +44,11 @@ Adapters can run side by side, each with its own handling for its source.
 
 The internal schema aligns with CloudEvents naming where reasonable. CloudEvents is not used in the first version, but a later CloudEvents input adapter should mostly pass fields through.
 
-Incoming messages are either notifications or user actions. User actions are kept separate from notifications because they come from recipients and carry different fields.
+Incoming messages are either notices or user actions. User actions are kept separate from notices because they come from recipients and carry different fields.
 
-#### Notification
+#### Notice
 
-A notification has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve.
+A notice has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve.
 
 - `id`: unique message ID, for diagnostics and logs. In CloudEvents, source + id identifies an event.
 - `source`: who sent it, and part of the correlation match. CloudEvents source is a URI reference, so URI-style names are preferred.
@@ -66,7 +66,7 @@ A notification has type `klaxoff.notify`, or `klaxoff.resolve` for a source reso
 A user action has type `klaxoff.ack` or `klaxoff.userresolve`.
 
 - `id`, `source`, `type`, `time`, and `received_at`.
-- The incident, identified by `source` + `subject`, or by an incident ID that Klaxoff included in the notification.
+- The case, identified by `source` + `subject`, or by a case ID that Klaxoff included in the notice.
 - `target`: the recipient and channel the ack applies to, since an ack mutes one target.
 - `actor`: who took the action, if known.
 
@@ -76,19 +76,19 @@ A user action has type `klaxoff.ack` or `klaxoff.userresolve`.
 
 #### Delivery record
 
-A delivery record is the outgoing log of a send. It holds the incident, the target, the escalation level, the time, and the result (`sent`, `failed`, or dropped by a mute), plus a delivery receipt when the channel provides one. Delivery records are internal logs and do not need to follow CloudEvents.
+A delivery record is the outgoing log of a send. It holds the case, the target, the escalation level, the time, and the result (`sent`, `failed`, or dropped by a mute), plus a delivery receipt when the channel provides one. Delivery records are internal logs and do not need to follow CloudEvents.
 
 The outgoing channel structure will likely depend on the channel.
 
 ### Incoming message kinds
 
-`klaxoff.notify` is a normal alert or reminder. If no incident is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat, and the existing incident and its escalation continue.
+`klaxoff.notify` is a normal alert or reminder. If no case is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat, and the existing case and its escalation continue.
 
-`klaxoff.resolve` is a source resolve. It says the condition has cleared, which matters for system status. It closes the open incident with the same source and subject. A resolve with no matching open incident is recorded and ignored.
+`klaxoff.resolve` is a source resolve. It says the condition has cleared, which matters for system status. It closes the open case with the same source and subject. A resolve with no matching open case is recorded and ignored.
 
-`klaxoff.ack` and `klaxoff.userresolve` are user actions on an incident. A user resolve closes the incident. For example, a user may resolve a critical incident that has since dropped to warning, and a later report opens a new incident.
+`klaxoff.ack` and `klaxoff.userresolve` are user actions on a case. A user resolve closes the case. For example, a user may resolve a critical case that has since dropped to warning, and a later report opens a new case.
 
-Most notifications are one-time, or are cleared by a user ack or resolve. System status needs clearing from the source.
+Most notices are one-time, or are cleared by a user ack or resolve. System status needs clearing from the source.
 
 ### Authentication
 
@@ -100,31 +100,31 @@ The influent source chooses the key, stored as `subject`. It is a plain, stable 
 
 Matching uses source plus subject, so different sources cannot collide.
 
-The active incidents table holds one open incident per source and subject. Resolving removes the incident from the active table. A later message with the same source and subject then opens a new incident. History of resolved incidents lives in the input and output logs and does not affect matching. See [Logs and history](#logs-and-history).
+The cases table holds one open case per source and subject. Lookup of an open case uses source and subject. When a case is resolved, by a user or by the source, the case is removed from the cases table, along with any scheduled messages and outbox entries for that case. A later message with the same source and subject then opens a new case. History of resolved cases lives in the input and output logs and does not affect matching. See [Logs and history](#logs-and-history).
 
 Repeats are normal for both system status and reminders, so both should send a subject.
 
-The correlation key only identifies the incident. Routing does not depend on it.
+The correlation key only identifies the case. Routing does not depend on it.
 
 ### Topics
 
 Topics are dotted hierarchies, such as `wife.chores.kitchen`. They stay coarse and are used for routing. Routing is based on severity. Topics are not very granular.
 
-Each topic and subtopic stores its own full configuration definition. Klaxoff reads a topic's full config directly and does not compute inheritance at runtime.
+Each topic and subtopic stores its own full configuration definition. Topics are stored by full dotted name and do not nest in storage. Klaxoff reads a topic's full config directly and does not compute inheritance at runtime.
 
 Future UIs will offer inheritance and overrides as a convenience: settings on `wife` become defaults for subtopics, sub-subtopics take defaults from one level up, and any level can override. The UI writes out the full config for each topic. Changing a parent in the UI does not reach children unless the UI copies the change down.
 
-Topic configuration includes routing targets, escalation policies, mute schedules, and ack limits.
+Topic configuration includes routing targets, escalation policies, and ack limits. One topic configuration table holds topic configuration, escalation definitions, and ack limits. Escalation definitions are per topic and per severity. Mute schedules stay in their own table, because mute settings are per topic and target.
 
 ### Severity changes
 
-An unflagged repeat can only raise an incident's severity. A repeat at the same or a lower severity leaves the incident unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
+An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
 
-Incoming messages have a boolean `severitydecrease` flag, which defaults to false. A source sets it when it believes an active incident has improved. A flagged message lowers the severity only if its severity is actually lower than the incident's current severity. If no incident is open for that subject, the message opens one at its own severity.
+Incoming messages have a boolean `severitydecrease` flag, which defaults to false. A source sets it when it believes an open case has improved. A flagged message lowers the severity only if its severity is actually lower than the case's current severity. If no case is open for that subject, the message opens one at its own severity.
 
-When severity changes, the incident's start timestamp stays the same. The incident moves to the curve for the new severity and is positioned by the time elapsed since the start, so it is the same distance along the new curve.
+When severity changes, the case's start timestamp stays the same. The case moves to the curve for the new severity and is positioned by the time elapsed since the start, so it is the same distance along the new curve.
 
-If the elapsed time is past the end of the new curve, the incident goes to that curve's final level and notifies right away.
+If the elapsed time is past the end of the new curve, the case goes to that curve's final level and notifies right away.
 
 ### Standards
 
@@ -164,9 +164,18 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 
 - SQLite is the store.
 - SQLite is kept behind a Go interface so the store stays database-agnostic.
-- Settings specific to each plugin are stored as JSON blobs that the plugin validates.
-- The active incidents table holds one open incident per source and subject. Resolving removes the incident from that table.
-- Each topic and subtopic stores its own full configuration definition.
+- Settings specific to each plugin are stored as versioned JSON blobs. Storage exposes the save method. Before calling that save method, the core passes the new blob to the plugin for validation. Storage does not call the plugin. Both influent and effluent plugins validate this way. Because blobs are versioned, a plugin can migrate a stored blob when the plugin is newer than the blob. Storage has no method that asks the plugin to validate or migrate a blob.
+- The storage package handles schema validation and migration. Storage operations include validate-schema and attempt-migration. The database is migrated on launch.
+- The cases table holds one open case per source and subject. Lookup of an open case uses source and subject. When a case is resolved, by a user or by the source, the case is removed from that table, along with any scheduled messages and outbox entries for that case.
+- The scheduled messages table is the durable queue of messages that are due to be sent later. That includes next escalation sends for a case and similar later sends. The message queue lives in the database.
+- The outbox table is adopted. It is different from scheduled messages. It holds messages that have been sent but whose delivery receipt has not been confirmed. Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
+- Receipt failure handling is statically defined for each effluent plugin. For example, a REST API may need exponential backoff, or handling based on the error code. The plugin determines the retry scheduling. Once the next attempt time is determined, the outbox entry is updated with the new timing.
+- A messaging process, or timers, finds scheduled messages that are due. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. Architectures for message polling, including timers versus a polling process, will be discussed later. The database entry is the source of truth.
+- After a send that should happen again later, the next scheduled message is recorded.
+- A scheduled message that belongs to a case has a link to that case, and a due time is an obvious column. The rest of the scheduled-messages schema is work in progress. Full table schemas will be handled later.
+- One-time notices have no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
+- One topic configuration table holds topic configuration, escalation definitions, and ack limits. Each topic and subtopic stores its own full configuration definition. Topics are stored by full dotted name and do not nest in storage. Escalation definitions are per topic and per severity.
+- Mute schedules stay in their own table, because mute settings are per topic and target.
 - Each escalation level of each severity curve stores its own full definition, including its targets and the notification frequency for each target.
 
 ### Configuration
@@ -182,10 +191,10 @@ The following live in SQLite, so a future GUI or config API project can edit the
 
 - routing rules
 - recipient and channel targets
-- mute schedules
-- escalation policies, with a full definition stored on each escalation level of each severity curve
-- ack limits
-- topic configuration, stored in full on each topic and subtopic
+- mute schedules, in their own table
+- topic configuration, including escalation definitions and ack limits, stored in full on each topic and subtopic in one table
+- scheduled messages, the durable queue of later sends
+- outbox entries, for messages that have been sent but whose delivery receipt has not been confirmed
 
 Retention for input and output logs is a setting.
 
@@ -200,9 +209,15 @@ The core saves each message durably, then tells the adapter it is safe to acknow
 
 Escalation alone is not enough to cover a failed send. A critical alert that repeats every hour could go unseen for a full hour if the first send failed.
 
-Failed outbound sends are retried. A background worker, for example a goroutine, waits for a backoff and then sends the message again. Retry details, such as backoff and limits, are defined per effluent channel.
+Channels with delivery receipt acknowledgement use the outbox: it holds messages that have been sent but whose delivery receipt has not been confirmed. Failed deliveries on those channels stay in the outbox and are retried with plugin-specific handling.
 
-**To consider during implementation:** outbound message queueing has important design consequences. Consider it carefully during implementation. See [Open questions](#open-questions).
+Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
+
+Receipt failure handling is statically defined for each effluent plugin. Examples include exponential backoff for a REST API, or handling based on the error code. The plugin determines the retry scheduling. Once the next attempt time is determined, the outbox entry is updated with the new timing.
+
+A messaging process, or timers, finds entries that are due. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. Architectures for message polling, including timers versus a polling process, will be discussed later.
+
+A one-time notice has no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
 
 ### Logs and history
 
@@ -210,25 +225,25 @@ Klaxoff records all inputs and all outputs. Outputs are delivery records.
 
 Records are pruned periodically so the logs do not grow without bound. Retention is a setting, and pruning runs on a schedule inside the core.
 
-These logs are diagnostic in the current design and do not drive incident matching, so pruning does not affect escalation.
+These logs are diagnostic in the current design and do not drive case matching, so pruning does not affect escalation.
 
-History of resolved incidents lives in these input and output logs.
+History of resolved cases lives in these input and output logs.
 
 ### Escalation
 
 Escalation state is kept server-side.
 
-Each escalating message is an incident with a current level, a next-escalation time, and a start timestamp. An open incident stays in the active incidents table until it is resolved.
+Each escalating message is a case with a current level, a next-escalation time, and a start timestamp. An open case stays in the cases table until it is resolved. When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
 
-A scheduler advances levels over time, following curves that depend on severity, and routes the message again at each level. Position on a curve is based on elapsed time since the incident start.
+A scheduler advances levels over time, following curves that depend on severity, and routes the message again at each level. Position on a curve is based on elapsed time since the case start. The next escalation send for a case is recorded as a scheduled message. After a send that should happen again later, the next scheduled message is recorded.
 
-Each escalation level of each severity curve has a full definition, including its targets and the notification frequency for each target. As with topics, Klaxoff itself stays simple and reads these full definitions directly. Convenience features such as inheritance or overrides belong in a future UI.
+Each escalation level of each severity curve has a full definition, including its targets and the notification frequency for each target. Escalation definitions are per topic and per severity, and they live in the topic configuration table. As with topics, Klaxoff itself stays simple and reads these full definitions directly. Convenience features such as inheritance or overrides belong in a future UI.
 
-Stored timestamps let Klaxoff recover escalation state after a restart, because escalation position is based on elapsed time since the incident start. How that recovery is implemented is left for later. One possible approach, not a decision, is a process that periodically checks the active incidents table and sets or removes timers based on the next messages due.
+Stored timestamps let Klaxoff recover escalation state after a restart, because escalation position is based on elapsed time since the case start. Due work is found in the scheduled messages table. After a restart, open cases can be listed for recovery. How that recovery is implemented is left for later. Architectures for message polling, including timers versus a polling process, will be discussed later. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 
-A `klaxoff.notify` opens an incident when none is open for that source and subject. Repeats continue the existing incident and its escalation. Source `klaxoff.resolve` and user `klaxoff.userresolve` close the incident.
+A `klaxoff.notify` opens a case when none is open for that source and subject. Repeats continue the existing case and its escalation. Source `klaxoff.resolve` and user `klaxoff.userresolve` close the case.
 
-Recipients acknowledge or resolve incidents through influent plugins, such as a callback link or a chat bot reply. User acks and resolves must be authenticated. See [Authentication](#authentication).
+Recipients acknowledge or resolve cases through influent plugins, such as a callback link or a chat bot reply. User acks and resolves must be authenticated. See [Authentication](#authentication).
 
 Acknowledgements and resolution confirmation are required. Delivery receipts are nice to have for channels that support them. Logging is wanted, and is covered by the input and output logs.
 
@@ -236,7 +251,7 @@ Acknowledgements and resolution confirmation are required. Delivery receipts are
 
 An ack is a temporary mute for one target. Its limits depend on severity and escalation level, and those limits are part of topic configuration. These examples are theoretical: a water reminder can be acked for 24 hours at any severity or level, while a core infrastructure alert can be acked for 1 hour during its first 4 escalation levels and after that can only be resolved.
 
-A user ack names the target it applies to. While muted, the escalation clock keeps running, because position is based on elapsed time since the start. When the mute ends, escalation continues from the level the incident has reached by then.
+A user ack names the target it applies to. While muted, the escalation clock keeps running, because position is based on elapsed time since the start. When the mute ends, escalation continues from the level the case has reached by then.
 
 ### Muting
 
@@ -252,7 +267,7 @@ An ack is a separate, temporary mute for one target. See [Acknowledgements](#ack
 
 ## Open questions
 
-These items are still undecided, or are left for implementation.
+These items are still undecided, or are left for later.
 
-- Outbound message queueing has important design consequences and should be considered carefully during implementation.
-- How Klaxoff recovers escalation timers after a restart is an implementation detail. A process that periodically checks the active incidents table and sets or removes timers based on the next messages due is a possible approach, not a decision.
+- Architectures for message polling, including timers versus a polling process, will be discussed later. The scheduled messages table is the durable queue. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
+- Full table schemas will be handled later.

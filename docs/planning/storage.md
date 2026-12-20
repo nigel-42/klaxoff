@@ -4,25 +4,63 @@ This document records decisions agreed so far for step 2, storage (issue #3). Ag
 
 The owner uses **influent** for inputs and **effluent** for outputs. Those terms are used below.
 
-The owner said several storage statements in [docs/design.md](../design.md) are less firmly decided than that document makes them sound. This planning note is the place those points are being reconsidered.
-
 ## Agreed decisions
 
 ### Scope of this step
 
-Step 2 is planning storage: the SQLite Go interface, and the tables for open items that stay until resolved (currently called active incidents in the design), topic configuration, and the input and output logs.
+Step 2 is planning storage: the SQLite Go interface, and the tables for cases, scheduled messages, the outbox, topic configuration, mute schedules, and the input and output logs.
 
-Full table schemas are not defined in this step. Tables are named, only the obvious columns are recorded, and the full schema is left as work in progress until the related behavior is designed.
+Full table schemas are not defined in this step. Tables are named, only the obvious columns are recorded, and the full schema is left as work in progress until the related behavior is designed. Full table schemas will be handled later.
 
 ### Store
 
 - SQLite is the store, behind a Go interface so the design stays database-agnostic.
 - Use a pure Go SQLite driver. The owner sees no reason to ship a C driver, which also keeps container images pure Go.
 
+### Plugin settings
+
+- Settings specific to each plugin are stored as JSON blobs.
+- Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin.
+- Both influent and effluent plugins validate this way.
+
+Blobs will be versioned, so that a plugin can migrate a stored blob, similar to a database schema migration, when the plugin has a newer version than the config blob.
+
+Storage does not include a method that asks the plugin to validate or migrate a blob.
+
+### Notices and cases
+
+- Notice is the only influent message type.
+- Whether a notice is one-time or opens a case is Klaxoff configuration, available per topic, not something the influent message distinguishes.
+- A one-time notice has no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
+- Case is an internal Klaxoff core idea only. A case is the stored item that stays open until the source or a user resolves it, and it handles stateful effluent messaging.
+- An open case is looked up by source and subject. That lookup is kept and is no longer under discussion.
+- When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
+
+### Scheduled messages
+
+- The scheduled messages table is adopted. It is the durable queue of messages that are due to be sent later: next escalation sends for a case, and similar later sends.
+- The message queue lives in the database.
+- A messaging process, or timers, finds entries that are due. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is.
+- After a send that should happen again later, the next scheduled message is recorded.
+- Because due work is found in the scheduled messages table, the cases methods do not include listing cases whose next escalation is due.
+- Architectures for message polling, including timers versus a polling process, will be discussed later. Timers are allowed, and the database entry is the source of truth.
+
+### Outbox
+
+- The outbox table is adopted. It is different from scheduled messages. It holds messages that have been sent but whose delivery receipt has not been confirmed.
+- Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
+- When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted, along with the case and its scheduled messages.
+- Receipt failure handling is statically defined for each effluent plugin. For example, a REST API may need exponential backoff, or handling based on the error code. The plugin determines the retry scheduling. Once the next attempt time is determined, the outbox entry is updated with the new timing.
+- On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
+
 ### Configuration stored in full
 
 - Each topic and subtopic stores its own full configuration definition.
+- Topics are stored by full dotted name and do not nest in storage.
+- One topic configuration table holds topic configuration, escalation definitions, and ack limits.
+- Escalation definitions are per topic and per severity.
 - Each escalation level of each severity curve stores its own full definition, including targets and notification frequency.
+- Mute schedules stay in their own table, because mute settings are per topic and target.
 - Inheritance and overrides are convenience features for other projects that edit configuration for people. Klaxoff reads the full definitions.
 
 ### Other data stored in SQLite
@@ -32,9 +70,9 @@ Also stored in SQLite:
 - routing rules
 - recipient and channel targets
 - mute schedules
-- escalation policies
-- ack limits
-- topic configuration
+- topic configuration, including escalation definitions and ack limits
+- scheduled messages
+- outbox entries
 - log retention
 - effluent channel configuration
 
@@ -45,26 +83,64 @@ Effluent channels may also be configured through Docker Compose environment vari
 ### Schema changes
 
 - Schema changes use schema versions with a migration facility.
+- The storage package handles schema validation and migration.
+- Storage operations include validate-schema and attempt-migration.
 - The database is migrated on launch.
 
 ### Tables in scope
 
-#### Open items that stay until resolved
-
-Currently called active incidents in the design.
+#### Cases
 
 Obvious from the existing design:
 
-- The table holds one open item per source and subject.
-- Resolving removes it.
+- The cases table holds one open case per source and subject.
+- Lookup of an open case uses source and subject.
+- When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
 
 The rest of the schema is work in progress.
+
+#### Scheduled messages
+
+Obvious from the existing design:
+
+- The table is the durable queue of messages due to be sent later.
+- A due time is an obvious column.
+- A scheduled message that belongs to a case has a link to that case.
+- When a case is resolved, by a user or by the source, any scheduled messages for that case are removed.
+
+The rest of the schema is work in progress.
+
+#### Outbox
+
+Obvious from the existing design:
+
+- The outbox table is different from scheduled messages.
+- It holds messages that have been sent but whose delivery receipt has not been confirmed.
+- Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
+- A next attempt time is used when a receipt fails and the plugin has determined the retry schedule.
+- When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted.
+
+The rest of the schema is work in progress.
+
+One-time notices have no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
 
 #### Topic configuration
 
 Obvious from the existing design:
 
+- One table holds topic configuration, escalation definitions, and ack limits.
 - Each topic and subtopic stores its own full configuration.
+- Topics are stored by full dotted name and do not nest.
+- Escalation definitions are per topic and per severity.
+- Ack limits are part of this table.
+
+The rest of the schema is work in progress.
+
+#### Mute schedules
+
+Obvious from the existing design:
+
+- Mute schedules stay in their own table, because mute settings are per topic and target.
 
 The rest of the schema is work in progress.
 
@@ -77,12 +153,161 @@ Obvious from the existing design:
 
 The rest of the schema is work in progress.
 
+## Storage methods
+
+The owner approved these methods. They may be incomplete until the full table schemas are worked out. They are phrased as operations, not as final Go signatures.
+
+The owner stated that plugin settings blobs will be stored in the influent and effluent channel tables.
+
+The owner stated that both influent and effluent plugins should validate the blob before saving to the database. Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin.
+
+### Cases
+
+Open until resolved.
+
+The owner reviewed opening a case, removing a case when it is resolved, and listing open cases for rebuilding after a restart as good. Updating severity and updating escalation state should be separate methods: escalation levels are advanced by a time-based process, and severity is modified by an influent notice.
+
+Finding the open case by source and subject is kept. Listing cases whose next escalation is due is dropped, because due work is found in the scheduled messages table.
+
+- find the open case for a source and subject
+- open a case
+- update severity
+- update escalation state
+- remove a case when it is resolved
+- list open cases, for recovery after a restart
+
+### Scheduled messages
+
+The scheduled messages table is adopted.
+
+- add a scheduled message
+- list scheduled messages that are due
+- check that a scheduled message is still live
+- remove the scheduled messages for a case when the case is resolved
+- record the next scheduled message after a send
+
+### Outbox
+
+The outbox table is adopted. It is different from scheduled messages.
+
+- move a scheduled message to the outbox
+- receipt acknowledged, which deletes the outbox entry
+- update an outbox entry with the next attempt time
+- delete the outbox entries for a case when the case is resolved
+- list outbox entries that are due for another attempt
+
+### Topic configuration
+
+One table holds topic configuration, escalation definitions, and ack limits. Adding or removing an escalation path is an edit of that topic's configuration.
+
+- get the full configuration for a topic
+- save the full configuration for a topic
+- list topics
+- add a topic
+- delete a topic
+- edit the escalation definition for one topic and severity
+- edit the ack configuration for one topic
+
+Topic hierarchies are handled at a higher level, so stored topics do not nest. Each topic is stored under its full dotted name, for example `wife.chores.financiallyImpactful`.
+
+### Input log
+
+All good, unchanged.
+
+- append an incoming notice or user action
+- read entries for diagnostics
+- prune entries past retention
+
+### Output log
+
+All good, unchanged.
+
+Delivery records.
+
+- append a delivery record
+- read entries for diagnostics
+- prune entries past retention
+
+### Routing rules
+
+List and save were reviewed as good.
+
+- list routing rules
+- save routing rules
+- add a routing rule
+- delete a routing rule
+
+### Recipient and channel targets
+
+Existing methods were reviewed as good.
+
+- get a target
+- list targets
+- save a target
+- create a target
+- delete a target
+
+### Mute schedules
+
+Mute schedules stay in their own table, because mute settings are per topic and target.
+
+Existing methods were reviewed as good.
+
+- list mute schedules
+- save a mute schedule
+- add a mute schedule
+- delete a mute schedule
+
+### Effluent channel configuration
+
+Existing methods were reviewed as good.
+
+Includes the versioned plugin settings blob.
+
+- get a channel's configuration and blob version
+- save a channel's configuration
+- list configured channels
+
+Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob.
+
+### Influent channel configuration
+
+Added to the list because the owner stated that plugin settings blobs will be stored in the influent and effluent channel tables.
+
+- get a channel's configuration
+- set a channel's configuration
+
+Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. Influent plugins validate this way, as effluent plugins do.
+
+### Log retention settings
+
+Existing methods were reviewed as good.
+
+The owner's view is that a small settings table makes sense, because more settings will likely be added as the project grows.
+
+- get retention settings
+- save retention settings
+
+### Schema version
+
+Existing methods were reviewed as good.
+
+Used by migrations on launch.
+
+- read the schema version
+- record the schema version after a migration
+
+The storage package handles schema validation and migration. These operations are included:
+
+- validate the schema
+- attempt a migration
+
+The database is migrated on launch.
+
 ## Open questions
 
-These items are still undecided.
+These items are still undecided, or are left for later.
 
-- Plugin-specific settings: JSON blobs, or plugin-specific tables. The design currently says JSON blobs that the plugin validates, but the owner considers that less firm than the design doc makes it sound.
-- Names for message kinds. One kind is a one-time notification that is sent, retried if delivery fails, and then dropped, with no stored state for persistence, escalation, or user action. The other kind stays until the source or a user resolves it. "Incident" is a candidate for the second kind, but the owner notes that a resolution-required reminder such as "pick up beer for the party" does not feel like an incident. Names are not chosen yet.
-- The storage Go interface, to be discussed per table: which operations each table exposes.
-- Full schemas for the tables, left as work in progress.
+- Architectures for message polling, including timers versus a polling process, will be discussed later. The database queue is decided. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database entry is the source of truth.
+- Full schemas for the tables will be handled later.
 - How effluent channel configuration from SQLite, Compose environment variables, a non-core config file, and runtime flags would combine. Deferred to the later effluent discussion.
