@@ -25,13 +25,26 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 
 - Format: YAML.
 - YAML library: `go.yaml.in/yaml/v4`.
-- The config file holds only core settings: enabled influent and effluent plugins, server time zone, database path, and log level.
-- Core config keys:
-  - `influent_plugins`: enabled influent adapters, a list. Required, no default. Defaults may be added later, once there are basic proof-of-concept influent modules.
-  - `effluent_plugins`: enabled effluent channels, a list. Required, no default. Defaults may be added later, once there are basic proof-of-concept effluent modules.
-  - `timezone`: server time zone. Required, and has a default of `UTC`.
-  - `database_path`: SQLite file path. Required, and has a default of `./klaxoff.db`.
-  - `log_level`: required, and has a default of `error`.
+- The config file holds only core settings.
+
+Core config fields used at this time:
+
+- `influent_plugins`: enabled influent adapters, a list
+- `effluent_plugins`: enabled effluent channels, a list
+- `timezone`: server time zone
+- `database_path`: SQLite file path
+- `log_level`: operational log level
+
+| Human name | Required | Default | Config file field | Environment variable | Launch flag |
+| --- | --- | --- | --- | --- | --- |
+| Influent plugins | yes | none | influent_plugins | KLAXOFF_INFLUENT_PLUGINS | --influent-plugins |
+| Effluent plugins | yes | none | effluent_plugins | KLAXOFF_EFFLUENT_PLUGINS | --effluent-plugins |
+| Time zone | yes | UTC | timezone | KLAXOFF_TIMEZONE | --timezone |
+| Database path | yes | ./klaxoff.db | database_path | KLAXOFF_DATABASE_PATH | --database-path |
+| Log level | yes | error | log_level | KLAXOFF_LOG_LEVEL | --log-level |
+
+Defaults for `influent_plugins` and `effluent_plugins` may be added later, once there are basic proof-of-concept influent and effluent modules.
+
 - The HTTP port is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. How influent plugin config is handled and parsed is still to be decided, and that question is noted on the HTTP influent planning issue (#7).
 - YAML keys use underscores, for example `log_level`.
 - Detailed target, channel, schedule, and escalation configuration lives in SQLite, not in this file.
