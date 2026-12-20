@@ -18,6 +18,7 @@ var migrations = []migration{
 	{version: 3, apply: migrateV3},
 	{version: 4, apply: migrateV4},
 	{version: 5, apply: migrateV5},
+	{version: 6, apply: migrateV6},
 }
 
 func migrateV1(tx *sql.Tx) error {
@@ -110,6 +111,31 @@ func migrateV5(tx *sql.Tx) error {
 		`CREATE TABLE settings (
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
+		)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func migrateV6(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE input_log (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			received_at TEXT NOT NULL,
+			payload TEXT NOT NULL
+		)`,
+		`CREATE TABLE output_log (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			recorded_at TEXT NOT NULL,
+			case_id INTEGER,
+			target TEXT NOT NULL,
+			escalation_level INTEGER NOT NULL,
+			result TEXT NOT NULL,
+			receipt TEXT
 		)`,
 	}
 	for _, stmt := range stmts {

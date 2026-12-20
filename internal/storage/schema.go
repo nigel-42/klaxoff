@@ -7,7 +7,7 @@ import (
 )
 
 // CurrentSchemaVersion is the schema version this build migrates to.
-const CurrentSchemaVersion = 5
+const CurrentSchemaVersion = 6
 
 type tableSchema struct {
 	name    string
@@ -98,6 +98,46 @@ var expectedSchema = map[int][]tableSchema{
 		}},
 		{name: "settings", columns: []string{
 			"key", "value",
+		}},
+	},
+	6: {
+		{name: "schema_version", columns: []string{"id", "version"}},
+		{name: "cases", columns: []string{
+			"id", "source", "subject", "severity",
+			"escalation_level", "next_escalation_at", "started_at",
+		}},
+		{name: "scheduled_messages", columns: []string{
+			"id", "case_id", "due_at", "payload",
+		}},
+		{name: "outbox", columns: []string{
+			"id", "case_id", "next_attempt_at", "payload",
+		}},
+		{name: "topic_configuration", columns: []string{
+			"topic", "configuration", "escalations", "ack_limits",
+		}},
+		{name: "mute_schedules", columns: []string{
+			"id", "topic", "target", "schedule",
+		}},
+		{name: "routing_rules", columns: []string{
+			"id", "rule",
+		}},
+		{name: "targets", columns: []string{
+			"id", "definition",
+		}},
+		{name: "influent_channels", columns: []string{
+			"name", "settings", "blob_version",
+		}},
+		{name: "effluent_channels", columns: []string{
+			"name", "settings", "blob_version",
+		}},
+		{name: "settings", columns: []string{
+			"key", "value",
+		}},
+		{name: "input_log", columns: []string{
+			"id", "received_at", "payload",
+		}},
+		{name: "output_log", columns: []string{
+			"id", "recorded_at", "case_id", "target", "escalation_level", "result", "receipt",
 		}},
 	},
 }

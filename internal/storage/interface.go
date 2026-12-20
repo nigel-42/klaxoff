@@ -62,6 +62,14 @@ type Storage interface {
 
 	GetRetentionSettings() (RetentionSettings, error)
 	SaveRetentionSettings(settings RetentionSettings) error
+
+	AppendInputLog(entry InputLogEntry) (*InputLogEntry, error)
+	ReadInputLog() ([]InputLogEntry, error)
+	PruneInputLog(now time.Time) error
+
+	AppendOutputLog(entry OutputLogEntry) (*OutputLogEntry, error)
+	ReadOutputLog() ([]OutputLogEntry, error)
+	PruneOutputLog(now time.Time) error
 }
 
 // Case is an open stored case. History of resolved cases lives in the logs.
@@ -148,3 +156,21 @@ const (
 	settingMessageLogMaxDays = "message_log_max_days"
 	settingMessageLogMaxSize = "message_log_max_size"
 )
+
+// InputLogEntry is one stored incoming notice or user action.
+type InputLogEntry struct {
+	ID         int64
+	ReceivedAt time.Time
+	Payload    string
+}
+
+// OutputLogEntry is one delivery record.
+type OutputLogEntry struct {
+	ID              int64
+	RecordedAt      time.Time
+	CaseID          *int64
+	Target          string
+	EscalationLevel int
+	Result          string
+	Receipt         string
+}
