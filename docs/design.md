@@ -152,6 +152,8 @@ Targets are mostly people and devices. The modular design should be able to reac
 
 SMTP is the first effluent channel to build, because it is easy to test end to end.
 
+Writing notifications to slog would be an excellent debug / proof-of-concept effluent channel, and quicker than SMTP to get out the door for the alpha version.
+
 Each send is recorded as a delivery record. See [Internal message](#internal-message) and [Logs and history](#logs-and-history).
 
 ### Plugin loading
