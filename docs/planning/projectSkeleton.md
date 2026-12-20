@@ -29,9 +29,9 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 - Core config keys:
   - `influent_plugins`: enabled influent adapters, a list. Required, no default. Defaults may be added later, once there are basic proof-of-concept influent modules.
   - `effluent_plugins`: enabled effluent channels, a list. Required, no default. Defaults may be added later, once there are basic proof-of-concept effluent modules.
-  - `timezone`: server time zone. Required, and has a default.
-  - `database_path`: SQLite file path. Required, and has a default.
-  - `log_level`: required, and has a default.
+  - `timezone`: server time zone. Required, and has a default of `UTC`.
+  - `database_path`: SQLite file path. Required, and has a default of `./klaxoff.db`.
+  - `log_level`: required, and has a default of `error`.
 - The HTTP port is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. How influent plugin config is handled and parsed is still to be decided, and that question is noted on the HTTP influent planning issue (#7).
 - YAML keys use underscores, for example `log_level`.
 - Detailed target, channel, schedule, and escalation configuration lives in SQLite, not in this file.
@@ -66,6 +66,4 @@ SIGINT and SIGTERM are handled the same way, with one clean shutdown.
 
 ## Open questions
 
-These items are needed for the skeleton and are still undecided.
-
-- The actual default values of `timezone`, `database_path`, and `log_level`.
+No open questions remain for the project skeleton.
