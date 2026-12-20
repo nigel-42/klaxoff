@@ -90,6 +90,10 @@ The outgoing channel structure will likely depend on the channel.
 
 Most notifications are one-time, or are cleared by a user ack or resolve. System status needs clearing from the source.
 
+### Authentication
+
+Both influent messages and user acks and resolves must be authenticated. Sources authenticate with an API key. Users authenticate acks and resolves with tokens.
+
 ### Correlation keys
 
 The influent source chooses the key, stored as `subject`. It is a plain, stable string, not a hash of the title or body, because that text can change while the problem stays the same. Example: `hypervisor1/disk6/low-space`.
@@ -146,6 +150,8 @@ Targets to add soon after:
 
 Targets are mostly people and devices. The modular design should be able to reach anything.
 
+SMTP is the first effluent channel to build, because it is easy to test end to end.
+
 Each send is recorded as a delivery record. See [Internal message](#internal-message) and [Logs and history](#logs-and-history).
 
 ### Plugin loading
@@ -161,6 +167,7 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 - Settings specific to each plugin are stored as JSON blobs that the plugin validates.
 - The active incidents table holds one open incident per source and subject. Resolving removes the incident from that table.
 - Each topic and subtopic stores its own full configuration definition.
+- Each escalation level of each severity curve stores its own full definition, including its targets and the notification frequency for each target.
 
 ### Configuration
 
@@ -175,7 +182,7 @@ The following live in SQLite, so a future GUI or config API project can edit the
 - routing rules
 - recipient and channel targets
 - mute schedules
-- escalation policies
+- escalation policies, with a full definition stored on each escalation level of each severity curve
 - ack limits
 - topic configuration, stored in full on each topic and subtopic
 
@@ -187,6 +194,14 @@ The core saves each message durably, then tells the adapter it is safe to acknow
 
 - An HTTP adapter responds after the save.
 - An SQS adapter deletes the queue message after the save.
+
+### Failed deliveries
+
+Escalation alone is not enough to cover a failed send. A critical alert that repeats every hour could go unseen for a full hour if the first send failed.
+
+Failed outbound sends are retried. A background worker, for example a goroutine, waits for a backoff and then sends the message again. Retry details, such as backoff and limits, are defined per effluent channel.
+
+**To consider during implementation:** outbound message queueing has important design consequences. Consider it carefully during implementation. See [Open questions](#open-questions).
 
 ### Logs and history
 
@@ -206,9 +221,13 @@ Each escalating message is an incident with a current level, a next-escalation t
 
 A scheduler advances levels over time, following curves that depend on severity, and routes the message again at each level. Position on a curve is based on elapsed time since the incident start.
 
+Each escalation level of each severity curve has a full definition, including its targets and the notification frequency for each target. As with topics, Klaxoff itself stays simple and reads these full definitions directly. Convenience features such as inheritance or overrides belong in a future UI.
+
+Stored timestamps let Klaxoff recover escalation state after a restart, because escalation position is based on elapsed time since the incident start. How that recovery is implemented is left for later. One possible approach, not a decision, is a process that periodically checks the active incidents table and sets or removes timers based on the next messages due.
+
 A `klaxoff.notify` opens an incident when none is open for that source and subject. Repeats continue the existing incident and its escalation. Source `klaxoff.resolve` and user `klaxoff.userresolve` close the incident.
 
-Recipients acknowledge or resolve incidents through influent plugins, such as a callback link or a chat bot reply.
+Recipients acknowledge or resolve incidents through influent plugins, such as a callback link or a chat bot reply. User acks and resolves must be authenticated. See [Authentication](#authentication).
 
 Acknowledgements and resolution confirmation are required. Delivery receipts are nice to have for channels that support them. Logging is wanted, and is covered by the input and output logs.
 
@@ -232,4 +251,7 @@ An ack is a separate, temporary mute for one target. See [Acknowledgements](#ack
 
 ## Open questions
 
-No architecture questions from the decisions recorded so far remain open.
+These items are still undecided, or are left for implementation.
+
+- Outbound message queueing has important design consequences and should be considered carefully during implementation.
+- How Klaxoff recovers escalation timers after a restart is an implementation detail. A process that periodically checks the active incidents table and sets or removes timers based on the next messages due is a possible approach, not a decision.
