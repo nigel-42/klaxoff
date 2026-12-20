@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -214,4 +215,20 @@ func (c Config) Validate() error {
 		return nil
 	}
 	return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
+}
+
+// SlogLevel maps the resolved log_level to a slog level. The default is error.
+func SlogLevel(level string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error", "":
+		return slog.LevelError, nil
+	default:
+		return 0, fmt.Errorf("invalid log_level %q", level)
+	}
 }

@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/nigel-42/klaxoff/internal/config"
 )
@@ -22,5 +26,21 @@ func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer)
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		return 1
 	}
+
+	level, err := config.SlogLevel(cfg.LogLevel)
+	if err != nil {
+		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
+		return 1
+	}
+
+	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(logger)
+	logger.Info("klaxoff starting")
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
+
+	logger.Info("klaxoff shutting down")
 	return 0
 }

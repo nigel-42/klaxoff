@@ -295,3 +295,13 @@ func TestValidateMissingPluginLists(t *testing.T) {
 		t.Fatal("expected missing plugin lists to fail validation")
 	}
 }
+
+func TestSlogLevelDefaultIsError(t *testing.T) {
+	level, err := SlogLevel(Defaults().LogLevel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if level.String() != "ERROR" {
+		t.Fatalf("default slog level = %s, want ERROR", level)
+	}
+}
