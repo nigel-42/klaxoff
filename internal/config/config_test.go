@@ -176,3 +176,122 @@ func TestLoadMissingDefaultFileIsNotAnError(t *testing.T) {
 		t.Fatalf("path = %q, want ./klaxoff.yaml", path)
 	}
 }
+
+func writeConfigFile(t *testing.T, contents string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "klaxoff.yaml")
+	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func envMap(values map[string]string) func(string) (string, bool) {
+	return func(key string) (string, bool) {
+		value, ok := values[key]
+		return value, ok
+	}
+}
+
+func TestEnvOverridesFileAndDefaults(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\ntimezone: America/New_York\ndatabase_path: ./from-file.db\nlog_level: debug\n")
+
+	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_PLUGINS": "env-in",
+		"KLAXOFF_EFFLUENT_PLUGINS": "env-out",
+		"KLAXOFF_TIMEZONE":         "Europe/Paris",
+		"KLAXOFF_DATABASE_PATH":    "./from-env.db",
+		"KLAXOFF_LOG_LEVEL":        "info",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.InfluentPlugins) != 1 || cfg.InfluentPlugins[0] != "env-in" {
+		t.Fatalf("influent_plugins = %#v, want [env-in]", cfg.InfluentPlugins)
+	}
+	if len(cfg.EffluentPlugins) != 1 || cfg.EffluentPlugins[0] != "env-out" {
+		t.Fatalf("effluent_plugins = %#v, want [env-out]", cfg.EffluentPlugins)
+	}
+	if cfg.Timezone != "Europe/Paris" {
+		t.Fatalf("timezone = %q, want Europe/Paris", cfg.Timezone)
+	}
+	if cfg.DatabasePath != "./from-env.db" {
+		t.Fatalf("database_path = %q, want ./from-env.db", cfg.DatabasePath)
+	}
+	if cfg.LogLevel != "info" {
+		t.Fatalf("log_level = %q, want info", cfg.LogLevel)
+	}
+}
+
+func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\ntimezone: America/New_York\ndatabase_path: ./from-file.db\nlog_level: debug\n")
+
+	cfg, _, err := Load([]string{
+		"--config", path,
+		"--influent-plugins", "flag-in",
+		"--effluent-plugins", "flag-out",
+		"--timezone", "Asia/Tokyo",
+		"--database-path", "./from-flag.db",
+		"--log-level", "warn",
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_PLUGINS": "env-in",
+		"KLAXOFF_EFFLUENT_PLUGINS": "env-out",
+		"KLAXOFF_TIMEZONE":         "Europe/Paris",
+		"KLAXOFF_DATABASE_PATH":    "./from-env.db",
+		"KLAXOFF_LOG_LEVEL":        "info",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.InfluentPlugins) != 1 || cfg.InfluentPlugins[0] != "flag-in" {
+		t.Fatalf("influent_plugins = %#v, want [flag-in]", cfg.InfluentPlugins)
+	}
+	if len(cfg.EffluentPlugins) != 1 || cfg.EffluentPlugins[0] != "flag-out" {
+		t.Fatalf("effluent_plugins = %#v, want [flag-out]", cfg.EffluentPlugins)
+	}
+	if cfg.Timezone != "Asia/Tokyo" {
+		t.Fatalf("timezone = %q, want Asia/Tokyo", cfg.Timezone)
+	}
+	if cfg.DatabasePath != "./from-flag.db" {
+		t.Fatalf("database_path = %q, want ./from-flag.db", cfg.DatabasePath)
+	}
+	if cfg.LogLevel != "warn" {
+		t.Fatalf("log_level = %q, want warn", cfg.LogLevel)
+	}
+}
+
+func TestMissingFileSucceedsWhenPluginsComeFromEnv(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	cfg, _, err := Load([]string{"--config", missing}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_PLUGINS": "http",
+		"KLAXOFF_EFFLUENT_PLUGINS": "slog",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+}
+
+func TestMissingFileSucceedsWhenPluginsComeFromFlags(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	cfg, _, err := Load([]string{
+		"--config", missing,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+	}, envMap(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+}
+
+func TestValidateMissingPluginLists(t *testing.T) {
+	cfg := Defaults()
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected missing plugin lists to fail validation")
+	}
+}
