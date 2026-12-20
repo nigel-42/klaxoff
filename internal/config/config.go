@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"go.yaml.in/yaml/v4"
 )
 
 const (
@@ -20,11 +22,11 @@ const (
 // Config holds the core Klaxoff settings. The config file path is not a field
 // of this model; it is resolved separately.
 type Config struct {
-	InfluentPlugins []string
-	EffluentPlugins []string
-	Timezone        string
-	DatabasePath    string
-	LogLevel        string
+	InfluentPlugins []string `yaml:"influent_plugins"`
+	EffluentPlugins []string `yaml:"effluent_plugins"`
+	Timezone        string   `yaml:"timezone"`
+	DatabasePath    string   `yaml:"database_path"`
+	LogLevel        string   `yaml:"log_level"`
 }
 
 // Defaults returns the built-in core settings. Plugin lists have no default.
@@ -65,8 +67,9 @@ func ResolvePath(args []string, lookupEnv func(string) (string, bool)) (string, 
 	return DefaultConfigPath, nil
 }
 
-// Load resolves the config file path and returns the built-in defaults.
-// A missing config file is not an error. YAML values are applied in a later step.
+// Load resolves the config file path, starts from built-in defaults, and
+// applies values from the YAML file when it exists. A missing config file
+// leaves the defaults in place and is not an error.
 func Load(args []string, lookupEnv func(string) (string, bool)) (Config, string, error) {
 	path, err := ResolvePath(args, lookupEnv)
 	if err != nil {
@@ -74,12 +77,16 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, string,
 	}
 
 	cfg := Defaults()
-	_, err = os.Stat(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return cfg, path, nil
 		}
-		return Config{}, path, fmt.Errorf("stat config file %s: %w", path, err)
+		return Config{}, path, fmt.Errorf("read config file %s: %w", path, err)
+	}
+
+	if err := yaml.Load(data, &cfg); err != nil {
+		return Config{}, path, fmt.Errorf("parse config file %s: %w", path, err)
 	}
 
 	return cfg, path, nil

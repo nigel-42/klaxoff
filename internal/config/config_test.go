@@ -101,6 +101,60 @@ func TestLoadMissingFileIsNotAnError(t *testing.T) {
 	}
 }
 
+func TestLoadYAMLOverridesSomeFieldsAndKeepsOmittedDefaults(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "klaxoff.yaml")
+	contents := []byte("influent_plugins:\n  - http\ntimezone: America/New_York\n")
+	if err := os.WriteFile(path, contents, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, gotPath, err := Load([]string{"--config", path}, func(string) (string, bool) {
+		return "", false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != path {
+		t.Fatalf("path = %q, want %q", gotPath, path)
+	}
+	if len(cfg.InfluentPlugins) != 1 || cfg.InfluentPlugins[0] != "http" {
+		t.Fatalf("influent_plugins = %#v, want [http]", cfg.InfluentPlugins)
+	}
+	if cfg.Timezone != "America/New_York" {
+		t.Fatalf("timezone = %q, want America/New_York", cfg.Timezone)
+	}
+	if cfg.EffluentPlugins != nil {
+		t.Fatalf("effluent_plugins = %#v, want omitted field to stay unset", cfg.EffluentPlugins)
+	}
+	if cfg.DatabasePath != "./klaxoff.db" {
+		t.Fatalf("database_path = %q, want default ./klaxoff.db", cfg.DatabasePath)
+	}
+	if cfg.LogLevel != "error" {
+		t.Fatalf("log_level = %q, want default error", cfg.LogLevel)
+	}
+}
+
+func TestLoadMissingFileLeavesDefaults(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.yaml")
+
+	cfg, _, err := Load([]string{"--config", missing}, func(string) (string, bool) {
+		return "", false
+	})
+	if err != nil {
+		t.Fatalf("missing config file returned error: %v", err)
+	}
+
+	want := Defaults()
+	if cfg.Timezone != want.Timezone || cfg.DatabasePath != want.DatabasePath || cfg.LogLevel != want.LogLevel {
+		t.Fatalf("cfg = %#v, want defaults %#v", cfg, want)
+	}
+	if cfg.InfluentPlugins != nil || cfg.EffluentPlugins != nil {
+		t.Fatalf("plugin lists = %#v %#v, want no default", cfg.InfluentPlugins, cfg.EffluentPlugins)
+	}
+}
+
 func TestLoadMissingDefaultFileIsNotAnError(t *testing.T) {
 	dir := t.TempDir()
 	wd, err := os.Getwd()
