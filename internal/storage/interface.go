@@ -144,7 +144,8 @@ type ChannelConfig struct {
 	BlobVersion int
 }
 
-// RetentionSettings are the log prune thresholds. Defaults are 30 days and 1 MiB.
+// RetentionSettings are the log prune thresholds. Defaults are 30 days and
+// 32 MiB per log. A saved message_log_max_size is left unchanged.
 type RetentionSettings struct {
 	MessageLogMaxDays int
 	MessageLogMaxSize int64
@@ -152,7 +153,7 @@ type RetentionSettings struct {
 
 const (
 	DefaultMessageLogMaxDays = 30
-	DefaultMessageLogMaxSize = 1 << 20
+	DefaultMessageLogMaxSize = 32 << 20
 	settingMessageLogMaxDays = "message_log_max_days"
 	settingMessageLogMaxSize = "message_log_max_size"
 )
