@@ -74,6 +74,7 @@ Also stored in SQLite:
 - scheduled messages
 - outbox entries
 - log retention
+- server time zone
 - effluent channel configuration
 
 Effluent channel configuration belongs in SQLite so it can be changed while Klaxoff is running.
@@ -285,8 +286,25 @@ Existing methods were reviewed as good.
 
 The owner's view is that a small settings table makes sense, because more settings will likely be added as the project grows.
 
+Log retention stays in the SQLite settings table so later UI layers can edit it. Mixing that ongoing state with file, environment, and flag sources would be messy. Pruning uses the values stored in settings.
+
 - get retention settings
 - save retention settings
+- set `message_log_max_days`
+- set `message_log_max_size`
+
+### Time zone settings
+
+The server time zone also lives in the settings table.
+
+- get the time zone
+- set the time zone
+
+### Database setup values
+
+`setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` are launch inputs used only to seed an empty database. They are not the ongoing configured state of those settings. Seeding uses the existing order: defaults, then the config file, then environment variables, then flags.
+
+An empty database is one that has just been created and has no previously stored setup. On later launches, when the database is not empty, those launch inputs do not change the stored time zone or log limits.
 
 ### Schema version
 

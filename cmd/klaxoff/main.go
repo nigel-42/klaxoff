@@ -46,6 +46,16 @@ func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer)
 	}
 	defer store.Close()
 
+	if err := store.SeedSetupIfEmpty(storage.SetupValues{
+		Timezone:          cfg.SetupTimezone,
+		MessageLogMaxDays: cfg.SetupMessageLogMaxDays,
+		MessageLogMaxSize: cfg.SetupMessageLogMaxSize,
+	}); err != nil {
+		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
+		logger.Error("storage setup failed", "err", err)
+		return 1
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	<-ctx.Done()

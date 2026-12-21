@@ -183,7 +183,6 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 Static settings live in a config file. These include:
 
 - enabled plugins
-- server time zone
 
 Settings such as the HTTP port belong to the influent plugin, not the core config.
 
@@ -195,8 +194,12 @@ The following live in SQLite, so a future GUI or config API project can edit the
 - topic configuration, including escalation definitions and ack limits, stored in full on each topic and subtopic in one table
 - scheduled messages, the durable queue of later sends
 - outbox entries, for messages that have been sent but whose delivery receipt has not been confirmed
+- server time zone
+- retention for input and output logs (`message_log_max_days` and `message_log_max_size`)
 
-Retention for input and output logs is a setting.
+The ongoing configured state of the time zone and the log retention limits is the SQLite settings table. Pruning uses those stored log limits.
+
+Launch inputs named `setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` are database setup values only. They seed an empty database on first launch, using the existing order: defaults, then the config file, then environment variables, then flags. An empty database is one that has just been created and has no previously stored setup. On later launches, when the database is not empty, those launch inputs do not change the stored time zone or log limits.
 
 ### Reliability
 
@@ -261,7 +264,7 @@ Rules can overlap by day of week, date, or period. They are evaluated in order u
 
 Severity can override muting per topic.
 
-The time zone is a server config and can be overridden per schedule.
+The time zone is stored in SQLite and can be overridden per schedule.
 
 An ack is a separate, temporary mute for one target. See [Acknowledgements](#acknowledgements).
 

@@ -95,6 +95,36 @@ func TestPruneLogsRemovesOnlyEntriesOlderThanRetention(t *testing.T) {
 	}
 }
 
+func TestPruneUsesStoredLogLimits(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+	if err := store.SetMessageLogMaxDays(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetMessageLogMaxSize(DefaultMessageLogMaxSize); err != nil {
+		t.Fatal(err)
+	}
+
+	old, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now.Add(-3 * 24 * time.Hour), Payload: "older-than-stored-limit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now.Add(-24 * time.Hour), Payload: "within-stored-limit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneInputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 1 || inputs[0].ID != kept.ID {
+		t.Fatalf("prune used stored days limit incorrectly, removed %d? got %#v", old.ID, inputs)
+	}
+}
+
 func TestAgePruningHappensBeforeSizePruning(t *testing.T) {
 	store := openTestStore(t)
 	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)

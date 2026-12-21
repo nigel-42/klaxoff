@@ -80,6 +80,26 @@ func saveChannel(db *sql.DB, table string, cfg ChannelConfig) error {
 	return nil
 }
 
+// GetTimezone reads the stored server time zone. An unset value returns UTC.
+func (s *Store) GetTimezone() (string, error) {
+	value, ok, err := s.setting(settingTimezone)
+	if err != nil {
+		return "", err
+	}
+	if !ok || value == "" {
+		return DefaultTimezone, nil
+	}
+	return value, nil
+}
+
+// SetTimezone stores the server time zone.
+func (s *Store) SetTimezone(timezone string) error {
+	if timezone == "" {
+		return fmt.Errorf("set timezone: timezone is required")
+	}
+	return s.saveSetting(settingTimezone, timezone)
+}
+
 // GetRetentionSettings reads log retention settings, using defaults when unset.
 func (s *Store) GetRetentionSettings() (RetentionSettings, error) {
 	settings := RetentionSettings{
@@ -120,6 +140,55 @@ func (s *Store) SaveRetentionSettings(settings RetentionSettings) error {
 		return err
 	}
 	return nil
+}
+
+// SetMessageLogMaxDays stores the log retention age limit.
+func (s *Store) SetMessageLogMaxDays(days int) error {
+	return s.saveSetting(settingMessageLogMaxDays, strconv.Itoa(days))
+}
+
+// SetMessageLogMaxSize stores the per-log retention size limit.
+func (s *Store) SetMessageLogMaxSize(size int64) error {
+	return s.saveSetting(settingMessageLogMaxSize, strconv.FormatInt(size, 10))
+}
+
+// SeedSetupIfEmpty writes timezone and log retention setup values only when
+// this handle opened an empty database. Later launches leave stored settings
+// unchanged.
+func (s *Store) SeedSetupIfEmpty(setup SetupValues) error {
+	empty, err := s.Empty()
+	if err != nil {
+		return fmt.Errorf("seed setup: %w", err)
+	}
+	if !empty {
+		return nil
+	}
+	if setup.Timezone == "" {
+		setup.Timezone = DefaultTimezone
+	}
+	if err := s.SetTimezone(setup.Timezone); err != nil {
+		return fmt.Errorf("seed setup: %w", err)
+	}
+	if err := s.SaveRetentionSettings(RetentionSettings{
+		MessageLogMaxDays: setup.MessageLogMaxDays,
+		MessageLogMaxSize: setup.MessageLogMaxSize,
+	}); err != nil {
+		return fmt.Errorf("seed setup: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) hasStoredSetup() (bool, error) {
+	for _, key := range []string{settingTimezone, settingMessageLogMaxDays, settingMessageLogMaxSize} {
+		_, ok, err := s.setting(key)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *Store) setting(key string) (string, bool, error) {

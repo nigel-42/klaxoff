@@ -12,8 +12,9 @@ import (
 // Store is the SQLite-backed persistence handle. Schema work lives here so
 // later table methods can share one connection and one migration path.
 type Store struct {
-	db   *sql.DB
-	path string
+	db         *sql.DB
+	path       string
+	createdNew bool
 }
 
 // Open creates or opens the SQLite database at path, then validates the
@@ -23,6 +24,11 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open database: path is empty")
 	}
 	if err := ensureParentDir(path); err != nil {
+		return nil, err
+	}
+
+	createdNew, err := databaseFileIsEmpty(path)
+	if err != nil {
 		return nil, err
 	}
 
@@ -41,7 +47,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open database %s: enable foreign keys: %w", path, err)
 	}
 
-	s := &Store{db: db, path: path}
+	s := &Store{db: db, path: path, createdNew: createdNew}
 	if err := s.migrateOnLaunch(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -62,6 +68,32 @@ func (s *Store) Close() error {
 // Path returns the database file path.
 func (s *Store) Path() string {
 	return s.path
+}
+
+// Empty reports whether this handle opened a database that had just been
+// created and therefore has no previously stored setup. A missing file, or a
+// zero-length file, is empty. An existing non-empty SQLite file is not empty,
+// even if setup keys have not been written yet.
+func (s *Store) Empty() (bool, error) {
+	if !s.createdNew {
+		return false, nil
+	}
+	hasSetup, err := s.hasStoredSetup()
+	if err != nil {
+		return false, err
+	}
+	return !hasSetup, nil
+}
+
+func databaseFileIsEmpty(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("open database %s: %w", path, err)
+	}
+	return info.Size() == 0, nil
 }
 
 func ensureParentDir(path string) error {

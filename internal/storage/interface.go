@@ -60,8 +60,13 @@ type Storage interface {
 	SaveEffluentChannel(cfg ChannelConfig) error
 	ListEffluentChannels() ([]ChannelConfig, error)
 
+	GetTimezone() (string, error)
+	SetTimezone(timezone string) error
 	GetRetentionSettings() (RetentionSettings, error)
 	SaveRetentionSettings(settings RetentionSettings) error
+	SetMessageLogMaxDays(days int) error
+	SetMessageLogMaxSize(size int64) error
+	SeedSetupIfEmpty(setup SetupValues) error
 
 	AppendInputLog(entry InputLogEntry) (*InputLogEntry, error)
 	ReadInputLog() ([]InputLogEntry, error)
@@ -152,11 +157,21 @@ type RetentionSettings struct {
 }
 
 const (
+	DefaultTimezone          = "UTC"
 	DefaultMessageLogMaxDays = 30
 	DefaultMessageLogMaxSize = 32 << 20
+	settingTimezone          = "timezone"
 	settingMessageLogMaxDays = "message_log_max_days"
 	settingMessageLogMaxSize = "message_log_max_size"
 )
+
+// SetupValues are database setup values used only to seed an empty database.
+// They are not the ongoing configured state of timezone or log retention.
+type SetupValues struct {
+	Timezone          string
+	MessageLogMaxDays int
+	MessageLogMaxSize int64
+}
 
 // InputLogEntry is one stored incoming notice or user action.
 type InputLogEntry struct {
