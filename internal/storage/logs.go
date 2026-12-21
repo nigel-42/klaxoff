@@ -154,27 +154,23 @@ func (s *Store) pruneLog(table, timeColumn string, columns []string, now time.Ti
 
 func (s *Store) pruneLogBySize(table, timeColumn string, columns []string, maxSize int64) error {
 	sizeExpr := rowByteSizeExpr(columns)
-	for {
-		var size int64
-		if err := s.db.QueryRow(`SELECT COALESCE(SUM(` + sizeExpr + `), 0) FROM ` + table).Scan(&size); err != nil {
-			return err
-		}
-		if size <= maxSize {
-			return nil
-		}
-
-		var id int64
-		err := s.db.QueryRow(`SELECT id FROM ` + table + ` ORDER BY ` + timeColumn + ` ASC, id ASC LIMIT 1`).Scan(&id)
-		if err == sql.ErrNoRows {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE id = ?`, id); err != nil {
-			return err
-		}
-	}
+	_, err := s.db.Exec(`
+WITH sized AS (
+  SELECT id,
+         `+sizeExpr+` AS row_bytes,
+         SUM(`+sizeExpr+`) OVER (ORDER BY `+timeColumn+`, id) AS oldest_first
+  FROM `+table+`
+),
+total AS (
+  SELECT COALESCE(SUM(`+sizeExpr+`), 0) AS n FROM `+table+`
+)
+DELETE FROM `+table+`
+WHERE id IN (
+  SELECT id FROM sized, total
+  WHERE total.n > ?
+    AND oldest_first - row_bytes < total.n - ?
+)`, maxSize, maxSize)
+	return err
 }
 
 func rowByteSizeExpr(columns []string) string {

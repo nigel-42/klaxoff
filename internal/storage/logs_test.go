@@ -305,6 +305,121 @@ func TestSizeCountingUsesBytesForNonASCIIText(t *testing.T) {
 	}
 }
 
+func TestSizePruneBreaksTimestampTiesByID(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+	stamp := now.Add(-time.Hour)
+
+	first, err := store.AppendInputLog(InputLogEntry{ReceivedAt: stamp, Payload: "tie-one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.AppendInputLog(InputLogEntry{ReceivedAt: stamp, Payload: "tie-two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := store.AppendInputLog(InputLogEntry{ReceivedAt: stamp, Payload: "tie-three"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !(first.ID < second.ID && second.ID < third.ID) {
+		t.Fatalf("ids = %d %d %d, want increasing insert order", first.ID, second.ID, third.ID)
+	}
+
+	limit := inputRowBytes(t, store, third.ID)
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 30, MessageLogMaxSize: limit}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneInputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 1 || inputs[0].ID != third.ID {
+		t.Fatalf("tie prune = %#v, want only newest id %d", inputs, third.ID)
+	}
+
+	outFirst, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: stamp, Target: "slog:ops", Result: "sent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outSecond, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: stamp, Target: "slog:ops", Result: "failed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outLimit := outputRowBytes(t, store, outSecond.ID)
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 30, MessageLogMaxSize: outLimit}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneOutputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	outputs, err := store.ReadOutputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outputs) != 1 || outputs[0].ID != outSecond.ID {
+		t.Fatalf("output tie prune = %#v, want only newest id %d, removed %d", outputs, outSecond.ID, outFirst.ID)
+	}
+}
+
+func TestSizePruneRemovesRowLargerThanLimit(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+
+	small, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now.Add(-2 * time.Hour), Payload: "small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	huge, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now.Add(-time.Hour), Payload: "this-newest-row-is-larger-than-the-limit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := inputRowBytes(t, store, huge.ID) - 1
+	if limit < inputRowBytes(t, store, small.ID) {
+		t.Fatal("setup should leave the newest row larger than the limit")
+	}
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 30, MessageLogMaxSize: limit}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneInputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 0 {
+		t.Fatalf("oversized newest row should be removed, got %#v", inputs)
+	}
+
+	outHuge, err := store.AppendOutputLog(OutputLogEntry{
+		RecordedAt: now.Add(-time.Hour),
+		Target:     "slog:ops-with-a-very-long-target-name-for-size",
+		Result:     "sent",
+		Receipt:    "receipt-bytes",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outLimit := outputRowBytes(t, store, outHuge.ID) - 1
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 30, MessageLogMaxSize: outLimit}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneOutputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	outputs, err := store.ReadOutputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outputs) != 0 {
+		t.Fatalf("oversized output row should be removed, got %#v", outputs)
+	}
+}
+
 func TestDefaultMessageLogMaxSizeIs32MiB(t *testing.T) {
 	if DefaultMessageLogMaxSize != 32<<20 {
 		t.Fatalf("DefaultMessageLogMaxSize = %d, want %d", DefaultMessageLogMaxSize, 32<<20)
