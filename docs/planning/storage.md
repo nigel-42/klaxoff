@@ -86,7 +86,12 @@ Effluent channels may also be configured through Docker Compose environment vari
 - Schema changes use schema versions with a migration facility.
 - The storage package handles schema validation and migration.
 - Storage operations include validate-schema and attempt-migration.
-- The database is migrated on launch.
+- A fresh database receives the current schema in one application, not by replaying earlier development steps.
+- One recorded schema version distinguishes an older or newer database from the current schema.
+- On launch, a same-version database is validated before launch and otherwise left unchanged.
+- A database newer than this build fails launch.
+- An older database is migrated on a temporary copy. The current schema owns one ETL function, updated when the schema changes. That ETL chooses the upgrade path from the database's source version. The temporary database is validated, and the original file is replaced only when validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
+- The migration runner receives the target version, the expected schema, and the ETL function as inputs. Production launch passes the current schema version, the current expected schema, and the current ETL function.
 
 ### Tables in scope
 
@@ -320,7 +325,7 @@ The storage package handles schema validation and migration. These operations ar
 - validate the schema
 - attempt a migration
 
-The database is migrated on launch.
+A same-version database is validated before launch. An older database is migrated on a temporary copy through the current schema ETL, then validated, and the original file is replaced only after that validation passes.
 
 ## Open questions
 

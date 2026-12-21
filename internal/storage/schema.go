@@ -6,140 +6,56 @@ import (
 	"strings"
 )
 
-// CurrentSchemaVersion is the schema version this build migrates to.
-const CurrentSchemaVersion = 6
+// CurrentSchemaVersion is the first current schema for this project.
+// Versions 1-6 from storage subtasks 4.1-4.6 were unreleased development
+// history. Nothing is deployed, so the consolidated current schema starts at 1.
+const CurrentSchemaVersion = 1
 
 type tableSchema struct {
 	name    string
 	columns []string
 }
 
-// expectedSchema lists the tables and columns required at each schema version.
-// Later migrations append to this map so validation stays aligned with the
-// recorded version.
-var expectedSchema = map[int][]tableSchema{
-	1: {
-		{name: "schema_version", columns: []string{"id", "version"}},
-	},
-	2: {
-		{name: "schema_version", columns: []string{"id", "version"}},
-		{name: "cases", columns: []string{
-			"id", "source", "subject", "severity",
-			"escalation_level", "next_escalation_at", "started_at",
-		}},
-	},
-	3: {
-		{name: "schema_version", columns: []string{"id", "version"}},
-		{name: "cases", columns: []string{
-			"id", "source", "subject", "severity",
-			"escalation_level", "next_escalation_at", "started_at",
-		}},
-		{name: "scheduled_messages", columns: []string{
-			"id", "case_id", "due_at", "payload",
-		}},
-		{name: "outbox", columns: []string{
-			"id", "case_id", "next_attempt_at", "payload",
-		}},
-	},
-	4: {
-		{name: "schema_version", columns: []string{"id", "version"}},
-		{name: "cases", columns: []string{
-			"id", "source", "subject", "severity",
-			"escalation_level", "next_escalation_at", "started_at",
-		}},
-		{name: "scheduled_messages", columns: []string{
-			"id", "case_id", "due_at", "payload",
-		}},
-		{name: "outbox", columns: []string{
-			"id", "case_id", "next_attempt_at", "payload",
-		}},
-		{name: "topic_configuration", columns: []string{
-			"topic", "configuration", "escalations", "ack_limits",
-		}},
-		{name: "mute_schedules", columns: []string{
-			"id", "topic", "target", "schedule",
-		}},
-		{name: "routing_rules", columns: []string{
-			"id", "rule",
-		}},
-		{name: "targets", columns: []string{
-			"id", "definition",
-		}},
-	},
-	5: {
-		{name: "schema_version", columns: []string{"id", "version"}},
-		{name: "cases", columns: []string{
-			"id", "source", "subject", "severity",
-			"escalation_level", "next_escalation_at", "started_at",
-		}},
-		{name: "scheduled_messages", columns: []string{
-			"id", "case_id", "due_at", "payload",
-		}},
-		{name: "outbox", columns: []string{
-			"id", "case_id", "next_attempt_at", "payload",
-		}},
-		{name: "topic_configuration", columns: []string{
-			"topic", "configuration", "escalations", "ack_limits",
-		}},
-		{name: "mute_schedules", columns: []string{
-			"id", "topic", "target", "schedule",
-		}},
-		{name: "routing_rules", columns: []string{
-			"id", "rule",
-		}},
-		{name: "targets", columns: []string{
-			"id", "definition",
-		}},
-		{name: "influent_channels", columns: []string{
-			"name", "settings", "blob_version",
-		}},
-		{name: "effluent_channels", columns: []string{
-			"name", "settings", "blob_version",
-		}},
-		{name: "settings", columns: []string{
-			"key", "value",
-		}},
-	},
-	6: {
-		{name: "schema_version", columns: []string{"id", "version"}},
-		{name: "cases", columns: []string{
-			"id", "source", "subject", "severity",
-			"escalation_level", "next_escalation_at", "started_at",
-		}},
-		{name: "scheduled_messages", columns: []string{
-			"id", "case_id", "due_at", "payload",
-		}},
-		{name: "outbox", columns: []string{
-			"id", "case_id", "next_attempt_at", "payload",
-		}},
-		{name: "topic_configuration", columns: []string{
-			"topic", "configuration", "escalations", "ack_limits",
-		}},
-		{name: "mute_schedules", columns: []string{
-			"id", "topic", "target", "schedule",
-		}},
-		{name: "routing_rules", columns: []string{
-			"id", "rule",
-		}},
-		{name: "targets", columns: []string{
-			"id", "definition",
-		}},
-		{name: "influent_channels", columns: []string{
-			"name", "settings", "blob_version",
-		}},
-		{name: "effluent_channels", columns: []string{
-			"name", "settings", "blob_version",
-		}},
-		{name: "settings", columns: []string{
-			"key", "value",
-		}},
-		{name: "input_log", columns: []string{
-			"id", "received_at", "payload",
-		}},
-		{name: "output_log", columns: []string{
-			"id", "recorded_at", "case_id", "target", "escalation_level", "result", "receipt",
-		}},
-	},
+// currentSchema is the expected schema for CurrentSchemaVersion.
+var currentSchema = []tableSchema{
+	{name: "schema_version", columns: []string{"id", "version"}},
+	{name: "cases", columns: []string{
+		"id", "source", "subject", "severity",
+		"escalation_level", "next_escalation_at", "started_at",
+	}},
+	{name: "scheduled_messages", columns: []string{
+		"id", "case_id", "due_at", "payload",
+	}},
+	{name: "outbox", columns: []string{
+		"id", "case_id", "next_attempt_at", "payload",
+	}},
+	{name: "topic_configuration", columns: []string{
+		"topic", "configuration", "escalations", "ack_limits",
+	}},
+	{name: "mute_schedules", columns: []string{
+		"id", "topic", "target", "schedule",
+	}},
+	{name: "routing_rules", columns: []string{
+		"id", "rule",
+	}},
+	{name: "targets", columns: []string{
+		"id", "definition",
+	}},
+	{name: "influent_channels", columns: []string{
+		"name", "settings", "blob_version",
+	}},
+	{name: "effluent_channels", columns: []string{
+		"name", "settings", "blob_version",
+	}},
+	{name: "settings", columns: []string{
+		"key", "value",
+	}},
+	{name: "input_log", columns: []string{
+		"id", "received_at", "payload",
+	}},
+	{name: "output_log", columns: []string{
+		"id", "recorded_at", "case_id", "target", "escalation_level", "result", "receipt",
+	}},
 }
 
 // SchemaVersion reads the recorded schema version. A database that has not
@@ -190,37 +106,22 @@ func recordSchemaVersion(db execer, version int) error {
 	return nil
 }
 
-// ValidateSchema checks that the database matches the schema expected for
-// its recorded version.
+// ValidateSchema checks that the database matches the expected schema for
+// this store's target version.
 func (s *Store) ValidateSchema() error {
 	version, err := s.SchemaVersion()
 	if err != nil {
 		return fmt.Errorf("validate schema: %w", err)
 	}
-	return validateSchema(s.db, version)
+	if version != s.targetVersion {
+		return fmt.Errorf("validate schema: database schema version %d does not match target version %d", version, s.targetVersion)
+	}
+	return validateSchema(s.db, version, s.expectedSchema)
 }
 
-func validateSchema(db *sql.DB, version int) error {
-	if version == 0 {
-		tables, err := userTables(db)
-		if err != nil {
-			return fmt.Errorf("validate schema: %w", err)
-		}
-		if len(tables) > 0 {
-			return fmt.Errorf("validate schema: database has tables %s but no recorded schema version", strings.Join(tables, ", "))
-		}
-		return nil
-	}
-	if version > CurrentSchemaVersion {
-		return fmt.Errorf("validate schema: database schema version %d is newer than this build (%d)", version, CurrentSchemaVersion)
-	}
+func validateSchema(db *sql.DB, version int, want []tableSchema) error {
 	if version < 0 {
 		return fmt.Errorf("validate schema: invalid schema version %d", version)
-	}
-
-	want, ok := expectedSchema[version]
-	if !ok {
-		return fmt.Errorf("validate schema: no schema definition for version %d", version)
 	}
 
 	gotTables, err := userTables(db)

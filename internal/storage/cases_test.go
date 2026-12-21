@@ -1,12 +1,9 @@
 package storage
 
 import (
-	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 func TestCaseMethods(t *testing.T) {
@@ -131,27 +128,8 @@ func TestOpenCaseRejectsDuplicateSourceAndSubject(t *testing.T) {
 	}
 }
 
-func TestOpenMigratesVersion1DatabaseToCurrent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "klaxoff.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`
-		CREATE TABLE schema_version (
-			id INTEGER PRIMARY KEY CHECK (id = 1),
-			version INTEGER NOT NULL
-		)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO schema_version (id, version) VALUES (1, 1)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	store := openTestStoreAt(t, path)
+func TestFreshDatabaseAppliesCurrentSchema(t *testing.T) {
+	store := openTestStore(t)
 	version, err := store.SchemaVersion()
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +138,7 @@ func TestOpenMigratesVersion1DatabaseToCurrent(t *testing.T) {
 		t.Fatalf("schema version = %d, want %d", version, CurrentSchemaVersion)
 	}
 	if _, err := store.ListOpenCases(); err != nil {
-		t.Fatalf("cases table missing after migration: %v", err)
+		t.Fatalf("cases table missing from current schema: %v", err)
 	}
 }
 

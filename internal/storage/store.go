@@ -12,14 +12,23 @@ import (
 // Store is the SQLite-backed persistence handle. Schema work lives here so
 // later table methods can share one connection and one migration path.
 type Store struct {
-	db         *sql.DB
-	path       string
-	createdNew bool
+	db             *sql.DB
+	path           string
+	createdNew     bool
+	targetVersion  int
+	expectedSchema []tableSchema
+	etl            etlFunc
 }
 
-// Open creates or opens the SQLite database at path, then validates the
-// schema and applies any pending migrations.
+// Open creates or opens the SQLite database at path, then applies the current
+// schema, validates a same-version database, or migrates an older database.
 func Open(path string) (*Store, error) {
+	return OpenWithSchema(path, CurrentSchemaVersion, currentSchema, currentETL)
+}
+
+// OpenWithSchema opens path using the supplied target version, expected
+// schema, and ETL function. Production launch uses Open.
+func OpenWithSchema(path string, targetVersion int, expected []tableSchema, etl etlFunc) (*Store, error) {
 	if path == "" {
 		return nil, fmt.Errorf("open database: path is empty")
 	}
@@ -32,24 +41,21 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 
-	db, err := sql.Open("sqlite", path)
+	db, err := openSQLite(path)
 	if err != nil {
 		return nil, fmt.Errorf("open database %s: %w", path, err)
 	}
-	db.SetMaxOpenConns(1)
 
-	if err := db.Ping(); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("open database %s: %w", path, err)
+	s := &Store{
+		db:             db,
+		path:           path,
+		createdNew:     createdNew,
+		targetVersion:  targetVersion,
+		expectedSchema: expected,
+		etl:            etl,
 	}
-	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("open database %s: enable foreign keys: %w", path, err)
-	}
-
-	s := &Store{db: db, path: path, createdNew: createdNew}
-	if err := s.migrateOnLaunch(); err != nil {
-		_ = db.Close()
+	if err := s.prepareLaunch(); err != nil {
+		_ = s.Close()
 		return nil, err
 	}
 	return s, nil

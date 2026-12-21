@@ -138,8 +138,141 @@ func TestOpenFailsOnNewerSchemaVersion(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected newer schema version to fail")
 	}
-	if !strings.Contains(err.Error(), "schema validation failed") {
-		t.Fatalf("error = %q, want schema validation failed", err)
+	if !strings.Contains(err.Error(), "newer than this build") {
+		t.Fatalf("error = %q, want newer schema version", err)
+	}
+}
+
+func TestOlderDatabaseMigratesOnTemporaryCopy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "klaxoff.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.OpenCase(Case{Source: "src", Subject: "keep-me", Severity: "info"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	nextSchema := append([]tableSchema{}, currentSchema...)
+	nextSchema = append(nextSchema, tableSchema{name: "future_notes", columns: []string{"id", "note"}})
+	nextETL := func(db *sql.DB, sourceVersion int) error {
+		if sourceVersion != CurrentSchemaVersion {
+			return fmt.Errorf("unexpected source version %d", sourceVersion)
+		}
+		_, err := db.Exec(`CREATE TABLE future_notes (id INTEGER PRIMARY KEY, note TEXT NOT NULL)`)
+		return err
+	}
+
+	store, err = OpenWithSchema(path, CurrentSchemaVersion+1, nextSchema, nextETL)
+	if err != nil {
+		t.Fatalf("migrate to theoretical schema: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	version, err := store.SchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != CurrentSchemaVersion+1 {
+		t.Fatalf("schema version = %d, want %d", version, CurrentSchemaVersion+1)
+	}
+	found, err := store.FindOpenCase("src", "keep-me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == nil {
+		t.Fatal("migration lost existing case data")
+	}
+	var name string
+	if err := store.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'future_notes'`).Scan(&name); err != nil {
+		t.Fatalf("theoretical table missing: %v", err)
+	}
+	if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
+		t.Fatal("temporary migration database was left behind")
+	}
+}
+
+func TestFailedMigrationLeavesOriginalUnchanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "klaxoff.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	failingETL := func(db *sql.DB, sourceVersion int) error {
+		return fmt.Errorf("forced migration failure")
+	}
+	_, err = OpenWithSchema(path, CurrentSchemaVersion+1, currentSchema, failingETL)
+	if err == nil {
+		t.Fatal("expected migration to fail")
+	}
+	if !strings.Contains(err.Error(), "schema migration failed") {
+		t.Fatalf("error = %q, want schema migration failed", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("failed migration changed the original database file")
+	}
+}
+
+func TestFailedMigrationValidationLeavesOriginalUnchanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "klaxoff.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	nextSchema := append([]tableSchema{}, currentSchema...)
+	nextSchema = append(nextSchema, tableSchema{name: "future_notes", columns: []string{"id", "note"}})
+	incompleteETL := func(db *sql.DB, sourceVersion int) error {
+		return nil
+	}
+	_, err = OpenWithSchema(path, CurrentSchemaVersion+1, nextSchema, incompleteETL)
+	if err == nil {
+		t.Fatal("expected validation after migration to fail")
+	}
+	if !strings.Contains(err.Error(), "schema migration failed") {
+		t.Fatalf("error = %q, want schema migration failed", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("failed validation changed the original database file")
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("original database no longer opens at the current schema: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	version, err := reopened.SchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != CurrentSchemaVersion {
+		t.Fatalf("original version = %d, want %d", version, CurrentSchemaVersion)
 	}
 }
 
