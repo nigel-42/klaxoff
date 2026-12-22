@@ -44,7 +44,7 @@ Adapters can run side by side, each with its own handling for its source.
 
 The internal schema aligns with CloudEvents naming where reasonable. CloudEvents is not used in the first version, but a later CloudEvents input adapter should mostly pass fields through.
 
-Incoming messages are either notices or user actions. User actions are kept separate from notices because they come from recipients and carry different fields.
+The required message types from influent adapters are `klaxoff.notify` (notice) and `klaxoff.resolve` (resolved). Users will also need a resolved message type and an ack message type. Those user message types are kept separate from adapter notices because they come from recipients and carry different fields. Their architecture is TBD and is covered in #19.
 
 #### Notice
 
@@ -52,7 +52,7 @@ A notice has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve. R
 
 - `id`: unique message ID, for diagnostics and logs. In CloudEvents, source + id identifies an event.
 - `source`: who sent it, and part of the correlation match. CloudEvents source is a URI reference, so URI-style names are preferred.
-- `type`: the message kind. Values are `klaxoff.notify`, `klaxoff.resolve`, `klaxoff.ack`, and `klaxoff.userresolve`. CloudEvents recommends a reverse-DNS prefix, which can be adopted later.
+- `type`: the message kind. Required influent adapter values are `klaxoff.notify` and `klaxoff.resolve`. CloudEvents recommends a reverse-DNS prefix, which can be adopted later.
 - `subject`: the correlation key, a stable string chosen by the source. Matching uses source + subject.
 - `time`: when the source says it happened (`occurred_at`).
 - `topic`: extension attribute, a dotted path such as `wife.chores`.
@@ -63,7 +63,7 @@ A notice has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve. R
 
 #### User action
 
-A user action has type `klaxoff.ack` or `klaxoff.userresolve`.
+Users will need a resolved message type and an ack message type. The current names are `klaxoff.userresolve` and `klaxoff.ack`. Their architecture is TBD and is covered in #19. These are not required influent adapter message types.
 
 - `id`, `source`, `type`, `time`, and `received_at`.
 - The case, identified by `source` + `subject`, or by a case ID that Klaxoff included in the notice.
@@ -82,17 +82,17 @@ The outgoing channel structure will likely depend on the channel.
 
 ### Incoming message kinds
 
-`klaxoff.notify` is a normal alert or reminder. If no case is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat, and the existing case and its escalation continue.
+`klaxoff.notify` is a normal alert or reminder. If no case is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
 A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. One-time versus case is set per routing rule, not per topic alone, so for example info on a topic can be one-time while critical on the same topic is a case. Incoming notices carry no one-time flag or field. Klaxoff, as router and scheduler, owns that decision. The only difference is that a one-time notice is not written to the cases table, because there is nothing to resolve. It still gets the input log entry and a scheduled message.
 
-Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration, and treats unconfigured topic/severity combinations as cases.
+An unconfigured topic/severity combination defaults to a case. Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration.
 
 `klaxoff.resolve` is a source resolve. It says the condition has cleared, which matters for system status. It closes the open case with the same source and subject, and clears that case's pending messages, including outbox entries. A resolve with no matching open case is recorded and ignored.
 
-What the durable save writes depends on the notice. A `klaxoff.notify` with no open case gets the input log entry, a new case, and a scheduled message due now. The core message path stores the severity. A repeat leaves the open case unchanged. A one-time notice is not written to the cases table, and gets the log entry and a scheduled message. A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries. A resolve with no matching case is recorded and ignored.
+What the durable save writes depends on the notice. A `klaxoff.notify` with no open case gets the input log entry, a new case, and a scheduled message due now. The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send. A one-time notice is not written to the cases table, and gets the log entry and a scheduled message. A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries. A resolve with no matching case is recorded and ignored.
 
-`klaxoff.ack` and `klaxoff.userresolve` are user actions on a case. A user resolve closes the case. For example, a user may resolve a critical case that has since dropped to warning, and a later report opens a new case.
+User ack and user resolve are actions on a case. A user resolve closes the case. For example, a user may resolve a critical case that has since dropped to warning, and a later report opens a new case. Their architecture is TBD and is covered in #19.
 
 Most notices are one-time, or are cleared by a user ack or resolve. System status needs clearing from the source.
 
@@ -122,11 +122,11 @@ Future UIs will offer inheritance and overrides as a convenience: settings on `w
 
 Topic configuration includes routing targets, escalation policies, and ack limits. One topic configuration table holds topic configuration, escalation definitions, and ack limits. Escalation definitions are per topic and per severity. Mute schedules stay in their own table, because mute settings are per topic and target.
 
-A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone. Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration, and treats unconfigured topic/severity combinations as cases.
+A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone. An unconfigured topic/severity combination defaults to a case. Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration.
 
 ### Severity changes
 
-The core message path stores the severity. A repeat leaves the open case unchanged. Severity raise and lower belongs to #9.
+The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
 An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
 
@@ -259,7 +259,7 @@ Each escalation level of each severity curve has a full definition, including it
 
 Stored timestamps let Klaxoff recover escalation state after a restart, because escalation position is based on elapsed time since the case start. Due work is found in the scheduled messages table. After a restart, open cases can be listed for recovery. How that recovery is implemented is left for later. Architectures for message polling, including timers versus a polling process, will be discussed later. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 
-A `klaxoff.notify` opens a case when none is open for that source and subject. Repeats continue the existing case and its escalation. Source `klaxoff.resolve` and user `klaxoff.userresolve` close the case.
+A `klaxoff.notify` opens a case when none is open for that source and subject. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send. Source `klaxoff.resolve` closes the case. User resolve also closes the case. User ack and user resolve architecture is TBD and is covered in #19.
 
 Recipients acknowledge or resolve cases through influent plugins, such as a callback link or a chat bot reply. User acks and resolves must be authenticated. See [Authentication](#authentication).
 

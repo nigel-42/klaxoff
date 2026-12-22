@@ -29,8 +29,8 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 ### Notices and cases
 
-- Notice is the only influent message type.
-- Whether a notice is one-time or opens a case is Klaxoff configuration, available per topic, not something the influent message distinguishes.
+- The required influent adapter message types are `klaxoff.notify` (notice) and `klaxoff.resolve` (resolved). Users will also need a resolved message type and an ack message type. Their architecture is TBD and is covered in #19.
+- Whether a notify is one-time or opens a case is Klaxoff configuration, set per routing rule, not something the influent message distinguishes. A routing rule is a topic + severity combination. An unconfigured topic/severity combination defaults to a case.
 - A one-time notice has no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
 - Case is an internal Klaxoff core idea only. A case is the stored item that stays open until the source or a user resolves it, and it handles stateful effluent messaging.
 - An open case is looked up by source and subject. That lookup is kept and is no longer under discussion.
@@ -235,6 +235,8 @@ Delivery records.
 - prune entries past retention
 
 ### Routing rules
+
+A routing rule is a topic + severity combination. The stored shape of the routing_rules table is left to #11.
 
 List and save were reviewed as good.
 
