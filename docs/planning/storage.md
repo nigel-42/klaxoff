@@ -74,6 +74,7 @@ Also stored in SQLite:
 - scheduled messages
 - outbox entries
 - log retention
+- server time zone
 - effluent channel configuration
 
 Effluent channel configuration belongs in SQLite so it can be changed while Klaxoff is running.
@@ -85,7 +86,12 @@ Effluent channels may also be configured through Docker Compose environment vari
 - Schema changes use schema versions with a migration facility.
 - The storage package handles schema validation and migration.
 - Storage operations include validate-schema and attempt-migration.
-- The database is migrated on launch.
+- A fresh database receives the current schema in one application, not by replaying earlier development steps.
+- One recorded schema version distinguishes an older or newer database from the current schema.
+- On launch, a same-version database is validated before launch and otherwise left unchanged.
+- A database newer than this build fails launch.
+- An older database is migrated on a temporary copy. The current schema owns one ETL function, updated when the schema changes. That ETL chooses the upgrade path from the database's source version. The temporary database is validated, and the original file is replaced only when validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
+- The migration runner receives the target version, the expected schema, and the ETL function as inputs. Production launch passes the current schema version, the current expected schema, and the current ETL function.
 
 ### Tables in scope
 
@@ -285,8 +291,25 @@ Existing methods were reviewed as good.
 
 The owner's view is that a small settings table makes sense, because more settings will likely be added as the project grows.
 
+Log retention stays in the SQLite settings table so later UI layers can edit it. Mixing that ongoing state with file, environment, and flag sources would be messy. Pruning uses the values stored in settings.
+
 - get retention settings
 - save retention settings
+- set `message_log_max_days`
+- set `message_log_max_size`
+
+### Time zone settings
+
+The server time zone also lives in the settings table.
+
+- get the time zone
+- set the time zone
+
+### Database setup values
+
+`setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` are launch inputs used only to seed an empty database. They are not the ongoing configured state of those settings. Seeding uses the existing order: defaults, then the config file, then environment variables, then flags.
+
+An empty database is one that has just been created and has no previously stored setup. On later launches, when the database is not empty, those launch inputs do not change the stored time zone or log limits.
 
 ### Schema version
 
@@ -302,7 +325,7 @@ The storage package handles schema validation and migration. These operations ar
 - validate the schema
 - attempt a migration
 
-The database is migrated on launch.
+A same-version database is validated before launch. An older database is migrated on a temporary copy through the current schema ETL, then validated, and the original file is replaced only after that validation passes.
 
 ## Open questions
 

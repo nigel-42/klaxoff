@@ -1,0 +1,258 @@
+package storage
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+)
+
+// AddScheduledMessage inserts a durable later send.
+func (s *Store) AddScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error) {
+	if msg.DueAt.IsZero() {
+		return nil, fmt.Errorf("add scheduled message: due time is required")
+	}
+	res, err := s.db.Exec(`
+		INSERT INTO scheduled_messages (case_id, due_at, payload)
+		VALUES (?, ?, ?)
+	`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("add scheduled message: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("add scheduled message: %w", err)
+	}
+	msg.ID = id
+	return &msg, nil
+}
+
+// RecordNextScheduledMessage records the next later send after a successful send.
+func (s *Store) RecordNextScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error) {
+	return s.AddScheduledMessage(msg)
+}
+
+// ListDueScheduledMessages returns scheduled messages whose due time is at or before now.
+func (s *Store) ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, error) {
+	rows, err := s.db.Query(`
+		SELECT id, case_id, due_at, payload
+		FROM scheduled_messages
+		WHERE due_at <= ?
+		ORDER BY due_at, id
+	`, formatTime(now))
+	if err != nil {
+		return nil, fmt.Errorf("list due scheduled messages: %w", err)
+	}
+	defer rows.Close()
+	return scanScheduledMessages(rows)
+}
+
+// ScheduledMessageLive reports whether a scheduled message is still in the table.
+func (s *Store) ScheduledMessageLive(id int64) (bool, error) {
+	var found int
+	err := s.db.QueryRow(`SELECT 1 FROM scheduled_messages WHERE id = ?`, id).Scan(&found)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check scheduled message: %w", err)
+	}
+	return true, nil
+}
+
+// RemoveScheduledMessagesForCase deletes scheduled messages that belong to a case.
+func (s *Store) RemoveScheduledMessagesForCase(caseID int64) error {
+	if _, err := s.db.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, caseID); err != nil {
+		return fmt.Errorf("remove scheduled messages for case: %w", err)
+	}
+	return nil
+}
+
+// MoveScheduledMessageToOutbox atomically removes a scheduled message and
+// inserts the matching outbox entry. The row cannot remain in both tables or
+// in neither table.
+func (s *Store) MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt time.Time) (*OutboxEntry, error) {
+	if nextAttemptAt.IsZero() {
+		nextAttemptAt = time.Now().UTC()
+	}
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("move scheduled message to outbox: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var msg ScheduledMessage
+	var caseID sql.NullInt64
+	var dueAt string
+	err = tx.QueryRow(`
+		SELECT id, case_id, due_at, payload FROM scheduled_messages WHERE id = ?
+	`, scheduledID).Scan(&msg.ID, &caseID, &dueAt, &msg.Payload)
+	if err == sql.ErrNoRows {
+		return nil, fmt.Errorf("move scheduled message to outbox: scheduled message %d not found", scheduledID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("move scheduled message to outbox: %w", err)
+	}
+	if caseID.Valid {
+		id := caseID.Int64
+		msg.CaseID = &id
+	}
+
+	res, err := tx.Exec(`
+		INSERT INTO outbox (case_id, next_attempt_at, payload)
+		VALUES (?, ?, ?)
+	`, nullableID(msg.CaseID), formatTime(nextAttemptAt), msg.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("move scheduled message to outbox: %w", err)
+	}
+	outboxID, err := res.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("move scheduled message to outbox: %w", err)
+	}
+	del, err := tx.Exec(`DELETE FROM scheduled_messages WHERE id = ?`, scheduledID)
+	if err != nil {
+		return nil, fmt.Errorf("move scheduled message to outbox: %w", err)
+	}
+	if err := requireAffectedOp(del, "move scheduled message to outbox", "scheduled message", scheduledID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("move scheduled message to outbox: %w", err)
+	}
+	return &OutboxEntry{
+		ID:            outboxID,
+		CaseID:        msg.CaseID,
+		NextAttemptAt: nextAttemptAt.UTC(),
+		Payload:       msg.Payload,
+	}, nil
+}
+
+// AcknowledgeReceipt deletes an outbox entry after delivery is confirmed.
+func (s *Store) AcknowledgeReceipt(outboxID int64) error {
+	res, err := s.db.Exec(`DELETE FROM outbox WHERE id = ?`, outboxID)
+	if err != nil {
+		return fmt.Errorf("acknowledge receipt: %w", err)
+	}
+	return requireAffectedOp(res, "acknowledge receipt", "outbox entry", outboxID)
+}
+
+// UpdateOutboxNextAttempt records the next retry time chosen by the plugin.
+func (s *Store) UpdateOutboxNextAttempt(outboxID int64, nextAttemptAt time.Time) error {
+	res, err := s.db.Exec(`UPDATE outbox SET next_attempt_at = ? WHERE id = ?`, formatTime(nextAttemptAt), outboxID)
+	if err != nil {
+		return fmt.Errorf("update outbox next attempt: %w", err)
+	}
+	return requireAffectedOp(res, "update outbox next attempt", "outbox entry", outboxID)
+}
+
+// RemoveOutboxEntriesForCase deletes outbox entries that belong to a case.
+func (s *Store) RemoveOutboxEntriesForCase(caseID int64) error {
+	if _, err := s.db.Exec(`DELETE FROM outbox WHERE case_id = ?`, caseID); err != nil {
+		return fmt.Errorf("remove outbox entries for case: %w", err)
+	}
+	return nil
+}
+
+// ListDueOutboxEntries returns outbox entries whose next attempt time is at or before now.
+func (s *Store) ListDueOutboxEntries(now time.Time) ([]OutboxEntry, error) {
+	rows, err := s.db.Query(`
+		SELECT id, case_id, next_attempt_at, payload
+		FROM outbox
+		WHERE next_attempt_at <= ?
+		ORDER BY next_attempt_at, id
+	`, formatTime(now))
+	if err != nil {
+		return nil, fmt.Errorf("list due outbox entries: %w", err)
+	}
+	defer rows.Close()
+
+	var out []OutboxEntry
+	for rows.Next() {
+		entry, err := scanOutbox(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list due outbox entries: %w", err)
+		}
+		out = append(out, *entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list due outbox entries: %w", err)
+	}
+	if out == nil {
+		out = []OutboxEntry{}
+	}
+	return out, nil
+}
+
+func scanScheduledMessages(rows *sql.Rows) ([]ScheduledMessage, error) {
+	var out []ScheduledMessage
+	for rows.Next() {
+		msg, err := scanScheduled(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list due scheduled messages: %w", err)
+		}
+		out = append(out, *msg)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list due scheduled messages: %w", err)
+	}
+	if out == nil {
+		out = []ScheduledMessage{}
+	}
+	return out, nil
+}
+
+func scanScheduled(row caseScanner) (*ScheduledMessage, error) {
+	var msg ScheduledMessage
+	var caseID sql.NullInt64
+	var dueAt string
+	if err := row.Scan(&msg.ID, &caseID, &dueAt, &msg.Payload); err != nil {
+		return nil, err
+	}
+	if caseID.Valid {
+		id := caseID.Int64
+		msg.CaseID = &id
+	}
+	t, err := parseTime(dueAt)
+	if err != nil {
+		return nil, err
+	}
+	msg.DueAt = t
+	return &msg, nil
+}
+
+func scanOutbox(row caseScanner) (*OutboxEntry, error) {
+	var entry OutboxEntry
+	var caseID sql.NullInt64
+	var next string
+	if err := row.Scan(&entry.ID, &caseID, &next, &entry.Payload); err != nil {
+		return nil, err
+	}
+	if caseID.Valid {
+		id := caseID.Int64
+		entry.CaseID = &id
+	}
+	t, err := parseTime(next)
+	if err != nil {
+		return nil, err
+	}
+	entry.NextAttemptAt = t
+	return &entry, nil
+}
+
+func nullableID(id *int64) any {
+	if id == nil {
+		return nil
+	}
+	return *id
+}
+
+func requireAffectedOp(res sql.Result, op, kind string, id int64) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%s: %s %d not found", op, kind, id)
+	}
+	return nil
+}

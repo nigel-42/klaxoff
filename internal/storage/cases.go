@@ -1,0 +1,182 @@
+package storage
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+)
+
+const timeLayout = "2006-01-02T15:04:05.000000000Z"
+
+// FindOpenCase looks up the open case for a source and subject.
+// A missing case returns (nil, nil).
+func (s *Store) FindOpenCase(source, subject string) (*Case, error) {
+	row := s.db.QueryRow(`
+		SELECT id, source, subject, severity, escalation_level, next_escalation_at, started_at
+		FROM cases
+		WHERE source = ? AND subject = ?
+	`, source, subject)
+	c, err := scanCase(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("find open case: %w", err)
+	}
+	return c, nil
+}
+
+// OpenCase inserts a new open case. One open case is allowed per source and subject.
+func (s *Store) OpenCase(c Case) (*Case, error) {
+	if c.Source == "" || c.Subject == "" {
+		return nil, fmt.Errorf("open case: source and subject are required")
+	}
+	if c.StartedAt.IsZero() {
+		c.StartedAt = time.Now().UTC()
+	}
+	res, err := s.db.Exec(`
+		INSERT INTO cases (source, subject, severity, escalation_level, next_escalation_at, started_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, c.Source, c.Subject, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), formatTime(c.StartedAt))
+	if err != nil {
+		return nil, fmt.Errorf("open case: %w", err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("open case: %w", err)
+	}
+	c.ID = id
+	return &c, nil
+}
+
+// UpdateSeverity changes the severity of an open case.
+func (s *Store) UpdateSeverity(id int64, severity string) error {
+	res, err := s.db.Exec(`UPDATE cases SET severity = ? WHERE id = ?`, severity, id)
+	if err != nil {
+		return fmt.Errorf("update severity: %w", err)
+	}
+	return requireAffected(res, "update severity", id)
+}
+
+// UpdateEscalationState changes the escalation level and next escalation time.
+func (s *Store) UpdateEscalationState(id int64, state EscalationState) error {
+	res, err := s.db.Exec(`
+		UPDATE cases SET escalation_level = ?, next_escalation_at = ? WHERE id = ?
+	`, state.Level, formatTime(state.NextEscalationAt), id)
+	if err != nil {
+		return fmt.Errorf("update escalation state: %w", err)
+	}
+	return requireAffected(res, "update escalation state", id)
+}
+
+// RemoveCase deletes an open case when it is resolved, along with its
+// scheduled messages and outbox entries.
+func (s *Store) RemoveCase(id int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, id); err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM outbox WHERE case_id = ?`, id); err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	res, err := tx.Exec(`DELETE FROM cases WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	if err := requireAffected(res, "remove case", id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("remove case: %w", err)
+	}
+	return nil
+}
+
+// ListOpenCases returns every open case, for recovery after a restart.
+func (s *Store) ListOpenCases() ([]Case, error) {
+	rows, err := s.db.Query(`
+		SELECT id, source, subject, severity, escalation_level, next_escalation_at, started_at
+		FROM cases
+		ORDER BY id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list open cases: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Case
+	for rows.Next() {
+		c, err := scanCase(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list open cases: %w", err)
+		}
+		out = append(out, *c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list open cases: %w", err)
+	}
+	if out == nil {
+		out = []Case{}
+	}
+	return out, nil
+}
+
+type caseScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanCase(row caseScanner) (*Case, error) {
+	var c Case
+	var next sql.NullString
+	var started string
+	if err := row.Scan(&c.ID, &c.Source, &c.Subject, &c.Severity, &c.EscalationLevel, &next, &started); err != nil {
+		return nil, err
+	}
+	startedAt, err := parseTime(started)
+	if err != nil {
+		return nil, err
+	}
+	c.StartedAt = startedAt
+	if next.Valid && next.String != "" {
+		nextAt, err := parseTime(next.String)
+		if err != nil {
+			return nil, err
+		}
+		c.NextEscalationAt = nextAt
+	}
+	return &c, nil
+}
+
+func formatTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t.UTC().Format(timeLayout)
+}
+
+func parseTime(value string) (time.Time, error) {
+	t, err := time.Parse(timeLayout, value)
+	if err != nil {
+		t, err = time.Parse(time.RFC3339, value)
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parse time %q: %w", value, err)
+	}
+	return t.UTC(), nil
+}
+
+func requireAffected(res sql.Result, op string, id int64) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%s: case %d not found", op, id)
+	}
+	return nil
+}
