@@ -71,6 +71,7 @@ type Storage interface {
 	AppendInputLog(entry InputLogEntry) (*InputLogEntry, error)
 	ReadInputLog() ([]InputLogEntry, error)
 	PruneInputLog(now time.Time) error
+	SaveIncomingNotice(write IncomingNoticeWrite) error
 
 	AppendOutputLog(entry OutputLogEntry) (*OutputLogEntry, error)
 	ReadOutputLog() ([]OutputLogEntry, error)
@@ -178,6 +179,15 @@ type InputLogEntry struct {
 	ID         int64
 	ReceivedAt time.Time
 	Payload    string
+}
+
+// IncomingNoticeWrite is the set of writes for one incoming notice. All of
+// them succeed in one transaction, or none of them do.
+type IncomingNoticeWrite struct {
+	Log       InputLogEntry
+	OpenCase  *Case
+	CloseCase *int64
+	Scheduled *ScheduledMessage
 }
 
 // OutputLogEntry is one delivery record.

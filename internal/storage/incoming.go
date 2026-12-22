@@ -1,0 +1,85 @@
+package storage
+
+import (
+	"fmt"
+	"time"
+)
+
+// SaveIncomingNotice performs all writes for an incoming notice in one
+// database transaction: the input log entry, the case open or close as
+// applicable, and a scheduled message due now. All succeed, or none do.
+func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("save incoming notice: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	entry := write.Log
+	if entry.ReceivedAt.IsZero() {
+		entry.ReceivedAt = time.Now().UTC()
+	}
+	if _, err := tx.Exec(`INSERT INTO input_log (received_at, payload) VALUES (?, ?)`, formatTime(entry.ReceivedAt), entry.Payload); err != nil {
+		return fmt.Errorf("save incoming notice: %w", err)
+	}
+
+	var openedID int64
+	if write.OpenCase != nil {
+		c := *write.OpenCase
+		if c.Source == "" || c.Subject == "" {
+			return fmt.Errorf("save incoming notice: source and subject are required")
+		}
+		if c.StartedAt.IsZero() {
+			c.StartedAt = time.Now().UTC()
+		}
+		res, err := tx.Exec(`
+			INSERT INTO cases (source, subject, severity, escalation_level, next_escalation_at, started_at)
+			VALUES (?, ?, ?, ?, ?, ?)
+		`, c.Source, c.Subject, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), formatTime(c.StartedAt))
+		if err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+		openedID, err = res.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+	}
+
+	if write.CloseCase != nil {
+		id := *write.CloseCase
+		if _, err := tx.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, id); err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM outbox WHERE case_id = ?`, id); err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+		res, err := tx.Exec(`DELETE FROM cases WHERE id = ?`, id)
+		if err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+		if err := requireAffected(res, "save incoming notice", id); err != nil {
+			return err
+		}
+	}
+
+	if write.Scheduled != nil {
+		msg := *write.Scheduled
+		if msg.DueAt.IsZero() {
+			return fmt.Errorf("save incoming notice: scheduled message due time is required")
+		}
+		if msg.CaseID == nil && openedID != 0 {
+			msg.CaseID = &openedID
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO scheduled_messages (case_id, due_at, payload)
+			VALUES (?, ?, ?)
+		`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload); err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("save incoming notice: %w", err)
+	}
+	return nil
+}
