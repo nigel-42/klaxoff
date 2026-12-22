@@ -1,0 +1,77 @@
+# Core message path
+
+This document records decisions agreed so far for step 3, the core message path (issue #5). Agreed decisions are listed first. Open questions are listed separately. Nothing here should be read as a decision beyond what has been agreed.
+
+The owner uses **influent** for inputs and **effluent** for outputs. Those terms are used below.
+
+## Agreed decisions
+
+### Scope of this step
+
+Step 3 is planning the core message path: internal message types, the influent plugin interface, and the durable save that happens before the adapter is told it may acknowledge.
+
+This step, and the matching implementation in #6, cover only `klaxoff.notify` and `klaxoff.resolve` notices. User ack and user resolve are left to #19. HTTP adapter details and authentication are left to #7.
+
+Resolve is its own message type. There is no resolved flag.
+
+#6 stores the severity. A repeat leaves the open case unchanged. Severity raise and lower belongs to #9.
+
+A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone, so for example info on a topic can be one-time while critical on the same topic is a case.
+
+Until the topic configuration format is designed in #11, #6 reads only a one-time setting from topic configuration, and treats unconfigured topic/severity combinations as cases.
+
+### Influent plugin interface
+
+Each input adapter implements one Go interface with `Start(ctx, sink)`. The adapter calls `sink.Submit(ctx, notice)`.
+
+A nil error from Submit means it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary, for example for HTTP responses.
+
+### Save before acknowledge
+
+A single storage method performs all writes for an incoming notice in one database transaction. Those writes are the input log entry, the case open, update, or close as applicable, and a scheduled message due now. All of those writes succeed, or none of them do.
+
+The adapter acknowledges only after that method returns without error.
+
+There is no new table, and no separate inbox table. Routing and sending later work from the scheduled messages table.
+
+### One-time notices and cases
+
+One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. A routing rule is a topic + severity combination. Incoming notices carry no one-time flag or field. Klaxoff, as router and scheduler, owns that decision.
+
+The only difference is that a one-time notice is not written to the cases table, because there is nothing to resolve. It still gets the input log entry and a scheduled message.
+
+### What the save writes
+
+What the save writes depends on the notice:
+
+- A `klaxoff.notify` with no open case gets the log entry, a new case, and a scheduled message due now. #6 stores the severity on that case.
+- A repeat leaves the open case unchanged. Severity raise and lower belongs to #9.
+- A one-time notice has no case. It is not written to the cases table. It gets the log entry and a scheduled message.
+- A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries, per the existing design.
+- A resolve with no matching case is recorded and ignored.
+
+### Duplicates
+
+If an acknowledgement is lost and the source retries, a one-time notice may be sent twice. That is accepted for v1.
+
+### Implementation steps for #6
+
+Each step is one commit and one sub-issue.
+
+- 6.1 Message types: define the notify and resolve notice and validate required fields.
+- 6.2 Plugin interface: adapter interface, sink, invalid and temporary errors, registration of enabled adapters.
+- 6.3 Single-transaction save: storage method, with tests that a mid-way failure leaves nothing behind.
+- 6.4 Core handling: implement the sink for new alerts, repeats, one-time notices and resolves. One-time versus case is decided per routing rule (topic and severity).
+- 6.5 Wiring and end-to-end test: start and stop adapters from main, prove the path with a test-only adapter. HTTP is #7 and #8.
+
+## Open questions
+
+These items are still undecided, or are left for later.
+
+- Severity levels and their order are not yet defined.
+- Severity raise and lower belongs to #9.
+- The topic configuration format is designed in #11.
+- User ack and user resolve are left to #19.
+- HTTP adapter details and authentication are left to #7.
+- Architectures for message polling, including timers versus a polling process, will be discussed later. Routing and sending later work from the scheduled messages table. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
+- Full table schemas will be handled later.
