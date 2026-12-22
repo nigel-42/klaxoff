@@ -47,7 +47,7 @@ func TestProcessMissingRequiredSettingExitsNonzero(t *testing.T) {
 func TestProcessMissingFileSucceedsWithEnvPlugins(t *testing.T) {
 	bin := buildKlaxoff(t)
 	proc := startKlaxoff(t, bin, nil, append(withoutKlaxoffEnv(os.Environ()),
-		"KLAXOFF_INFLUENT_PLUGINS=test",
+		"KLAXOFF_INFLUENT_PLUGINS=http",
 		"KLAXOFF_EFFLUENT_PLUGINS=slog",
 	))
 	proc.assertStillRunning(t)
@@ -56,7 +56,7 @@ func TestProcessMissingFileSucceedsWithEnvPlugins(t *testing.T) {
 
 func TestProcessMissingFileSucceedsWithFlagPlugins(t *testing.T) {
 	bin := buildKlaxoff(t)
-	proc := startKlaxoff(t, bin, []string{"--influent-plugins", "test", "--effluent-plugins", "slog"}, withoutKlaxoffEnv(os.Environ()))
+	proc := startKlaxoff(t, bin, []string{"--influent-plugins", "http", "--effluent-plugins", "slog"}, withoutKlaxoffEnv(os.Environ()))
 	proc.assertStillRunning(t)
 	proc.stopWithSignal(t, syscall.SIGTERM)
 }
@@ -64,7 +64,7 @@ func TestProcessMissingFileSucceedsWithFlagPlugins(t *testing.T) {
 func TestStartupLogsUseSlogTextFormat(t *testing.T) {
 	bin := buildKlaxoff(t)
 	proc := startKlaxoff(t, bin, []string{
-		"--influent-plugins", "test",
+		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--log-level", "info",
 	}, withoutKlaxoffEnv(os.Environ()))
@@ -81,7 +81,7 @@ func TestStartupLogsUseSlogTextFormat(t *testing.T) {
 func TestDefaultLogLevelIsError(t *testing.T) {
 	bin := buildKlaxoff(t)
 	proc := startKlaxoff(t, bin, []string{
-		"--influent-plugins", "test",
+		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 	}, withoutKlaxoffEnv(os.Environ()))
 	proc.assertStillRunning(t)
@@ -95,14 +95,14 @@ func TestDefaultLogLevelIsError(t *testing.T) {
 
 func TestSIGINTCleanShutdown(t *testing.T) {
 	bin := buildKlaxoff(t)
-	proc := startKlaxoff(t, bin, []string{"--influent-plugins", "test", "--effluent-plugins", "slog"}, withoutKlaxoffEnv(os.Environ()))
+	proc := startKlaxoff(t, bin, []string{"--influent-plugins", "http", "--effluent-plugins", "slog"}, withoutKlaxoffEnv(os.Environ()))
 	proc.assertStillRunning(t)
 	proc.stopWithSignal(t, syscall.SIGINT)
 }
 
 func TestSIGTERMCleanShutdown(t *testing.T) {
 	bin := buildKlaxoff(t)
-	proc := startKlaxoff(t, bin, []string{"--influent-plugins", "test", "--effluent-plugins", "slog"}, withoutKlaxoffEnv(os.Environ()))
+	proc := startKlaxoff(t, bin, []string{"--influent-plugins", "http", "--effluent-plugins", "slog"}, withoutKlaxoffEnv(os.Environ()))
 	proc.assertStillRunning(t)
 	proc.stopWithSignal(t, syscall.SIGTERM)
 }
@@ -112,7 +112,7 @@ func TestStartupCreatesAndMigratesDatabase(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "klaxoff.db")
 	proc := startKlaxoffInDir(t, bin, dir, []string{
-		"--influent-plugins", "test",
+		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
 	}, withoutKlaxoffEnv(os.Environ()))
@@ -134,7 +134,7 @@ func TestEmptyDatabaseSeededFromLaunchSetupValues(t *testing.T) {
 
 	proc := startKlaxoffInDir(t, bin, dir, []string{
 		"--config", cfgPath,
-		"--influent-plugins", "test",
+		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
 		"--setup-timezone", "Europe/Paris",
@@ -180,7 +180,7 @@ func TestLaterLaunchLeavesStoredSetupUnchanged(t *testing.T) {
 
 	first := startKlaxoffInDir(t, bin, dir, []string{
 		"--config", cfgPath,
-		"--influent-plugins", "test",
+		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
 	}, withoutKlaxoffEnv(os.Environ()))
@@ -192,7 +192,7 @@ func TestLaterLaunchLeavesStoredSetupUnchanged(t *testing.T) {
 	}
 	second := startKlaxoffInDir(t, bin, dir, []string{
 		"--config", cfgPath,
-		"--influent-plugins", "test",
+		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
 		"--setup-timezone", "Europe/Paris",
@@ -233,7 +233,7 @@ func TestStartupFailsWhenSchemaValidationFails(t *testing.T) {
 	dbPath := filepath.Join(dir, "klaxoff.db")
 
 	proc := startKlaxoffInDir(t, bin, dir, []string{
-		"--influent-plugins", "test",
+		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
 	}, withoutKlaxoffEnv(os.Environ()))
@@ -251,7 +251,7 @@ func TestStartupFailsWhenSchemaValidationFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(bin, "--influent-plugins", "test", "--effluent-plugins", "slog", "--database-path", dbPath)
+	cmd := exec.Command(bin, "--influent-plugins", "http", "--effluent-plugins", "slog", "--database-path", dbPath)
 	cmd.Dir = dir
 	cmd.Env = withoutKlaxoffEnv(os.Environ())
 	out, err := cmd.CombinedOutput()

@@ -58,3 +58,30 @@ func (r *Registry) Enable(names []string) ([]Adapter, error) {
 	}
 	return out, nil
 }
+
+// Available returns adapters for enabled names that are registered. Unknown
+// names are left out so launch can succeed before a named adapter is compiled
+// in.
+func (r *Registry) Available(names []string) []Adapter {
+	out := make([]Adapter, 0, len(names))
+	seen := map[string]struct{}{}
+	for _, name := range names {
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		factory, ok := r.factories[name]
+		if !ok {
+			continue
+		}
+		out = append(out, factory())
+	}
+	return out
+}
+
+// CompiledRegistry returns the influent adapters compiled into the production
+// binary. The HTTP adapter is added in a later step. Test adapters are not
+// registered here.
+func CompiledRegistry() *Registry {
+	return NewRegistry()
+}

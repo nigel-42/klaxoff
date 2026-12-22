@@ -17,24 +17,40 @@ import (
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
-func TestProcessStartsAndStopsEnabledAdapter(t *testing.T) {
+func TestProcessLaunchesWithNoCompiledInfluentAdapter(t *testing.T) {
+	bin := buildKlaxoff(t)
+	proc := startKlaxoff(t, bin, []string{
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+		"--log-level", "info",
+	}, withoutKlaxoffEnv(os.Environ()))
+	proc.waitForOutput(t, "influent plugin not available")
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
+	out := proc.output.String()
+	if strings.Contains(out, "starting influent adapter") {
+		t.Fatalf("production build started an influent adapter: %q", out)
+	}
+}
+
+func TestProcessDoesNotEnableTestAdapter(t *testing.T) {
 	bin := buildKlaxoff(t)
 	proc := startKlaxoff(t, bin, []string{
 		"--influent-plugins", "test",
 		"--effluent-plugins", "slog",
 		"--log-level", "info",
 	}, withoutKlaxoffEnv(os.Environ()))
-	proc.waitForOutput(t, "starting influent adapter")
+	proc.waitForOutput(t, "influent plugin not available")
 	proc.assertStillRunning(t)
 	proc.stopWithSignal(t, syscall.SIGTERM)
 	out := proc.output.String()
-	if !strings.Contains(out, "starting influent adapter") || !strings.Contains(out, "stopped influent adapter") {
-		t.Fatalf("adapter start/stop logs missing: %q", out)
+	if strings.Contains(out, "starting influent adapter") {
+		t.Fatalf("production build enabled the test adapter: %q", out)
 	}
 }
 
 func TestEnabledAdaptersStartAndStop(t *testing.T) {
-	influent.DefaultTestAdapter().Reset()
+	adapter := newTestAdapter()
 	store, err := storage.Open(filepath.Join(t.TempDir(), "klaxoff.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -45,11 +61,11 @@ func TestEnabledAdaptersStartAndStop(t *testing.T) {
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
-		done <- serve(ctx, config.Config{InfluentPlugins: []string{influent.TestAdapterName}}, store, logger)
+		done <- serve(ctx, config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter))
 	}()
 
 	select {
-	case <-influent.DefaultTestAdapter().Started():
+	case <-adapter.Started():
 	case <-time.After(2 * time.Second):
 		cancel()
 		t.Fatal("enabled adapter did not start")
@@ -67,7 +83,7 @@ func TestEnabledAdaptersStartAndStop(t *testing.T) {
 }
 
 func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
-	influent.DefaultTestAdapter().Reset()
+	adapter := newTestAdapter()
 	dbPath := filepath.Join(t.TempDir(), "klaxoff.db")
 	store, err := storage.Open(dbPath)
 	if err != nil {
@@ -88,7 +104,7 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
-		done <- serve(ctx, config.Config{InfluentPlugins: []string{influent.TestAdapterName}}, store, logger)
+		done <- serve(ctx, config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter))
 	}()
 	defer func() {
 		cancel()
@@ -96,7 +112,7 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	}()
 
 	select {
-	case <-influent.DefaultTestAdapter().Started():
+	case <-adapter.Started():
 	case <-time.After(2 * time.Second):
 		t.Fatal("test adapter did not start")
 	}
@@ -111,7 +127,7 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 		Topic:    "infra.storage",
 		Severity: "critical",
 	}
-	if err := influent.DefaultTestAdapter().Submit(context.Background(), notify); err != nil {
+	if err := adapter.Submit(context.Background(), notify); err != nil {
 		t.Fatalf("submit notify: %v", err)
 	}
 
@@ -135,7 +151,7 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	oneTime.Subject = "dishes"
 	oneTime.Topic = "wife.chores"
 	oneTime.Severity = "info"
-	if err := influent.DefaultTestAdapter().Submit(context.Background(), oneTime); err != nil {
+	if err := adapter.Submit(context.Background(), oneTime); err != nil {
 		t.Fatalf("submit one-time: %v", err)
 	}
 	found, err := store.FindOpenCase(oneTime.Source, oneTime.Subject)
@@ -153,7 +169,7 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 		Subject: notify.Subject,
 		Time:    when.Add(time.Minute),
 	}
-	if err := influent.DefaultTestAdapter().Submit(context.Background(), resolve); err != nil {
+	if err := adapter.Submit(context.Background(), resolve); err != nil {
 		t.Fatalf("submit resolve: %v", err)
 	}
 	found, err = store.FindOpenCase(notify.Source, notify.Subject)
@@ -170,5 +186,12 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	}
 	if len(logs) != 3 {
 		t.Fatalf("input log count = %d, want 3", len(logs))
+	}
+}
+
+func TestCompiledRegistryHasNoTestAdapter(t *testing.T) {
+	enabled, err := influent.CompiledRegistry().Enable([]string{testAdapterName})
+	if err == nil {
+		t.Fatalf("production registry enabled test adapter: %#v", enabled)
 	}
 }

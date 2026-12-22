@@ -62,7 +62,7 @@ func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := serve(ctx, cfg, store, logger); err != nil {
+	if err := serve(ctx, cfg, store, logger, influent.CompiledRegistry()); err != nil {
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		logger.Error("klaxoff run failed", "err", err)
 		return 1
@@ -72,11 +72,13 @@ func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer)
 	return 0
 }
 
-func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger) error {
+func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry) error {
 	handler := &core.Handler{Store: store}
-	adapters, err := influent.CompiledRegistry().Enable(cfg.InfluentPlugins)
-	if err != nil {
-		return err
+	adapters := registry.Available(cfg.InfluentPlugins)
+	for _, name := range cfg.InfluentPlugins {
+		if !adapterStarted(adapters, name) {
+			logger.Info("influent plugin not available", "name", name)
+		}
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -107,4 +109,13 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 		logger.Info("stopped influent adapter", "name", adapter.Name())
 	}
 	return runErr
+}
+
+func adapterStarted(adapters []influent.Adapter, name string) bool {
+	for _, adapter := range adapters {
+		if adapter.Name() == name {
+			return true
+		}
+	}
+	return false
 }

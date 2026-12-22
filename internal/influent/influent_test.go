@@ -47,6 +47,11 @@ func TestEnableRegistersOnlyEnabledAdapters(t *testing.T) {
 	if _, err := reg.Enable([]string{"missing"}); err == nil {
 		t.Fatal("expected error for unknown plugin")
 	}
+
+	available := reg.Available([]string{"beta", "missing"})
+	if len(available) != 1 || available[0].Name() != "beta" {
+		t.Fatalf("available = %#v, want only beta", available)
+	}
 }
 
 func TestAdapterCanTellInvalidFromTemporary(t *testing.T) {
