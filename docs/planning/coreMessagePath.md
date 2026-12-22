@@ -10,15 +10,15 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 3 is planning the core message path: internal message types, the influent plugin interface, and the durable save that happens before the adapter is told it may acknowledge.
 
-This step, and the matching implementation in #6, cover only `klaxoff.notify` and `klaxoff.resolve` notices. User ack and user resolve are left to #19. HTTP adapter details and authentication are left to #7.
+This step, and the matching implementation in #6, cover only the required influent adapter message types: `klaxoff.notify` (notice) and `klaxoff.resolve` (resolved). Users will also need a resolved message type and an ack message type. Their architecture is TBD and is covered in #19. HTTP adapter details and authentication are left to #7.
 
 Resolve is its own message type. There is no resolved flag.
 
-#6 stores the severity. A repeat leaves the open case unchanged. Severity raise and lower belongs to #9.
+#6 stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
-A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone, so for example info on a topic can be one-time while critical on the same topic is a case.
+A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone, so for example info on a topic can be one-time while critical on the same topic is a case. An unconfigured topic/severity combination defaults to a case.
 
-Until the topic configuration format is designed in #11, #6 reads only a one-time setting from topic configuration, and treats unconfigured topic/severity combinations as cases.
+Until the topic configuration format is designed in #11, #6 reads only a one-time setting from topic configuration.
 
 ### Influent plugin interface
 
@@ -45,7 +45,7 @@ The only difference is that a one-time notice is not written to the cases table,
 What the save writes depends on the notice:
 
 - A `klaxoff.notify` with no open case gets the log entry, a new case, and a scheduled message due now. #6 stores the severity on that case.
-- A repeat leaves the open case unchanged. Severity raise and lower belongs to #9.
+- A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 - A one-time notice has no case. It is not written to the cases table. It gets the log entry and a scheduled message.
 - A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries, per the existing design.
 - A resolve with no matching case is recorded and ignored.
@@ -69,9 +69,9 @@ Each step is one commit and one sub-issue.
 These items are still undecided, or are left for later.
 
 - Severity levels and their order are not yet defined.
-- Severity raise and lower belongs to #9.
+- Severity change handling is in #9.
 - The topic configuration format is designed in #11.
-- User ack and user resolve are left to #19.
+- User resolved and ack message types, and their architecture, are TBD and covered in #19.
 - HTTP adapter details and authentication are left to #7.
 - Architectures for message polling, including timers versus a polling process, will be discussed later. Routing and sending later work from the scheduled messages table. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 - Full table schemas will be handled later.

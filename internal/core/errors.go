@@ -1,0 +1,63 @@
+package core
+
+import "fmt"
+
+// InvalidError means the notice must be rejected. Retrying will not help.
+type InvalidError struct {
+	Reason string
+}
+
+func (e *InvalidError) Error() string {
+	if e == nil || e.Reason == "" {
+		return "invalid notice"
+	}
+	return "invalid notice: " + e.Reason
+}
+
+// Invalid returns an invalid-notice error.
+func Invalid(reason string) error {
+	return &InvalidError{Reason: reason}
+}
+
+// TemporaryError means the adapter may ask the source to retry.
+type TemporaryError struct {
+	Err error
+}
+
+func (e *TemporaryError) Error() string {
+	if e == nil || e.Err == nil {
+		return "temporary failure"
+	}
+	return "temporary failure: " + e.Err.Error()
+}
+
+func (e *TemporaryError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// Temporary wraps err as a temporary failure.
+func Temporary(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &TemporaryError{Err: err}
+}
+
+// IsInvalid reports whether err is an invalid-notice error.
+func IsInvalid(err error) bool {
+	_, ok := err.(*InvalidError)
+	return ok
+}
+
+// IsTemporary reports whether err is a temporary failure.
+func IsTemporary(err error) bool {
+	_, ok := err.(*TemporaryError)
+	return ok
+}
+
+func invalidf(format string, args ...any) error {
+	return Invalid(fmt.Sprintf(format, args...))
+}
