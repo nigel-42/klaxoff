@@ -219,12 +219,18 @@ func TestFailedMigrationLeavesOriginalUnchanged(t *testing.T) {
 	if !strings.Contains(err.Error(), "schema migration failed") {
 		t.Fatalf("error = %q, want schema migration failed", err)
 	}
+	if !strings.Contains(err.Error(), path+".migrate") {
+		t.Fatalf("error = %q, want temporary database path", err)
+	}
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(before) != string(after) {
 		t.Fatal("failed migration changed the original database file")
+	}
+	if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
+		t.Fatal("temporary migration database was left behind after failure")
 	}
 }
 
@@ -254,12 +260,18 @@ func TestFailedMigrationValidationLeavesOriginalUnchanged(t *testing.T) {
 	if !strings.Contains(err.Error(), "schema migration failed") {
 		t.Fatalf("error = %q, want schema migration failed", err)
 	}
+	if !strings.Contains(err.Error(), path+".migrate") {
+		t.Fatalf("error = %q, want temporary database path", err)
+	}
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(before) != string(after) {
 		t.Fatal("failed validation changed the original database file")
+	}
+	if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
+		t.Fatal("temporary migration database was left behind after failure")
 	}
 
 	reopened, err := Open(path)
@@ -273,6 +285,74 @@ func TestFailedMigrationValidationLeavesOriginalUnchanged(t *testing.T) {
 	}
 	if version != CurrentSchemaVersion {
 		t.Fatalf("original version = %d, want %d", version, CurrentSchemaVersion)
+	}
+}
+
+func TestFailedReplaceLeavesOriginalIntact(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "klaxoff.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.OpenCase(Case{Source: "src", Subject: "keep-me", Severity: "info"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origRename := renameDatabaseFile
+	renameDatabaseFile = func(oldpath, newpath string) error {
+		return fmt.Errorf("forced rename failure")
+	}
+	t.Cleanup(func() { renameDatabaseFile = origRename })
+
+	nextSchema := append([]tableSchema{}, currentSchema...)
+	nextSchema = append(nextSchema, tableSchema{name: "future_notes", columns: []string{"id", "note"}})
+	nextETL := func(db *sql.DB, sourceVersion int) error {
+		_, err := db.Exec(`CREATE TABLE future_notes (id INTEGER PRIMARY KEY, note TEXT NOT NULL)`)
+		return err
+	}
+	_, err = OpenWithSchema(path, CurrentSchemaVersion+1, nextSchema, nextETL)
+	if err == nil {
+		t.Fatal("expected replace to fail")
+	}
+	if !strings.Contains(err.Error(), path+".migrate") {
+		t.Fatalf("error = %q, want temporary database path", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("failed replace changed the original database file")
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatalf("original database is not usable after failed replace: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	found, err := reopened.FindOpenCase("src", "keep-me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == nil {
+		t.Fatal("original case data missing after failed replace")
+	}
+	version, err := reopened.SchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != CurrentSchemaVersion {
+		t.Fatalf("original version = %d, want %d", version, CurrentSchemaVersion)
+	}
+	if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
+		t.Fatal("temporary migration database was left behind after failed replace")
 	}
 }
 

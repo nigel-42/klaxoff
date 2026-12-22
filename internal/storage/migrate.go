@@ -148,47 +148,63 @@ func (s *Store) validateSameVersion() error {
 }
 
 func (s *Store) migrateOlderDatabase(sourceVersion int) error {
-	if _, err := s.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return fmt.Errorf("schema migration failed: checkpoint: %w", err)
+	tmpPath := s.path + ".migrate"
+	if err := checkpointDatabase(s.db); err != nil {
+		return migrationErrorf(tmpPath, s.path, "checkpoint original database: %w", err)
 	}
 	if err := s.Close(); err != nil {
-		return fmt.Errorf("schema migration failed: %w", err)
+		return migrationErrorf(tmpPath, s.path, "close original database: %w", err)
+	}
+	if err := requireNoSidecars(s.path); err != nil {
+		return migrationErrorf(tmpPath, s.path, "%w", err)
 	}
 
-	tmpPath := s.path + ".migrate"
-	if err := copyDatabaseFiles(s.path, tmpPath); err != nil {
-		removeDatabaseFiles(tmpPath)
-		return fmt.Errorf("schema migration failed: %w", err)
+	if err := copyDatabaseFile(s.path, tmpPath); err != nil {
+		_ = removeDatabaseFiles(tmpPath)
+		return migrationErrorf(tmpPath, s.path, "copy temporary database: %w", err)
 	}
 
 	tmp, err := openSQLite(tmpPath)
 	if err != nil {
-		removeDatabaseFiles(tmpPath)
-		return fmt.Errorf("schema migration failed: %w", err)
+		_ = removeDatabaseFiles(tmpPath)
+		return migrationErrorf(tmpPath, s.path, "open temporary database: %w", err)
 	}
 
 	migrateErr := runETL(tmp, sourceVersion, s.targetVersion, s.expectedSchema, s.etl)
-	closeErr := tmp.Close()
 	if migrateErr != nil {
-		removeDatabaseFiles(tmpPath)
-		return fmt.Errorf("schema migration failed: %w", migrateErr)
+		_ = tmp.Close()
+		_ = removeDatabaseFiles(tmpPath)
+		return migrationErrorf(tmpPath, s.path, "%w", migrateErr)
 	}
-	if closeErr != nil {
-		removeDatabaseFiles(tmpPath)
-		return fmt.Errorf("schema migration failed: %w", closeErr)
+	if err := checkpointDatabase(tmp); err != nil {
+		_ = tmp.Close()
+		_ = removeDatabaseFiles(tmpPath)
+		return migrationErrorf(tmpPath, s.path, "checkpoint temporary database: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = removeDatabaseFiles(tmpPath)
+		return migrationErrorf(tmpPath, s.path, "close temporary database: %w", err)
+	}
+	if err := requireNoSidecars(tmpPath); err != nil {
+		_ = removeDatabaseFiles(tmpPath)
+		return migrationErrorf(tmpPath, s.path, "%w", err)
 	}
 
 	if err := replaceDatabaseFiles(tmpPath, s.path); err != nil {
-		removeDatabaseFiles(tmpPath)
-		return fmt.Errorf("schema migration failed: %w", err)
+		_ = removeDatabaseFiles(tmpPath)
+		return migrationErrorf(tmpPath, s.path, "replace original database: %w", err)
 	}
 
 	db, err := openSQLite(s.path)
 	if err != nil {
-		return fmt.Errorf("schema migration failed: %w", err)
+		return migrationErrorf(tmpPath, s.path, "reopen migrated database: %w", err)
 	}
 	s.db = db
 	return nil
+}
+
+func migrationErrorf(tmpPath, origPath, format string, err error) error {
+	return fmt.Errorf("schema migration failed for temporary database %s (original %s): "+format, append([]any{tmpPath, origPath}, err)...)
 }
 
 // AttemptMigration migrates an older database to the target schema on a
@@ -260,16 +276,44 @@ func openSQLite(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func copyDatabaseFiles(src, dst string) error {
-	removeDatabaseFiles(dst)
-	if err := copyFile(src, dst); err != nil {
+func copyDatabaseFile(src, dst string) error {
+	_ = removeDatabaseFiles(dst)
+	return copyFile(src, dst)
+}
+
+// replaceDatabaseFiles renames the temporary database over the original.
+// The original main file is never deleted first, so a failed rename leaves
+// the original intact. Sidecars are removed only after both databases have
+// been checkpointed and closed, so a stale WAL or journal cannot be applied
+// to the replacement file.
+func replaceDatabaseFiles(tmpPath, destPath string) error {
+	if err := requireNoSidecars(tmpPath); err != nil {
 		return err
 	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if _, err := os.Stat(src + suffix); err == nil {
-			if err := copyFile(src+suffix, dst+suffix); err != nil {
-				return err
-			}
+	if err := removeSidecars(destPath); err != nil {
+		return err
+	}
+	if err := renameDatabaseFile(tmpPath, destPath); err != nil {
+		return err
+	}
+	return removeSidecars(tmpPath)
+}
+
+func checkpointDatabase(db *sql.DB) error {
+	var busy, logFrames, checkpointed int
+	if err := db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return fmt.Errorf("wal checkpoint busy=%d log=%d checkpointed=%d", busy, logFrames, checkpointed)
+	}
+	return nil
+}
+
+func requireNoSidecars(path string) error {
+	for _, sidecar := range sidecarPaths(path) {
+		if _, err := os.Stat(sidecar); err == nil {
+			return fmt.Errorf("sidecar %s still present after checkpoint and close", sidecar)
 		} else if !os.IsNotExist(err) {
 			return err
 		}
@@ -277,19 +321,13 @@ func copyDatabaseFiles(src, dst string) error {
 	return nil
 }
 
-func replaceDatabaseFiles(tmpPath, destPath string) error {
-	if err := removeDatabaseFiles(destPath); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		return err
-	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if _, err := os.Stat(tmpPath + suffix); err == nil {
-			if err := os.Rename(tmpPath+suffix, destPath+suffix); err != nil {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
+func sidecarPaths(path string) []string {
+	return []string{path + "-wal", path + "-shm", path + "-journal"}
+}
+
+func removeSidecars(path string) error {
+	for _, sidecar := range sidecarPaths(path) {
+		if err := os.Remove(sidecar); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
@@ -297,13 +335,13 @@ func replaceDatabaseFiles(tmpPath, destPath string) error {
 }
 
 func removeDatabaseFiles(path string) error {
-	for _, candidate := range []string{path, path + "-wal", path + "-shm"} {
-		if err := os.Remove(candidate); err != nil && !os.IsNotExist(err) {
-			return err
-		}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
 	}
-	return nil
+	return removeSidecars(path)
 }
+
+var renameDatabaseFile = os.Rename
 
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
