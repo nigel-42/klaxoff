@@ -15,8 +15,14 @@ func TestDefaults(t *testing.T) {
 	if cfg.EffluentPlugins != nil {
 		t.Fatalf("effluent_plugins default = %#v, want no default", cfg.EffluentPlugins)
 	}
-	if cfg.Timezone != "UTC" {
-		t.Fatalf("timezone default = %q, want UTC", cfg.Timezone)
+	if cfg.SetupTimezone != "UTC" {
+		t.Fatalf("setup_timezone default = %q, want UTC", cfg.SetupTimezone)
+	}
+	if cfg.SetupMessageLogMaxDays != 30 {
+		t.Fatalf("setup_message_log_max_days default = %d, want 30", cfg.SetupMessageLogMaxDays)
+	}
+	if cfg.SetupMessageLogMaxSize != 32<<20 {
+		t.Fatalf("setup_message_log_max_size default = %d, want 32 MiB", cfg.SetupMessageLogMaxSize)
 	}
 	if cfg.DatabasePath != "./klaxoff.db" {
 		t.Fatalf("database_path default = %q, want ./klaxoff.db", cfg.DatabasePath)
@@ -93,7 +99,7 @@ func TestLoadMissingFileIsNotAnError(t *testing.T) {
 	}
 
 	want := Defaults()
-	if cfg.Timezone != want.Timezone || cfg.DatabasePath != want.DatabasePath || cfg.LogLevel != want.LogLevel {
+	if cfg.SetupTimezone != want.SetupTimezone || cfg.DatabasePath != want.DatabasePath || cfg.LogLevel != want.LogLevel {
 		t.Fatalf("cfg = %#v, want defaults %#v", cfg, want)
 	}
 	if cfg.InfluentPlugins != nil || cfg.EffluentPlugins != nil {
@@ -104,7 +110,7 @@ func TestLoadMissingFileIsNotAnError(t *testing.T) {
 func TestLoadYAMLOverridesSomeFieldsAndKeepsOmittedDefaults(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "klaxoff.yaml")
-	contents := []byte("influent_plugins:\n  - http\ntimezone: America/New_York\n")
+	contents := []byte("influent_plugins:\n  - http\nsetup_timezone: America/New_York\n")
 	if err := os.WriteFile(path, contents, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +127,8 @@ func TestLoadYAMLOverridesSomeFieldsAndKeepsOmittedDefaults(t *testing.T) {
 	if len(cfg.InfluentPlugins) != 1 || cfg.InfluentPlugins[0] != "http" {
 		t.Fatalf("influent_plugins = %#v, want [http]", cfg.InfluentPlugins)
 	}
-	if cfg.Timezone != "America/New_York" {
-		t.Fatalf("timezone = %q, want America/New_York", cfg.Timezone)
+	if cfg.SetupTimezone != "America/New_York" {
+		t.Fatalf("setup_timezone = %q, want America/New_York", cfg.SetupTimezone)
 	}
 	if cfg.EffluentPlugins != nil {
 		t.Fatalf("effluent_plugins = %#v, want omitted field to stay unset", cfg.EffluentPlugins)
@@ -147,7 +153,7 @@ func TestLoadMissingFileLeavesDefaults(t *testing.T) {
 	}
 
 	want := Defaults()
-	if cfg.Timezone != want.Timezone || cfg.DatabasePath != want.DatabasePath || cfg.LogLevel != want.LogLevel {
+	if cfg.SetupTimezone != want.SetupTimezone || cfg.DatabasePath != want.DatabasePath || cfg.LogLevel != want.LogLevel {
 		t.Fatalf("cfg = %#v, want defaults %#v", cfg, want)
 	}
 	if cfg.InfluentPlugins != nil || cfg.EffluentPlugins != nil {
@@ -194,14 +200,16 @@ func envMap(values map[string]string) func(string) (string, bool) {
 }
 
 func TestEnvOverridesFileAndDefaults(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\ntimezone: America/New_York\ndatabase_path: ./from-file.db\nlog_level: debug\n")
+	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\nsetup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\ndatabase_path: ./from-file.db\nlog_level: debug\n")
 
 	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
-		"KLAXOFF_INFLUENT_PLUGINS": "env-in",
-		"KLAXOFF_EFFLUENT_PLUGINS": "env-out",
-		"KLAXOFF_TIMEZONE":         "Europe/Paris",
-		"KLAXOFF_DATABASE_PATH":    "./from-env.db",
-		"KLAXOFF_LOG_LEVEL":        "info",
+		"KLAXOFF_INFLUENT_PLUGINS":           "env-in",
+		"KLAXOFF_EFFLUENT_PLUGINS":           "env-out",
+		"KLAXOFF_SETUP_TIMEZONE":             "Europe/Paris",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS": "10",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE": "4096",
+		"KLAXOFF_DATABASE_PATH":              "./from-env.db",
+		"KLAXOFF_LOG_LEVEL":                  "info",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -212,8 +220,14 @@ func TestEnvOverridesFileAndDefaults(t *testing.T) {
 	if len(cfg.EffluentPlugins) != 1 || cfg.EffluentPlugins[0] != "env-out" {
 		t.Fatalf("effluent_plugins = %#v, want [env-out]", cfg.EffluentPlugins)
 	}
-	if cfg.Timezone != "Europe/Paris" {
-		t.Fatalf("timezone = %q, want Europe/Paris", cfg.Timezone)
+	if cfg.SetupTimezone != "Europe/Paris" {
+		t.Fatalf("setup_timezone = %q, want Europe/Paris", cfg.SetupTimezone)
+	}
+	if cfg.SetupMessageLogMaxDays != 10 {
+		t.Fatalf("setup_message_log_max_days = %d, want 10", cfg.SetupMessageLogMaxDays)
+	}
+	if cfg.SetupMessageLogMaxSize != 4096 {
+		t.Fatalf("setup_message_log_max_size = %d, want 4096", cfg.SetupMessageLogMaxSize)
 	}
 	if cfg.DatabasePath != "./from-env.db" {
 		t.Fatalf("database_path = %q, want ./from-env.db", cfg.DatabasePath)
@@ -224,21 +238,25 @@ func TestEnvOverridesFileAndDefaults(t *testing.T) {
 }
 
 func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\ntimezone: America/New_York\ndatabase_path: ./from-file.db\nlog_level: debug\n")
+	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\nsetup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\ndatabase_path: ./from-file.db\nlog_level: debug\n")
 
 	cfg, _, err := Load([]string{
 		"--config", path,
 		"--influent-plugins", "flag-in",
 		"--effluent-plugins", "flag-out",
-		"--timezone", "Asia/Tokyo",
+		"--setup-timezone", "Asia/Tokyo",
+		"--setup-message-log-max-days", "7",
+		"--setup-message-log-max-size", "8192",
 		"--database-path", "./from-flag.db",
 		"--log-level", "warn",
 	}, envMap(map[string]string{
-		"KLAXOFF_INFLUENT_PLUGINS": "env-in",
-		"KLAXOFF_EFFLUENT_PLUGINS": "env-out",
-		"KLAXOFF_TIMEZONE":         "Europe/Paris",
-		"KLAXOFF_DATABASE_PATH":    "./from-env.db",
-		"KLAXOFF_LOG_LEVEL":        "info",
+		"KLAXOFF_INFLUENT_PLUGINS":           "env-in",
+		"KLAXOFF_EFFLUENT_PLUGINS":           "env-out",
+		"KLAXOFF_SETUP_TIMEZONE":             "Europe/Paris",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS": "10",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE": "4096",
+		"KLAXOFF_DATABASE_PATH":              "./from-env.db",
+		"KLAXOFF_LOG_LEVEL":                  "info",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -249,8 +267,14 @@ func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
 	if len(cfg.EffluentPlugins) != 1 || cfg.EffluentPlugins[0] != "flag-out" {
 		t.Fatalf("effluent_plugins = %#v, want [flag-out]", cfg.EffluentPlugins)
 	}
-	if cfg.Timezone != "Asia/Tokyo" {
-		t.Fatalf("timezone = %q, want Asia/Tokyo", cfg.Timezone)
+	if cfg.SetupTimezone != "Asia/Tokyo" {
+		t.Fatalf("setup_timezone = %q, want Asia/Tokyo", cfg.SetupTimezone)
+	}
+	if cfg.SetupMessageLogMaxDays != 7 {
+		t.Fatalf("setup_message_log_max_days = %d, want 7", cfg.SetupMessageLogMaxDays)
+	}
+	if cfg.SetupMessageLogMaxSize != 8192 {
+		t.Fatalf("setup_message_log_max_size = %d, want 8192", cfg.SetupMessageLogMaxSize)
 	}
 	if cfg.DatabasePath != "./from-flag.db" {
 		t.Fatalf("database_path = %q, want ./from-flag.db", cfg.DatabasePath)

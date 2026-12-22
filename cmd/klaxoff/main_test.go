@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nigel-42/klaxoff/internal/storage"
+	_ "modernc.org/sqlite"
 )
 
 func TestRunMissingRequiredSettingWritesError(t *testing.T) {
@@ -103,6 +107,162 @@ func TestSIGTERMCleanShutdown(t *testing.T) {
 	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
+func TestStartupCreatesAndMigratesDatabase(t *testing.T) {
+	bin := buildKlaxoff(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "klaxoff.db")
+	proc := startKlaxoffInDir(t, bin, dir, []string{
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+		"--database-path", dbPath,
+	}, withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("startup did not create database: %v", err)
+	}
+	proc.stopWithSignal(t, syscall.SIGTERM)
+}
+
+func TestEmptyDatabaseSeededFromLaunchSetupValues(t *testing.T) {
+	bin := buildKlaxoff(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "klaxoff.db")
+	cfgPath := filepath.Join(dir, "klaxoff.yaml")
+	if err := os.WriteFile(cfgPath, []byte("setup_timezone: America/Chicago\nsetup_message_log_max_days: 12\nsetup_message_log_max_size: 4096\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	proc := startKlaxoffInDir(t, bin, dir, []string{
+		"--config", cfgPath,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+		"--database-path", dbPath,
+		"--setup-timezone", "Europe/Paris",
+		"--setup-message-log-max-days", "8",
+		"--setup-message-log-max-size", "8192",
+	}, append(withoutKlaxoffEnv(os.Environ()),
+		"KLAXOFF_SETUP_TIMEZONE=Asia/Tokyo",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS=9",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE=2048",
+	))
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
+
+	store, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	tz, err := store.GetTimezone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tz != "Europe/Paris" {
+		t.Fatalf("seeded timezone = %q, want flag value Europe/Paris", tz)
+	}
+	got, err := store.GetRetentionSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MessageLogMaxDays != 8 || got.MessageLogMaxSize != 8192 {
+		t.Fatalf("seeded retention = %#v, want flag values", got)
+	}
+}
+
+func TestLaterLaunchLeavesStoredSetupUnchanged(t *testing.T) {
+	bin := buildKlaxoff(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "klaxoff.db")
+	cfgPath := filepath.Join(dir, "klaxoff.yaml")
+	if err := os.WriteFile(cfgPath, []byte("setup_timezone: America/Chicago\nsetup_message_log_max_days: 12\nsetup_message_log_max_size: 4096\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	first := startKlaxoffInDir(t, bin, dir, []string{
+		"--config", cfgPath,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+		"--database-path", dbPath,
+	}, withoutKlaxoffEnv(os.Environ()))
+	first.assertStillRunning(t)
+	first.stopWithSignal(t, syscall.SIGTERM)
+
+	if err := os.WriteFile(cfgPath, []byte("setup_timezone: Asia/Tokyo\nsetup_message_log_max_days: 3\nsetup_message_log_max_size: 99\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	second := startKlaxoffInDir(t, bin, dir, []string{
+		"--config", cfgPath,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+		"--database-path", dbPath,
+		"--setup-timezone", "Europe/Paris",
+		"--setup-message-log-max-days", "1",
+		"--setup-message-log-max-size", "50",
+	}, append(withoutKlaxoffEnv(os.Environ()),
+		"KLAXOFF_SETUP_TIMEZONE=UTC",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS=2",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE=75",
+	))
+	second.assertStillRunning(t)
+	second.stopWithSignal(t, syscall.SIGTERM)
+
+	store, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	tz, err := store.GetTimezone()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tz != "America/Chicago" {
+		t.Fatalf("later launch changed timezone to %q, want America/Chicago", tz)
+	}
+	got, err := store.GetRetentionSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MessageLogMaxDays != 12 || got.MessageLogMaxSize != 4096 {
+		t.Fatalf("later launch changed retention to %#v", got)
+	}
+}
+
+func TestStartupFailsWhenSchemaValidationFails(t *testing.T) {
+	bin := buildKlaxoff(t)
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "klaxoff.db")
+
+	proc := startKlaxoffInDir(t, bin, dir, []string{
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+		"--database-path", dbPath,
+	}, withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
+
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE unexpected (id INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command(bin, "--influent-plugins", "http", "--effluent-plugins", "slog", "--database-path", dbPath)
+	cmd.Dir = dir
+	cmd.Env = withoutKlaxoffEnv(os.Environ())
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected startup to fail, output=%q", out)
+	}
+	if !strings.Contains(string(out), "schema validation failed") {
+		t.Fatalf("output = %q, want schema validation failed", out)
+	}
+}
+
 func TestFailedValidationDoesNotWaitForSignal(t *testing.T) {
 	bin := buildKlaxoff(t)
 	cmd := exec.Command(bin)
@@ -166,9 +326,14 @@ func buildKlaxoff(t *testing.T) string {
 
 func startKlaxoff(t *testing.T, bin string, args []string, env []string) *runningProc {
 	t.Helper()
+	return startKlaxoffInDir(t, bin, t.TempDir(), args, env)
+}
+
+func startKlaxoffInDir(t *testing.T, bin, dir string, args []string, env []string) *runningProc {
+	t.Helper()
 	output := &syncBuffer{}
 	cmd := exec.Command(bin, args...)
-	cmd.Dir = t.TempDir()
+	cmd.Dir = dir
 	cmd.Env = env
 	cmd.Stdout = output
 	cmd.Stderr = output

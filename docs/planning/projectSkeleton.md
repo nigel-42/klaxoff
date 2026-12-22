@@ -31,7 +31,9 @@ Core config fields used at this time:
 
 - `influent_plugins`: enabled influent adapters, a list
 - `effluent_plugins`: enabled effluent channels, a list
-- `timezone`: server time zone
+- `setup_timezone`: database setup time zone, used only to seed an empty database
+- `setup_message_log_max_days`: database setup log retention days, used only to seed an empty database
+- `setup_message_log_max_size`: database setup log retention size, used only to seed an empty database
 - `database_path`: SQLite file path
 - `log_level`: operational log level
 - Config file path: the path of the config file to load. This is not a field inside the config file.
@@ -40,7 +42,9 @@ Core config fields used at this time:
 | --- | --- | --- | --- | --- | --- |
 | Influent plugins | yes | none | influent_plugins | KLAXOFF_INFLUENT_PLUGINS | --influent-plugins |
 | Effluent plugins | yes | none | effluent_plugins | KLAXOFF_EFFLUENT_PLUGINS | --effluent-plugins |
-| Time zone | yes | UTC | timezone | KLAXOFF_TIMEZONE | --timezone |
+| Setup time zone | no | UTC | setup_timezone | KLAXOFF_SETUP_TIMEZONE | --setup-timezone |
+| Setup log max days | no | 30 | setup_message_log_max_days | KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS | --setup-message-log-max-days |
+| Setup log max size | no | 32 MiB | setup_message_log_max_size | KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE | --setup-message-log-max-size |
 | Database path | yes | ./klaxoff.db | database_path | KLAXOFF_DATABASE_PATH | --database-path |
 | Log level | yes | error | log_level | KLAXOFF_LOG_LEVEL | --log-level |
 | Config file path | no | ./klaxoff.yaml | none | KLAXOFF_CONFIG | --config |
@@ -50,7 +54,8 @@ Defaults for `influent_plugins` and `effluent_plugins` may be added later, once 
 - The HTTP port is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. How influent plugin config is handled and parsed is still to be decided, and that question is noted on the HTTP influent planning issue (#7).
 - YAML keys use underscores, for example `log_level`.
 - Detailed target, channel, schedule, and escalation configuration lives in SQLite, not in this file.
-- Log retention settings are stored in SQLite, not in the core config file. The retention setting names are `message_log_max_days` and `message_log_max_size`, which the owner wrote as `KLAXOFF_MESSAGE_LOG_MAX_DAYS` and `KLAXOFF_MESSAGE_LOG_MAX_SIZE`. They are included now. Default prune thresholds are about 30 days and about 1 MB.
+- The ongoing time zone and log retention settings are stored in SQLite, not as ongoing core config. The retention setting names are `message_log_max_days` and `message_log_max_size`. Default prune thresholds are 30 days and 32 MiB per log.
+- Launch inputs `setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` seed those SQLite settings only when the database is empty. They are not the ongoing configured state.
 
 ### Finding the config file
 

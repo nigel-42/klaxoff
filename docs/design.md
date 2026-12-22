@@ -165,7 +165,7 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 - SQLite is the store.
 - SQLite is kept behind a Go interface so the store stays database-agnostic.
 - Settings specific to each plugin are stored as versioned JSON blobs. Storage exposes the save method. Before calling that save method, the core passes the new blob to the plugin for validation. Storage does not call the plugin. Both influent and effluent plugins validate this way. Because blobs are versioned, a plugin can migrate a stored blob when the plugin is newer than the blob. Storage has no method that asks the plugin to validate or migrate a blob.
-- The storage package handles schema validation and migration. Storage operations include validate-schema and attempt-migration. The database is migrated on launch.
+- The storage package handles schema validation and migration. Storage operations include validate-schema and attempt-migration. A fresh database receives the current schema in one application. A same-version database is validated before launch. A database newer than this build fails launch. An older database is migrated on a temporary copy: the current schema's single ETL function upgrades from the database's source version, the temporary database is validated, and the original file is replaced only when that validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
 - The cases table holds one open case per source and subject. Lookup of an open case uses source and subject. When a case is resolved, by a user or by the source, the case is removed from that table, along with any scheduled messages and outbox entries for that case.
 - The scheduled messages table is the durable queue of messages that are due to be sent later. That includes next escalation sends for a case and similar later sends. The message queue lives in the database.
 - The outbox table is adopted. It is different from scheduled messages. It holds messages that have been sent but whose delivery receipt has not been confirmed. Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
@@ -183,7 +183,6 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 Static settings live in a config file. These include:
 
 - enabled plugins
-- server time zone
 
 Settings such as the HTTP port belong to the influent plugin, not the core config.
 
@@ -195,8 +194,12 @@ The following live in SQLite, so a future GUI or config API project can edit the
 - topic configuration, including escalation definitions and ack limits, stored in full on each topic and subtopic in one table
 - scheduled messages, the durable queue of later sends
 - outbox entries, for messages that have been sent but whose delivery receipt has not been confirmed
+- server time zone
+- retention for input and output logs (`message_log_max_days` and `message_log_max_size`)
 
-Retention for input and output logs is a setting.
+The ongoing configured state of the time zone and the log retention limits is the SQLite settings table. Pruning uses those stored log limits.
+
+Launch inputs named `setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` are database setup values only. They seed an empty database on first launch, using the existing order: defaults, then the config file, then environment variables, then flags. An empty database is one that has just been created and has no previously stored setup. On later launches, when the database is not empty, those launch inputs do not change the stored time zone or log limits.
 
 ### Reliability
 
@@ -261,7 +264,7 @@ Rules can overlap by day of week, date, or period. They are evaluated in order u
 
 Severity can override muting per topic.
 
-The time zone is a server config and can be overridden per schedule.
+The time zone is stored in SQLite and can be overridden per schedule.
 
 An ack is a separate, temporary mute for one target. See [Acknowledgements](#acknowledgements).
 

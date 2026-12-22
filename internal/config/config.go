@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -17,42 +18,56 @@ const (
 	// DefaultConfigPath is used when neither --config nor KLAXOFF_CONFIG is set.
 	DefaultConfigPath = "./klaxoff.yaml"
 
-	DefaultTimezone     = "UTC"
-	DefaultDatabasePath = "./klaxoff.db"
-	DefaultLogLevel     = "error"
+	DefaultSetupTimezone          = "UTC"
+	DefaultSetupMessageLogMaxDays = 30
+	DefaultSetupMessageLogMaxSize = 32 << 20
+	DefaultDatabasePath           = "./klaxoff.db"
+	DefaultLogLevel               = "error"
 )
 
 // Config holds the core Klaxoff settings. The config file path is not a field
 // of this model; it is resolved separately.
+//
+// SetupTimezone, SetupMessageLogMaxDays, and SetupMessageLogMaxSize are
+// database setup values. They seed an empty database on first launch and are
+// not the ongoing configured state of those settings.
 type Config struct {
-	InfluentPlugins []string `yaml:"influent_plugins"`
-	EffluentPlugins []string `yaml:"effluent_plugins"`
-	Timezone        string   `yaml:"timezone"`
-	DatabasePath    string   `yaml:"database_path"`
-	LogLevel        string   `yaml:"log_level"`
+	InfluentPlugins        []string `yaml:"influent_plugins"`
+	EffluentPlugins        []string `yaml:"effluent_plugins"`
+	SetupTimezone          string   `yaml:"setup_timezone"`
+	SetupMessageLogMaxDays int      `yaml:"setup_message_log_max_days"`
+	SetupMessageLogMaxSize int64    `yaml:"setup_message_log_max_size"`
+	DatabasePath           string   `yaml:"database_path"`
+	LogLevel               string   `yaml:"log_level"`
 }
 
 type parsedFlags struct {
-	configPath      string
-	configPathSet   bool
-	influentPlugins string
-	influentSet     bool
-	effluentPlugins string
-	effluentSet     bool
-	timezone        string
-	timezoneSet     bool
-	databasePath    string
-	databasePathSet bool
-	logLevel        string
-	logLevelSet     bool
+	configPath                string
+	configPathSet             bool
+	influentPlugins           string
+	influentSet               bool
+	effluentPlugins           string
+	effluentSet               bool
+	setupTimezone             string
+	setupTimezoneSet          bool
+	setupMessageLogMaxDays    string
+	setupMessageLogMaxDaysSet bool
+	setupMessageLogMaxSize    string
+	setupMessageLogMaxSizeSet bool
+	databasePath              string
+	databasePathSet           bool
+	logLevel                  string
+	logLevelSet               bool
 }
 
 // Defaults returns the built-in core settings. Plugin lists have no default.
 func Defaults() Config {
 	return Config{
-		Timezone:     DefaultTimezone,
-		DatabasePath: DefaultDatabasePath,
-		LogLevel:     DefaultLogLevel,
+		SetupTimezone:          DefaultSetupTimezone,
+		SetupMessageLogMaxDays: DefaultSetupMessageLogMaxDays,
+		SetupMessageLogMaxSize: DefaultSetupMessageLogMaxSize,
+		DatabasePath:           DefaultDatabasePath,
+		LogLevel:               DefaultLogLevel,
 	}
 }
 
@@ -63,7 +78,9 @@ func parseFlags(args []string) (parsedFlags, error) {
 	configPath := fs.String("config", "", "path to the config file")
 	influentPlugins := fs.String("influent-plugins", "", "enabled influent adapters")
 	effluentPlugins := fs.String("effluent-plugins", "", "enabled effluent channels")
-	timezone := fs.String("timezone", "", "server time zone")
+	setupTimezone := fs.String("setup-timezone", "", "database setup time zone used only to seed an empty database")
+	setupMessageLogMaxDays := fs.String("setup-message-log-max-days", "", "database setup log retention days used only to seed an empty database")
+	setupMessageLogMaxSize := fs.String("setup-message-log-max-size", "", "database setup log retention size used only to seed an empty database")
 	databasePath := fs.String("database-path", "", "SQLite file path")
 	logLevel := fs.String("log-level", "", "operational log level")
 
@@ -72,12 +89,14 @@ func parseFlags(args []string) (parsedFlags, error) {
 	}
 
 	parsed := parsedFlags{
-		configPath:      *configPath,
-		influentPlugins: *influentPlugins,
-		effluentPlugins: *effluentPlugins,
-		timezone:        *timezone,
-		databasePath:    *databasePath,
-		logLevel:        *logLevel,
+		configPath:             *configPath,
+		influentPlugins:        *influentPlugins,
+		effluentPlugins:        *effluentPlugins,
+		setupTimezone:          *setupTimezone,
+		setupMessageLogMaxDays: *setupMessageLogMaxDays,
+		setupMessageLogMaxSize: *setupMessageLogMaxSize,
+		databasePath:           *databasePath,
+		logLevel:               *logLevel,
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -87,8 +106,12 @@ func parseFlags(args []string) (parsedFlags, error) {
 			parsed.influentSet = true
 		case "effluent-plugins":
 			parsed.effluentSet = true
-		case "timezone":
-			parsed.timezoneSet = true
+		case "setup-timezone":
+			parsed.setupTimezoneSet = true
+		case "setup-message-log-max-days":
+			parsed.setupMessageLogMaxDaysSet = true
+		case "setup-message-log-max-size":
+			parsed.setupMessageLogMaxSizeSet = true
 		case "database-path":
 			parsed.databasePathSet = true
 		case "log-level":
@@ -139,9 +162,9 @@ func parseList(value string) []string {
 	return out
 }
 
-func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) {
+func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 	if lookupEnv == nil {
-		return
+		return nil
 	}
 	if value, ok := lookupEnv("KLAXOFF_INFLUENT_PLUGINS"); ok {
 		cfg.InfluentPlugins = parseList(value)
@@ -149,8 +172,22 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) {
 	if value, ok := lookupEnv("KLAXOFF_EFFLUENT_PLUGINS"); ok {
 		cfg.EffluentPlugins = parseList(value)
 	}
-	if value, ok := lookupEnv("KLAXOFF_TIMEZONE"); ok {
-		cfg.Timezone = value
+	if value, ok := lookupEnv("KLAXOFF_SETUP_TIMEZONE"); ok {
+		cfg.SetupTimezone = value
+	}
+	if value, ok := lookupEnv("KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS"); ok {
+		n, err := parseInt(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS %q", value)
+		}
+		cfg.SetupMessageLogMaxDays = n
+	}
+	if value, ok := lookupEnv("KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE"); ok {
+		n, err := parseInt64(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE %q", value)
+		}
+		cfg.SetupMessageLogMaxSize = n
 	}
 	if value, ok := lookupEnv("KLAXOFF_DATABASE_PATH"); ok {
 		cfg.DatabasePath = value
@@ -158,17 +195,32 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) {
 	if value, ok := lookupEnv("KLAXOFF_LOG_LEVEL"); ok {
 		cfg.LogLevel = value
 	}
+	return nil
 }
 
-func applyFlags(cfg *Config, parsed parsedFlags) {
+func applyFlags(cfg *Config, parsed parsedFlags) error {
 	if parsed.influentSet {
 		cfg.InfluentPlugins = parseList(parsed.influentPlugins)
 	}
 	if parsed.effluentSet {
 		cfg.EffluentPlugins = parseList(parsed.effluentPlugins)
 	}
-	if parsed.timezoneSet {
-		cfg.Timezone = parsed.timezone
+	if parsed.setupTimezoneSet {
+		cfg.SetupTimezone = parsed.setupTimezone
+	}
+	if parsed.setupMessageLogMaxDaysSet {
+		n, err := parseInt(parsed.setupMessageLogMaxDays)
+		if err != nil {
+			return fmt.Errorf("invalid --setup-message-log-max-days %q", parsed.setupMessageLogMaxDays)
+		}
+		cfg.SetupMessageLogMaxDays = n
+	}
+	if parsed.setupMessageLogMaxSizeSet {
+		n, err := parseInt64(parsed.setupMessageLogMaxSize)
+		if err != nil {
+			return fmt.Errorf("invalid --setup-message-log-max-size %q", parsed.setupMessageLogMaxSize)
+		}
+		cfg.SetupMessageLogMaxSize = n
 	}
 	if parsed.databasePathSet {
 		cfg.DatabasePath = parsed.databasePath
@@ -176,6 +228,17 @@ func applyFlags(cfg *Config, parsed parsedFlags) {
 	if parsed.logLevelSet {
 		cfg.LogLevel = parsed.logLevel
 	}
+	return nil
+}
+
+func parseInt(value string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	return n, err
+}
+
+func parseInt64(value string) (int64, error) {
+	n, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+	return n, err
 }
 
 // Load resolves config in order: built-in defaults, config file, environment
@@ -198,8 +261,12 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, string,
 		return Config{}, path, fmt.Errorf("parse config file %s: %w", path, err)
 	}
 
-	applyEnv(&cfg, lookupEnv)
-	applyFlags(&cfg, parsed)
+	if err := applyEnv(&cfg, lookupEnv); err != nil {
+		return Config{}, path, err
+	}
+	if err := applyFlags(&cfg, parsed); err != nil {
+		return Config{}, path, err
+	}
 	return cfg, path, nil
 }
 
