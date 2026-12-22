@@ -34,7 +34,7 @@ Separate projects for collecting status and for configuring reminders are out of
 
 ### Influent (inputs)
 
-The core exposes no input of its own. Every input adapter implements one Go interface. An adapter receives messages in its own way, translates them into the internal format, and hands them to the core.
+The core exposes no input of its own. Each input adapter implements one Go interface with `Start(ctx, sink)`. An adapter receives messages in its own way, translates them into the internal format, and calls `sink.Submit(ctx, notice)`. A nil error from Submit means it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary, for example for HTTP responses.
 
 The first version has only the HTTP input adapter, built against the plugin interface so pluggability is validated early. CloudEvents and SQS input adapters come later. Custom message sources will likely use CloudEvents.
 
@@ -48,7 +48,7 @@ Incoming messages are either notices or user actions. User actions are kept sepa
 
 #### Notice
 
-A notice has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve.
+A notice has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve. Resolve is its own message type. There is no resolved flag.
 
 - `id`: unique message ID, for diagnostics and logs. In CloudEvents, source + id identifies an event.
 - `source`: who sent it, and part of the correlation match. CloudEvents source is a URI reference, so URI-style names are preferred.
@@ -84,7 +84,13 @@ The outgoing channel structure will likely depend on the channel.
 
 `klaxoff.notify` is a normal alert or reminder. If no case is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat, and the existing case and its escalation continue.
 
-`klaxoff.resolve` is a source resolve. It says the condition has cleared, which matters for system status. It closes the open case with the same source and subject. A resolve with no matching open case is recorded and ignored.
+A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. One-time versus case is set per routing rule, not per topic alone, so for example info on a topic can be one-time while critical on the same topic is a case. Incoming notices carry no one-time flag or field. Klaxoff, as router and scheduler, owns that decision. The only difference is that a one-time notice is not written to the cases table, because there is nothing to resolve. It still gets the input log entry and a scheduled message.
+
+Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration, and treats unconfigured topic/severity combinations as cases.
+
+`klaxoff.resolve` is a source resolve. It says the condition has cleared, which matters for system status. It closes the open case with the same source and subject, and clears that case's pending messages, including outbox entries. A resolve with no matching open case is recorded and ignored.
+
+What the durable save writes depends on the notice. A `klaxoff.notify` with no open case gets the input log entry, a new case, and a scheduled message due now. The core message path stores the severity. A repeat leaves the open case unchanged. A one-time notice is not written to the cases table, and gets the log entry and a scheduled message. A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries. A resolve with no matching case is recorded and ignored.
 
 `klaxoff.ack` and `klaxoff.userresolve` are user actions on a case. A user resolve closes the case. For example, a user may resolve a critical case that has since dropped to warning, and a later report opens a new case.
 
@@ -116,7 +122,11 @@ Future UIs will offer inheritance and overrides as a convenience: settings on `w
 
 Topic configuration includes routing targets, escalation policies, and ack limits. One topic configuration table holds topic configuration, escalation definitions, and ack limits. Escalation definitions are per topic and per severity. Mute schedules stay in their own table, because mute settings are per topic and target.
 
+A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone. Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration, and treats unconfigured topic/severity combinations as cases.
+
 ### Severity changes
+
+The core message path stores the severity. A repeat leaves the open case unchanged. Severity raise and lower belongs to #9.
 
 An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
 
@@ -167,13 +177,14 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 - Settings specific to each plugin are stored as versioned JSON blobs. Storage exposes the save method. Before calling that save method, the core passes the new blob to the plugin for validation. Storage does not call the plugin. Both influent and effluent plugins validate this way. Because blobs are versioned, a plugin can migrate a stored blob when the plugin is newer than the blob. Storage has no method that asks the plugin to validate or migrate a blob.
 - The storage package handles schema validation and migration. Storage operations include validate-schema and attempt-migration. A fresh database receives the current schema in one application. A same-version database is validated before launch. A database newer than this build fails launch. An older database is migrated on a temporary copy: the current schema's single ETL function upgrades from the database's source version, the temporary database is validated, and the original file is replaced only when that validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
 - The cases table holds one open case per source and subject. Lookup of an open case uses source and subject. When a case is resolved, by a user or by the source, the case is removed from that table, along with any scheduled messages and outbox entries for that case.
-- The scheduled messages table is the durable queue of messages that are due to be sent later. That includes next escalation sends for a case and similar later sends. The message queue lives in the database.
+- The scheduled messages table is the durable queue of messages that are due to be sent later. That includes next escalation sends for a case and similar later sends. The message queue lives in the database. Routing and sending later work from that table. There is no separate inbox table.
+- A single storage method performs all writes for an incoming notice in one database transaction: the input log entry, the case open, update, or close as applicable, and a scheduled message due now. All of those writes succeed, or none of them do.
 - The outbox table is adopted. It is different from scheduled messages. It holds messages that have been sent but whose delivery receipt has not been confirmed. Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
 - Receipt failure handling is statically defined for each effluent plugin. For example, a REST API may need exponential backoff, or handling based on the error code. The plugin determines the retry scheduling. Once the next attempt time is determined, the outbox entry is updated with the new timing.
 - A messaging process, or timers, finds scheduled messages that are due. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. Architectures for message polling, including timers versus a polling process, will be discussed later. The database entry is the source of truth.
 - After a send that should happen again later, the next scheduled message is recorded.
 - A scheduled message that belongs to a case has a link to that case, and a due time is an obvious column. The rest of the scheduled-messages schema is work in progress. Full table schemas will be handled later.
-- One-time notices have no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
+- One-time notices have no case and no stored state for persistence, escalation, or user action. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
 - One topic configuration table holds topic configuration, escalation definitions, and ack limits. Each topic and subtopic stores its own full configuration definition. Topics are stored by full dotted name and do not nest in storage. Escalation definitions are per topic and per severity.
 - Mute schedules stay in their own table, because mute settings are per topic and target.
 - Each escalation level of each severity curve stores its own full definition, including its targets and the notification frequency for each target.
@@ -205,8 +216,12 @@ Launch inputs named `setup_timezone`, `setup_message_log_max_days`, and `setup_m
 
 The core saves each message durably, then tells the adapter it is safe to acknowledge.
 
+A single storage method performs all writes for an incoming notice in one database transaction: the input log entry, the case open, update, or close as applicable, and a scheduled message due now. All of those writes succeed, or none of them do. The adapter acknowledges only after that method returns without error. There is no new table for this, and no separate inbox table. Routing and sending later work from the scheduled messages table.
+
 - An HTTP adapter responds after the save.
 - An SQS adapter deletes the queue message after the save.
+
+If an acknowledgement is lost and the source retries, a one-time notice may be sent twice. That is accepted for v1.
 
 ### Failed deliveries
 
@@ -274,3 +289,4 @@ These items are still undecided, or are left for later.
 
 - Architectures for message polling, including timers versus a polling process, will be discussed later. The scheduled messages table is the durable queue. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 - Full table schemas will be handled later.
+- Severity levels and their order are not yet defined.
