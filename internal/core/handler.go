@@ -86,11 +86,22 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 
 		next := severityAfterRepeat(*open, notice)
 		if next != open.Severity {
+			place, err := h.placeOnSchedule(notice.Topic, next, open.StartedAt, notice.ReceivedAt)
+			if err != nil {
+				return err
+			}
 			updated := *open
 			updated.Severity = next
+			applyPlacement(&updated, place)
 			write.UpdateCase = &updated
+			id := open.ID
+			write.ClearScheduledForCase = &id
+			write.Scheduled = &storage.ScheduledMessage{
+				CaseID:  &id,
+				DueAt:   notice.ReceivedAt,
+				Payload: string(payload),
+			}
 		}
-		// Schedule placement is 10.4.
 		return nil
 	}
 
@@ -109,12 +120,18 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 		return nil
 	}
 
-	write.OpenCase = &storage.Case{
+	place, err := h.placeOnSchedule(notice.Topic, notice.Severity, notice.ReceivedAt, notice.ReceivedAt)
+	if err != nil {
+		return err
+	}
+	opened := &storage.Case{
 		Source:    notice.Source,
 		Subject:   notice.Subject,
 		Severity:  notice.Severity,
 		StartedAt: notice.ReceivedAt,
 	}
+	applyPlacement(opened, place)
+	write.OpenCase = opened
 	return nil
 }
 

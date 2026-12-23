@@ -125,6 +125,7 @@ func TestSaveIncomingNoticeUpdatesOpenCaseSeverity(t *testing.T) {
 
 	updated := *opened
 	updated.Severity = "critical"
+	updated.EscalationLevel = 1
 	if err := store.SaveIncomingNotice(IncomingNoticeWrite{
 		Log:        InputLogEntry{ReceivedAt: now, Payload: "raise-1"},
 		UpdateCase: &updated,
@@ -136,7 +137,7 @@ func TestSaveIncomingNoticeUpdatesOpenCaseSeverity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if found == nil || found.Severity != "critical" || !found.StartedAt.Equal(now) {
+	if found == nil || found.Severity != "critical" || found.EscalationLevel != 1 || !found.StartedAt.Equal(now) {
 		t.Fatalf("updated case = %#v", found)
 	}
 }

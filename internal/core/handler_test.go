@@ -193,6 +193,99 @@ func TestFlaggedNotifyOpensCaseWhenNoneOpen(t *testing.T) {
 	}
 }
 
+func TestOpenCaseWithoutScheduleStaysOnLevelZero(t *testing.T) {
+	h, store := newTestHandler(t)
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(notice.Source, notice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened == nil || opened.EscalationLevel != 0 {
+		t.Fatalf("unscheduled case = %#v, want level 0", opened)
+	}
+}
+
+func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
+	h, store := newTestHandler(t)
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations: map[string]string{
+			"warning":  `{"levels":[{"after":"10m"},{"after":"20m"}]}`,
+			"critical": `{"levels":[{"after":"5m"},{"after":"15m"}]}`,
+		},
+		AckLimits: "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened == nil || opened.EscalationLevel != 0 {
+		t.Fatalf("opened case = %#v", opened)
+	}
+
+	due, err := store.ListDueScheduledMessages(first.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 {
+		t.Fatalf("scheduled after open = %#v", due)
+	}
+	if _, err := store.MoveScheduledMessageToOutbox(due[0].ID, first.Time); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
+		CaseID:  &opened.ID,
+		DueAt:   first.Time.Add(time.Minute),
+		Payload: "pending-repeat",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h.Now = func() time.Time { return first.Time.Add(12 * time.Minute) }
+	raise := testNotify("n-2", "critical")
+	raise.ReceivedAt = first.Time.Add(12 * time.Minute)
+	if err := h.Submit(context.Background(), raise); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.Severity != "critical" || after.EscalationLevel != 1 {
+		t.Fatalf("case after raise = %#v, want critical on level 1", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed: %v -> %v", opened.StartedAt, after.StartedAt)
+	}
+
+	pending, err := store.ListDueScheduledMessages(raise.ReceivedAt.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].Payload == "pending-repeat" {
+		t.Fatalf("scheduled after severity change = %#v, want the immediate new send", pending)
+	}
+	outbox, err := store.ListDueOutboxEntries(raise.ReceivedAt.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox) != 1 {
+		t.Fatalf("outbox after severity change = %#v, want the earlier send left alone", outbox)
+	}
+}
+
 func TestDeadAdapterCriticalRaisesOpenWarningCase(t *testing.T) {
 	h, store := newTestHandler(t)
 	warning := AdapterFailureNotice(DirectionInfluent, "http", SeverityWarning, "failed", "panic")
