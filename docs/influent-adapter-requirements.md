@@ -60,7 +60,7 @@ Optional fields:
 
 `received_at` is set by Klaxoff when the message arrives and is not sent by the source.
 
-The current code still accepts any non-empty severity string. Enforcing the fixed severity set belongs to the #9 implementation.
+A notify whose severity is not one of `info`, `warning`, `error`, or `critical` is invalid.
 
 ## Correlation
 
@@ -92,7 +92,7 @@ When an open case exists and the incoming notify's severity is less than or equa
 
 When severity changes, the case's start timestamp stays the same. The case is placed on the new severity's schedule by the time elapsed since that start. Every pending scheduled message for that case is deleted, and the new severity's schedule is started. There is no grace window that keeps imminent scheduled messages.
 
-The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation. The current core message path stores severity on a new case and leaves a repeat's case row unchanged. Repeat severity-change handling, including the early exit above, belongs to the #9 implementation.
+The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`. Repeat severity-change handling, including the early exit above, is implemented.
 
 ## Resolve
 
@@ -102,15 +102,13 @@ System status needs clearing from the source. A source resolve is how that happe
 
 ## One-time notices
 
-A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. One-time remains a setting on the routing rule. A one-time route declares that flag and defines its targets on level 0. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic and severity defaults to a case.
+A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. One-time remains a setting on the routing rule. A one-time route declares that flag and defines its targets on level 0. Do not require or consult the repeat intervals on targets for one-time flagged schedules. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic and severity defaults to a case. If an open case receives a higher severity whose config is missing, drop that notify, report `klaxoffCore.missingTopic`, and leave the open case on its current severity.
 
 A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message for each target on level 0. One-time routes use the same SQL data structure as repeat messages.
 
 If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes.
 
 This one-time close happens only when processing continues past the early exit described in [severitydecrease](#severitydecrease). Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
-
-The current code treats any notify with an open case as a repeat and does not close that case for a one-time route. That handling belongs to the #9 implementation.
 
 ## Adapter config
 
@@ -151,7 +149,7 @@ A successful healthcheck resets the consecutive-failure count and resets backoff
 
 Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffCore`, the subject is `influent/<adapterName>`, and the topic is `klaxoffCore.influent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. Failure to write an internal notice is logged and supervision continues. If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
-A dead adapter's `critical` notice does not yet raise an open `warning` case until repeat severity-change handling is implemented.
+A dead adapter's `critical` notice raises an open `warning` case through the same severity-change path.
 
 ## Adapter CLI
 
@@ -168,7 +166,7 @@ Endpoints:
 
 The notice JSON is strict. Required fields are `id`, `source`, `type`, `subject`, and `time`. A `klaxoff.notify` also requires `topic` and `severity`. Optional fields are `severitydecrease`, `title`, `body`, and `extra`. `title`, `body`, and `extra` may be sent at the top level or under `data`. `received_at` is set by Klaxoff and is not sent by the source.
 
-The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation.
+The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`.
 
 The request body size limit is 1 MiB.
 

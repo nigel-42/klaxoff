@@ -34,6 +34,7 @@ Core config fields used at this time:
 - `setup_timezone`: database setup time zone, used only to seed an empty database
 - `setup_message_log_max_days`: database setup log retention days, used only to seed an empty database
 - `setup_message_log_max_size`: database setup log retention size, used only to seed an empty database
+- `setup_topics`: launch-config topic configuration, used only to seed a topic that is not already stored
 - `database_path`: SQLite file path
 - `log_level`: operational log level
 - `supervision_health_poll_interval`: adapter health poll interval
@@ -50,6 +51,7 @@ Core config fields used at this time:
 | Setup time zone | no | UTC | setup_timezone | KLAXOFF_SETUP_TIMEZONE | --setup-timezone |
 | Setup log max days | no | 30 | setup_message_log_max_days | KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS | --setup-message-log-max-days |
 | Setup log max size | no | 32 MiB | setup_message_log_max_size | KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE | --setup-message-log-max-size |
+| Setup topics | no | none | setup_topics | none | none |
 | Database path | yes | ./klaxoff.db | database_path | KLAXOFF_DATABASE_PATH | --database-path |
 | Log level | yes | error | log_level | KLAXOFF_LOG_LEVEL | --log-level |
 | Health poll interval | no | 1s | supervision_health_poll_interval | KLAXOFF_SUPERVISION_HEALTH_POLL_INTERVAL | --supervision-health-poll-interval |
@@ -64,7 +66,7 @@ Defaults for `influent_plugins` and `effluent_plugins` may be added later, once 
 - The HTTP `listen` address is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. Influent plugin config handling is decided in #7: core stays blind to adapter schemas, `influent_config.<name>` is static launch-only config, and `influent_setup.<name>` seeds an empty SQLite row on first launch. YAML adapter maps are converted to JSON bytes. Environment and flag values accept JSON or `@/path`. See [docs/planning/httpInfluent.md](httpInfluent.md).
 - Supervision settings are core launch-only settings and are not stored in SQLite. Duration values use Go duration strings such as `1s` and `200ms`. Zero or negative values fail launch. See [docs/planning/httpInfluent.md](httpInfluent.md).
 - YAML keys use underscores, for example `log_level`.
-- Detailed target, channel, schedule, and escalation configuration lives in SQLite, not in this file.
+- Detailed target, channel, schedule, and escalation configuration lives in SQLite, not as ongoing core config. Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored. Topic configuration is stored in relational tables, not JSON.
 - The ongoing time zone and log retention settings are stored in SQLite, not as ongoing core config. The retention setting names are `message_log_max_days` and `message_log_max_size`. Default prune thresholds are 30 days and 32 MiB per log.
 - Launch inputs `setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` seed those SQLite settings only when the database is empty. They are not the ongoing configured state.
 

@@ -8,7 +8,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 ### Scope of this step
 
-Step 2 is planning storage: the SQLite Go interface, and the tables for cases, scheduled messages, the outbox, topic configuration, mute schedules, and the input and output logs.
+Step 2 is planning storage: the SQLite Go interface, and the tables for cases, scheduled messages, the outbox, topic configuration, mute rules, and the input and output logs.
 
 Full table schemas are not defined in this step. Tables are named, only the obvious columns are recorded, and the full schema is left as work in progress until the related behavior is designed. Full table schemas will be handled later.
 
@@ -43,10 +43,9 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 - The scheduled messages table is adopted. It is the durable queue of messages that are due to be sent later: next escalation sends for a case, and similar later sends. Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
 - The message queue lives in the database.
-- A messaging process, or timers, finds entries that are due. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is.
+- Index `scheduled_messages` on `due_at`. Core uses one timer for the earliest due message. When that timer wakes, core checks that the row is still live before sending, then sets the timer for the next due message. The database entry is the source of truth.
 - After a send that should happen again later, the next scheduled message is recorded.
-- Because due work is found in the scheduled messages table, the cases methods do not include listing cases whose next escalation is due.
-- Architectures for message polling, including timers versus a polling process, will be discussed later. Timers are allowed, and the database entry is the source of truth.
+- Cases already store `next_escalation_at`. Index `next_escalation_at` so core can find cases whose level is due to change. Only look up a case's pending messages if that case escalated. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
 ### Outbox
 
@@ -75,6 +74,7 @@ Also stored in SQLite:
 - topic configuration, including escalation levels, level targets, and per-target ack timeouts
 - scheduled messages
 - outbox entries
+- held messages
 - log retention
 - server time zone
 - effluent adapter configuration (`effluent_adapter_config`)
@@ -104,7 +104,8 @@ Obvious from the existing design:
 
 - The cases table holds one open case per source and subject.
 - Lookup of an open case uses source and subject.
-- The topic should be stored on the case so core can find a topic's open cases after a config change. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- The topic is stored on the case so core can find a topic's open cases after a config change. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- Cases already store `next_escalation_at`. Index `next_escalation_at` so core can find cases whose level is due to change.
 - When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
 
 The rest of the schema is work in progress.
@@ -114,7 +115,7 @@ The rest of the schema is work in progress.
 Obvious from the existing design:
 
 - The table is the durable queue of messages due to be sent later.
-- A due time is an obvious column.
+- A due time is an obvious column. Index `scheduled_messages` on `due_at`.
 - A scheduled message that belongs to a case has a link to that case.
 - Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
 - When a case is resolved, by a user or by the source, any scheduled messages for that case are removed.
@@ -142,7 +143,7 @@ Obvious from the existing design:
 - Topics are stored by full dotted name and do not nest.
 - Escalation definitions are per topic and per severity.
 - Ack timeouts are stored on each target of each level.
-- Topic configuration is stored in `routing_rules`, `escalation_levels`, `level_targets`, `mute_rules`, and `targets`. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- Topic configuration is stored in `routing_rules`, `escalation_levels`, `level_targets`, `mute_rules`, and `targets`. Unused tables `topic_configuration` and `mute_schedules` were removed. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 
 The rest of the schema is work in progress.
 
@@ -151,7 +152,16 @@ The rest of the schema is work in progress.
 Obvious from the existing design:
 
 - Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level.
-- Mute rules are stored in `mute_rules`. The old `mute_schedules` table folds into that layout.
+- Mute rules are stored in `mute_rules`. The old `mute_schedules` table folded into that layout and was removed. Unused table `topic_configuration` was also removed.
+
+The rest of the schema is work in progress.
+
+#### Held messages
+
+Obvious from the existing design:
+
+- `held_messages` holds consolidation messages, separate from scheduled messages, until the digest window ends.
+- It stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Digests keep each held notice's original held time via `held_at`.
 
 The rest of the schema is work in progress.
 
@@ -178,7 +188,7 @@ Open until resolved.
 
 The owner reviewed opening a case, removing a case when it is resolved, and listing open cases for rebuilding after a restart as good. Updating severity and updating escalation state should be separate methods: escalation levels are advanced by a time-based process, and severity is modified by an influent notice.
 
-Finding the open case by source and subject is kept. Listing cases whose next escalation is due is dropped, because due work is found in the scheduled messages table.
+Finding the open case by source and subject is kept. Cases already store `next_escalation_at`. Index `next_escalation_at` so core can find cases whose level is due to change. Only look up a case's pending messages if that case escalated. This replaces the earlier decision that listing cases whose next escalation is due was dropped because due work is found only in the scheduled messages table.
 
 - find the open case for a source and subject
 - open a case
@@ -186,6 +196,7 @@ Finding the open case by source and subject is kept. Listing cases whose next es
 - update escalation state
 - remove a case when it is resolved
 - list open cases, for recovery after a restart
+- list cases whose next escalation is due
 
 ### Scheduled messages
 
@@ -201,7 +212,8 @@ The scheduled messages table is adopted.
 
 The outbox table is adopted. It is different from scheduled messages.
 
-- move a scheduled message to the outbox
+- move a scheduled message to the outbox, in the same transaction that removes it from scheduled messages
+- successful send on a best-effort adapter, which deletes the outbox entry
 - receipt acknowledged, which deletes the outbox entry
 - update an outbox entry with the next attempt time
 - delete the outbox entries for a case when the case is resolved
@@ -316,6 +328,8 @@ The server time zone also lives in the settings table.
 
 `setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` are launch inputs used only to seed an empty database. They are not the ongoing configured state of those settings. Seeding uses the existing order: defaults, then the config file, then environment variables, then flags.
 
+Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored. Later launches do not overwrite a topic already stored.
+
 An empty database is one that has just been created and has no previously stored setup. On later launches, when the database is not empty, those launch inputs do not change the stored time zone or log limits.
 
 ### Schema version
@@ -338,7 +352,6 @@ A same-version database is validated before launch. An older database is migrate
 
 These items are still undecided, or are left for later.
 
-- Architectures for message polling, including timers versus a polling process, will be discussed later. The database queue is decided. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database entry is the source of truth.
 - Full schemas for the tables will be handled later.
-- Topic configuration table layout is recorded in #11. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- Topic configuration table layout is recorded in #11 and implemented in #12. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - How later effluent adapter configuration from SQLite, Compose environment variables, a non-core config file, and runtime flags would combine. Deferred to the later effluent discussion.
