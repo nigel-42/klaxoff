@@ -30,19 +30,18 @@ type httpLaunchConfig struct {
 }
 
 type httpNoticeJSON struct {
-	ID                  string          `json:"id"`
-	Source              string          `json:"source"`
-	Type                string          `json:"type"`
-	Subject             string          `json:"subject"`
-	Time                time.Time       `json:"time"`
-	Topic               string          `json:"topic"`
-	Severity            string          `json:"severity"`
-	SeverityDecrease    bool            `json:"severitydecrease"`
-	SeverityDecreaseAlt bool            `json:"severity_decrease"`
-	Title               string          `json:"title"`
-	Body                string          `json:"body"`
-	Extra               map[string]any  `json:"extra"`
-	Data                core.NoticeData `json:"data"`
+	ID               string          `json:"id"`
+	Source           string          `json:"source"`
+	Type             string          `json:"type"`
+	Subject          string          `json:"subject"`
+	Time             time.Time       `json:"time"`
+	Topic            string          `json:"topic"`
+	Severity         string          `json:"severity"`
+	SeverityDecrease bool            `json:"severitydecrease"`
+	Title            string          `json:"title"`
+	Body             string          `json:"body"`
+	Extra            map[string]any  `json:"extra"`
+	Data             core.NoticeData `json:"data"`
 }
 
 // httpAdapter serves plain HTTP notices. TLS is left to a reverse proxy.
@@ -277,7 +276,7 @@ func decodeNoticeJSON(body []byte) (core.Notice, error) {
 		Time:             raw.Time,
 		Topic:            raw.Topic,
 		Severity:         raw.Severity,
-		SeverityDecrease: raw.SeverityDecrease || raw.SeverityDecreaseAlt,
+		SeverityDecrease: raw.SeverityDecrease,
 		Data:             data,
 	}, nil
 }

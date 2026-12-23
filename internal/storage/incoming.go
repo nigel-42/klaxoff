@@ -45,12 +45,31 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 		}
 	}
 
-	if write.CloseCase != nil {
-		id := *write.CloseCase
-		if _, err := tx.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, id); err != nil {
+	if write.UpdateCase != nil {
+		c := *write.UpdateCase
+		if c.ID == 0 {
+			return fmt.Errorf("save incoming notice: update case id is required")
+		}
+		res, err := tx.Exec(`
+			UPDATE cases SET severity = ?, escalation_level = ?, next_escalation_at = ? WHERE id = ?
+		`, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), c.ID)
+		if err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
-		if _, err := tx.Exec(`DELETE FROM outbox WHERE case_id = ?`, id); err != nil {
+		if err := requireAffected(res, "save incoming notice", c.ID); err != nil {
+			return err
+		}
+	}
+
+	if write.ClearScheduledForCase != nil {
+		if _, err := tx.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, *write.ClearScheduledForCase); err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+	}
+
+	if write.CloseCase != nil {
+		id := *write.CloseCase
+		if err := closeCasePending(tx, id); err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
 		res, err := tx.Exec(`DELETE FROM cases WHERE id = ?`, id)
@@ -64,22 +83,63 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 
 	if write.Scheduled != nil {
 		msg := *write.Scheduled
-		if msg.DueAt.IsZero() {
-			return fmt.Errorf("save incoming notice: scheduled message due time is required")
-		}
 		if msg.CaseID == nil && openedID != 0 {
 			msg.CaseID = &openedID
 		}
-		if _, err := tx.Exec(`
-			INSERT INTO scheduled_messages (case_id, due_at, payload)
-			VALUES (?, ?, ?)
-		`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload); err != nil {
+		if err := insertScheduled(tx, msg); err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+	}
+	for _, msg := range write.ResolutionNotices {
+		msg.ResolutionNotice = true
+		msg.CaseID = nil
+		if err := insertScheduled(tx, msg); err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("save incoming notice: %w", err)
+	}
+	return nil
+}
+
+func insertScheduled(tx execer, msg ScheduledMessage) error {
+	if msg.DueAt.IsZero() {
+		return fmt.Errorf("scheduled message due time is required")
+	}
+	_, err := tx.Exec(`
+		INSERT INTO scheduled_messages (case_id, due_at, payload, resolution_notice)
+		VALUES (?, ?, ?, ?)
+	`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload, boolToInt(msg.ResolutionNotice))
+	return err
+}
+
+// closeCasePending drops ordinary pending work for a case. Held resolution
+// notices keep their flag and lose the case link so closing the case cannot
+// drop them or violate the cases foreign key.
+func closeCasePending(tx execer, id int64) error {
+	if _, err := tx.Exec(`
+		UPDATE scheduled_messages SET case_id = NULL
+		WHERE case_id = ? AND resolution_notice = 1
+	`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		DELETE FROM scheduled_messages WHERE case_id = ? AND resolution_notice = 0
+	`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		UPDATE outbox SET case_id = NULL
+		WHERE case_id = ? AND resolution_notice = 1
+	`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		DELETE FROM outbox WHERE case_id = ? AND resolution_notice = 0
+	`, id); err != nil {
+		return err
 	}
 	return nil
 }

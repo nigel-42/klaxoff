@@ -42,13 +42,15 @@ func applyCurrentSchema(db *sql.DB, version int) error {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			case_id INTEGER REFERENCES cases(id),
 			due_at TEXT NOT NULL,
-			payload TEXT NOT NULL
+			payload TEXT NOT NULL,
+			resolution_notice INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE outbox (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			case_id INTEGER REFERENCES cases(id),
 			next_attempt_at TEXT NOT NULL,
-			payload TEXT NOT NULL
+			payload TEXT NOT NULL,
+			resolution_notice INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE topic_configuration (
 			topic TEXT PRIMARY KEY,

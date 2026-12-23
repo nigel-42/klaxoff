@@ -112,6 +112,30 @@ func TestHTTPAdapterHealthzAndNoticeResponses(t *testing.T) {
 	if status := postNotice(t, base, plaintext, notice); status != http.StatusAccepted {
 		t.Fatalf("accepted status = %d, want 202", status)
 	}
+
+	flagged := cloneMap(notice)
+	flagged["id"] = "n-2"
+	flagged["severitydecrease"] = true
+	if status := postNotice(t, base, plaintext, flagged); status != http.StatusAccepted {
+		t.Fatalf("severitydecrease status = %d, want 202", status)
+	}
+	if len(sink.got) == 0 || !sink.got[len(sink.got)-1].SeverityDecrease {
+		t.Fatalf("severitydecrease was not decoded: %#v", sink.got)
+	}
+
+	alias := cloneMap(notice)
+	alias["id"] = "n-3"
+	alias["severity_decrease"] = true
+	if status := postNotice(t, base, plaintext, alias); status != http.StatusBadRequest {
+		t.Fatalf("severity_decrease alias status = %d, want 400", status)
+	}
+
+	unknown := cloneMap(notice)
+	unknown["id"] = "n-4"
+	unknown["severity"] = "fatal"
+	if status := postNotice(t, base, plaintext, unknown); status != http.StatusBadRequest {
+		t.Fatalf("unknown severity status = %d, want 400", status)
+	}
 }
 
 func TestHTTPListenBindErrorFailsPrepare(t *testing.T) {
