@@ -21,6 +21,7 @@ type testAdapter struct {
 	startCount   atomic.Int32
 	healthErr    error
 	startErr     error
+	failStarts   int
 	panicOnStart bool
 	prepareErr   error
 }
@@ -43,6 +44,13 @@ func (a *testAdapter) Start(ctx context.Context, sink influent.Sink) error {
 	if panicOnStart {
 		panic("test adapter panic")
 	}
+	a.mu.Lock()
+	if a.failStarts > 0 {
+		a.failStarts--
+		a.mu.Unlock()
+		return fmt.Errorf("runtime failed")
+	}
+	a.mu.Unlock()
 	if a.startErr != nil {
 		err := a.startErr
 		a.startErr = nil

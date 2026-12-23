@@ -98,6 +98,18 @@ func (s *Supervisor) Failures(name string) int {
 	return adapter.failures
 }
 
+func (s *Supervisor) Backoff(name string) time.Duration {
+	s.mu.Lock()
+	adapter, ok := s.adapters[name]
+	s.mu.Unlock()
+	if !ok {
+		return 0
+	}
+	adapter.mu.Lock()
+	defer adapter.mu.Unlock()
+	return adapter.backoff
+}
+
 func (s *Supervisor) add(item preparedAdapter) *supervisedAdapter {
 	adapter := &supervisedAdapter{
 		item:      item,
@@ -267,6 +279,9 @@ func (s *Supervisor) recordHealthy(ctx context.Context, adapter *supervisedAdapt
 	hadFailure := adapter.hadFailure
 	adapter.failures = 0
 	adapter.hadFailure = false
+	if adapter.backoff != s.cfg.SupervisionRestartBackoffInitial {
+		adapter.backoff = s.cfg.SupervisionRestartBackoffInitial
+	}
 	adapter.mu.Unlock()
 	if !hadFailure {
 		return

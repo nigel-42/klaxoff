@@ -216,6 +216,42 @@ func TestCoreNoticeFailureDoesNotStopSupervisor(t *testing.T) {
 	}
 }
 
+func TestHealthyCheckResetsSupervisionBackoff(t *testing.T) {
+	adapter := newTestAdapter()
+	adapter.failStarts = 2
+	cfg := fastSupervisionConfig()
+	_, supervisor, cancel, done := startSupervisedServe(t, adapter, cfg)
+	defer stopServe(t, cancel, done)
+
+	deadline := time.Now().Add(2 * time.Second)
+	grew := false
+	for time.Now().Before(deadline) {
+		if supervisor.Backoff(testAdapterName) > cfg.SupervisionRestartBackoffInitial {
+			grew = true
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !grew {
+		t.Fatalf("backoff = %s, want growth above initial %s", supervisor.Backoff(testAdapterName), cfg.SupervisionRestartBackoffInitial)
+	}
+
+	select {
+	case <-adapter.Started():
+	case <-time.After(2 * time.Second):
+		t.Fatal("adapter did not recover after failures")
+	}
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if supervisor.Backoff(testAdapterName) == cfg.SupervisionRestartBackoffInitial {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("backoff = %s, want reset to initial %s after healthy check", supervisor.Backoff(testAdapterName), cfg.SupervisionRestartBackoffInitial)
+}
+
 func logContains(logs []storage.InputLogEntry, needle string) bool {
 	for _, entry := range logs {
 		if strings.Contains(entry.Payload, needle) {
