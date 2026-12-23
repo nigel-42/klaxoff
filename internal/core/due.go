@@ -40,15 +40,6 @@ func (h *Handler) dispatchLiveScheduledMessage(ctx context.Context, msg storage.
 	return h.sendLiveScheduledMessage(ctx, msg, now)
 }
 
-// sendLiveScheduledMessage is filled in by the outbox send path. Until then a
-// live due row stays in scheduled messages.
-func (h *Handler) sendLiveScheduledMessage(ctx context.Context, msg storage.ScheduledMessage, now time.Time) error {
-	_ = ctx
-	_ = msg
-	_ = now
-	return nil
-}
-
 // RunDueMessageLoop uses one timer for the earliest due scheduled message.
 // When that timer wakes, live rows are checked, then the timer is set for the
 // next due message. Escalation due times are handled on the same wake.
@@ -80,10 +71,6 @@ func (h *Handler) RunDueMessageLoop(ctx context.Context) {
 	}
 }
 
-func (h *Handler) recoverOutbox(ctx context.Context) error {
-	_ = ctx
-	return nil
-}
 
 func (h *Handler) nextDueWait(now time.Time) time.Duration {
 	var next *time.Time

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nigel-42/klaxoff/internal/effluent"
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
@@ -19,9 +20,10 @@ const (
 
 // Handler is the core sink for notify and resolve notices.
 type Handler struct {
-	Store  storage.Storage
-	Now    func() time.Time
-	Logger *slog.Logger
+	Store    storage.Storage
+	Now      func() time.Time
+	Logger   *slog.Logger
+	Adapters map[string]effluent.Adapter
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}

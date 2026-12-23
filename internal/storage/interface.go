@@ -35,6 +35,8 @@ type Storage interface {
 	UpdateOutboxNextAttempt(outboxID int64, nextAttemptAt time.Time) error
 	RemoveOutboxEntriesForCase(caseID int64) error
 	ListDueOutboxEntries(now time.Time) ([]OutboxEntry, error)
+	ListOutboxEntries() ([]OutboxEntry, error)
+	GetOutboxEntry(id int64) (*OutboxEntry, error)
 
 	GetTopicConfig(topic string) (*TopicConfig, error)
 	SaveTopicConfig(cfg TopicConfig) error

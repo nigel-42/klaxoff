@@ -184,12 +184,57 @@ func (s *Store) MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt ti
 }
 
 // AcknowledgeReceipt deletes an outbox entry after delivery is confirmed.
+// A missing entry is ignored so a late receipt after give-up is a no-op.
 func (s *Store) AcknowledgeReceipt(outboxID int64) error {
-	res, err := s.db.Exec(`DELETE FROM outbox WHERE id = ?`, outboxID)
-	if err != nil {
+	if _, err := s.db.Exec(`DELETE FROM outbox WHERE id = ?`, outboxID); err != nil {
 		return fmt.Errorf("acknowledge receipt: %w", err)
 	}
-	return requireAffectedOp(res, "acknowledge receipt", "outbox entry", outboxID)
+	return nil
+}
+
+// GetOutboxEntry returns one outbox entry. A missing entry returns (nil, nil).
+func (s *Store) GetOutboxEntry(id int64) (*OutboxEntry, error) {
+	row := s.db.QueryRow(`
+		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target
+		FROM outbox WHERE id = ?
+	`, id)
+	entry, err := scanOutbox(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get outbox entry: %w", err)
+	}
+	return entry, nil
+}
+
+// ListOutboxEntries returns every unconfirmed outbox entry.
+func (s *Store) ListOutboxEntries() ([]OutboxEntry, error) {
+	rows, err := s.db.Query(`
+		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target
+		FROM outbox
+		ORDER BY id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list outbox entries: %w", err)
+	}
+	defer rows.Close()
+
+	var out []OutboxEntry
+	for rows.Next() {
+		entry, err := scanOutbox(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list outbox entries: %w", err)
+		}
+		out = append(out, *entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list outbox entries: %w", err)
+	}
+	if out == nil {
+		out = []OutboxEntry{}
+	}
+	return out, nil
 }
 
 // UpdateOutboxNextAttempt records the next retry time chosen by the plugin.
