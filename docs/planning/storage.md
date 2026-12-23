@@ -25,6 +25,7 @@ Full table schemas are not defined in this step. Tables are named, only the obvi
 - Mutable runtime adapter config stays as versioned JSON blobs, owned and validated by each adapter.
 - Static launch-only adapter config, such as `listen`, is not stored in SQLite.
 - Supervision settings are core launch-only settings and are not stored in SQLite.
+- The send concurrency cap `send_concurrency_cap` is a core launch-only setting and is not stored in SQLite.
 
 Blobs will be versioned, so that a plugin can migrate a stored blob, similar to a database schema migration, when the plugin has a newer version than the config blob.
 
@@ -51,7 +52,7 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 - The outbox table is adopted. It is different from scheduled messages. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted, along with the case and its scheduled messages.
-- All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. Once the next attempt time is determined, the outbox entry is updated with the new timing. A give-up writes to `klaxoffCore.deliveryFailed`.
+- All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. Once the next attempt time is determined, the outbox entry is updated with the new timing. The outbox stores `first_attempt_at` and `attempt_count` with `next_attempt_at`. A give-up writes to `klaxoffCore.deliveryFailed` and clears the outbox entry.
 - Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings.
 
 ### Configuration stored in full
@@ -82,7 +83,7 @@ Also stored in SQLite:
 
 Effluent adapter configuration belongs in SQLite so it can be changed while Klaxoff is running.
 
-Core stays blind to adapter config schemas. Static launch-only adapter config is `influent_config.<name>` and is not written to SQLite. Runtime setup values in `influent_setup.<name>` seed an empty SQLite row on first launch only. Supervision settings are also launch-only and are not written to SQLite. How later effluent-specific sources combine can still be discussed with the slog effluent channel (#15) and dockerization (#23).
+Core stays blind to adapter config schemas. Static launch-only adapter config is `influent_config.<name>` and is not written to SQLite. Runtime setup values in `influent_setup.<name>` seed an empty SQLite row on first launch only. Supervision settings are also launch-only and are not written to SQLite. The send concurrency cap `send_concurrency_cap` is also launch-only and is not written to SQLite. How later effluent-specific sources combine can still be discussed with the slog effluent channel (#15) and dockerization (#23).
 
 ### Schema changes
 
@@ -95,6 +96,7 @@ Core stays blind to adapter config schemas. Static launch-only adapter config is
 - A database newer than this build fails launch.
 - An older database is migrated on a temporary copy. The current schema owns one ETL function, updated when the schema changes. That ETL chooses the upgrade path from the database's source version. The temporary database is validated, and the original file is replaced only when validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
 - The migration runner receives the target version, the expected schema, and the ETL function as inputs. Production launch passes the current schema version, the current expected schema, and the current ETL function.
+- The current schema version is 5. Version 4 indexed `scheduled_messages` on `due_at` and `cases` on `next_escalation_at`, and stored whether a target is dead. Version 5 stores outbox retry timing in `first_attempt_at` and `attempt_count`.
 
 ### Tables in scope
 
@@ -119,6 +121,7 @@ Obvious from the existing design:
 - A scheduled message that belongs to a case has a link to that case.
 - Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
 - When a case is resolved, by a user or by the source, any scheduled messages for that case are removed.
+- When a target dies, any scheduled messages for that target are removed.
 
 The rest of the schema is work in progress.
 
@@ -129,7 +132,9 @@ Obvious from the existing design:
 - The outbox table is different from scheduled messages.
 - Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox.
 - A next attempt time is used when a send fails, or when a delivery receipt is still outstanding, and the adapter's backoff settings have determined the retry schedule.
+- The outbox stores `first_attempt_at` and `attempt_count` with `next_attempt_at` so retry timing is kept on the outbox.
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted.
+- When a target dies, its outbox entries are removed along with its scheduled messages.
 
 The rest of the schema is work in progress.
 
@@ -144,6 +149,7 @@ Obvious from the existing design:
 - Escalation definitions are per topic and per severity.
 - Ack timeouts are stored on each target of each level.
 - Topic configuration is stored in `routing_rules`, `escalation_levels`, `level_targets`, `mute_rules`, and `targets`. Unused tables `topic_configuration` and `mute_schedules` were removed. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- `targets` stores whether a target is dead so that state survives a restart.
 
 The rest of the schema is work in progress.
 
@@ -162,6 +168,7 @@ Obvious from the existing design:
 
 - `held_messages` holds consolidation messages, separate from scheduled messages, until the digest window ends.
 - It stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Digests keep each held notice's original held time via `held_at`.
+- When a target dies, its held messages are removed along with its scheduled messages.
 
 The rest of the schema is work in progress.
 
@@ -206,6 +213,7 @@ The scheduled messages table is adopted.
 - list scheduled messages that are due
 - check that a scheduled message is still live
 - remove the scheduled messages for a case when the case is resolved
+- remove the scheduled messages for a target when that target dies
 - record the next scheduled message after a send
 
 ### Outbox
@@ -217,7 +225,9 @@ The outbox table is adopted. It is different from scheduled messages.
 - receipt acknowledged, which deletes the outbox entry
 - update an outbox entry with the next attempt time
 - delete the outbox entries for a case when the case is resolved
+- delete the outbox entries for a target when that target dies
 - list outbox entries that are due for another attempt
+- list unconfirmed outbox entries, for resend after a restart
 
 ### Topic configuration
 
@@ -271,6 +281,9 @@ Existing methods were reviewed as good.
 - save a target
 - create a target
 - delete a target
+- mark a target dead
+- restart a target
+- report whether a target is dead
 
 ### Mute schedules
 

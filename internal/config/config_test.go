@@ -46,6 +46,9 @@ func TestDefaults(t *testing.T) {
 	if cfg.SupervisionDeadAfterFailures != 10 {
 		t.Fatalf("supervision_dead_after_failures default = %d, want 10", cfg.SupervisionDeadAfterFailures)
 	}
+	if cfg.SendConcurrencyCap != 10 {
+		t.Fatalf("send_concurrency_cap default = %d, want 10", cfg.SendConcurrencyCap)
+	}
 }
 
 func TestResolvePathDefault(t *testing.T) {

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/nigel-42/klaxoff/internal/effluent"
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
@@ -14,13 +16,24 @@ const (
 	internalTopicPrefix = "klaxoffCore."
 	missingTopic        = "klaxoffCore.missingTopic"
 	missingTarget       = "klaxoffCore.missingTarget"
+	targetUnreachable   = "klaxoffCore.targetUnreachable"
 )
 
 // Handler is the core sink for notify and resolve notices.
 type Handler struct {
-	Store  storage.Storage
-	Now    func() time.Time
-	Logger *slog.Logger
+	Store    storage.Storage
+	Now      func() time.Time
+	Logger   *slog.Logger
+	Adapters         map[string]effluent.Adapter
+	SendConcurrency  int
+
+	wakeMu sync.Mutex
+	wakeCh chan struct{}
+
+	sendScheduled func(ctx context.Context, msg storage.ScheduledMessage, now time.Time) error
+
+	failMu         sync.Mutex
+	targetFailures map[string]int
 }
 
 type pendingReport struct {
@@ -72,6 +85,7 @@ func (h *Handler) Submit(ctx context.Context, notice Notice) error {
 	if err := h.Store.SaveIncomingNotice(write); err != nil {
 		return Temporary(err)
 	}
+	h.NotifyDueWork()
 	for _, report := range reports {
 		h.reportInternal(ctx, notice, report)
 	}
@@ -224,6 +238,13 @@ func (h *Handler) scheduleLevel(write *storage.IncomingNoticeWrite, rule storage
 	targets := level.Targets
 	var reports []pendingReport
 	for _, target := range targets {
+		dead, err := h.targetIsDead(target.Adapter, target.Target)
+		if err != nil {
+			return nil, err
+		}
+		if dead {
+			continue
+		}
 		published, err := h.Store.GetTarget(target.Adapter, target.Target)
 		if err != nil {
 			return nil, Temporary(err)

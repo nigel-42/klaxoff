@@ -31,6 +31,7 @@ const (
 	DefaultSupervisionRestartBackoffInitial  = 200 * time.Millisecond
 	DefaultSupervisionRestartBackoffMax      = 5 * time.Second
 	DefaultSupervisionDeadAfterFailures      = 10
+	DefaultSendConcurrencyCap                = 10
 )
 
 // Config holds the core Klaxoff settings. The config file path is not a field
@@ -53,6 +54,7 @@ type Config struct {
 	SupervisionRestartBackoffInitial  time.Duration `yaml:"supervision_restart_backoff_initial"`
 	SupervisionRestartBackoffMax      time.Duration `yaml:"supervision_restart_backoff_max"`
 	SupervisionDeadAfterFailures      int           `yaml:"supervision_dead_after_failures"`
+	SendConcurrencyCap                int           `yaml:"send_concurrency_cap"`
 
 	// InfluentConfig holds opaque launch-only adapter config keyed by plugin
 	// name. Core does not parse adapter schemas.
@@ -138,6 +140,8 @@ type parsedFlags struct {
 	supervisionRestartBackoffMaxSet      bool
 	supervisionDeadAfterFailures         string
 	supervisionDeadAfterFailuresSet      bool
+	sendConcurrencyCap                   string
+	sendConcurrencyCapSet                bool
 }
 
 // Defaults returns the built-in core settings. Plugin lists have no default.
@@ -154,6 +158,7 @@ func Defaults() Config {
 		SupervisionRestartBackoffInitial:  DefaultSupervisionRestartBackoffInitial,
 		SupervisionRestartBackoffMax:      DefaultSupervisionRestartBackoffMax,
 		SupervisionDeadAfterFailures:      DefaultSupervisionDeadAfterFailures,
+		SendConcurrencyCap:                DefaultSendConcurrencyCap,
 	}
 }
 
@@ -178,6 +183,7 @@ func parseFlags(args []string) (parsedFlags, error) {
 	supervisionRestartBackoffInitial := fs.String("supervision-restart-backoff-initial", "", "initial adapter restart backoff")
 	supervisionRestartBackoffMax := fs.String("supervision-restart-backoff-max", "", "maximum adapter restart backoff")
 	supervisionDeadAfterFailures := fs.String("supervision-dead-after-failures", "", "consecutive adapter failures before declaring the adapter dead")
+	sendConcurrencyCap := fs.String("send-concurrency-cap", "", "maximum concurrent effluent sends")
 
 	if err := fs.Parse(args); err != nil {
 		return parsedFlags{}, err
@@ -200,6 +206,7 @@ func parseFlags(args []string) (parsedFlags, error) {
 		supervisionRestartBackoffInitial:  *supervisionRestartBackoffInitial,
 		supervisionRestartBackoffMax:      *supervisionRestartBackoffMax,
 		supervisionDeadAfterFailures:      *supervisionDeadAfterFailures,
+		sendConcurrencyCap:                *sendConcurrencyCap,
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -229,6 +236,8 @@ func parseFlags(args []string) (parsedFlags, error) {
 			parsed.supervisionRestartBackoffMaxSet = true
 		case "supervision-dead-after-failures":
 			parsed.supervisionDeadAfterFailuresSet = true
+		case "send-concurrency-cap":
+			parsed.sendConcurrencyCapSet = true
 		}
 	})
 	return parsed, nil
@@ -311,6 +320,13 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 	if err := applySupervisionEnv(cfg, lookupEnv); err != nil {
 		return err
 	}
+	if value, ok := lookupEnv("KLAXOFF_SEND_CONCURRENCY_CAP"); ok {
+		n, err := parseInt(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SEND_CONCURRENCY_CAP %q", value)
+		}
+		cfg.SendConcurrencyCap = n
+	}
 	return nil
 }
 
@@ -346,6 +362,13 @@ func applyFlags(cfg *Config, parsed parsedFlags) error {
 	}
 	if err := applySupervisionFlags(cfg, parsed); err != nil {
 		return err
+	}
+	if parsed.sendConcurrencyCapSet {
+		n, err := parseInt(parsed.sendConcurrencyCap)
+		if err != nil {
+			return fmt.Errorf("invalid --send-concurrency-cap %q", parsed.sendConcurrencyCap)
+		}
+		cfg.SendConcurrencyCap = n
 	}
 	return nil
 }
@@ -435,7 +458,13 @@ func (c Config) Validate() error {
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
 	}
-	return c.validateSupervision()
+	if err := c.validateSupervision(); err != nil {
+		return err
+	}
+	if c.SendConcurrencyCap <= 0 {
+		return fmt.Errorf("invalid send_concurrency_cap %d", c.SendConcurrencyCap)
+	}
+	return nil
 }
 
 // WithSupervisionDefaults fills unset supervision values with the built-in

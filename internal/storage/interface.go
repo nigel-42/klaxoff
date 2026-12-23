@@ -18,20 +18,30 @@ type Storage interface {
 	RemoveCase(id int64) error
 	ListOpenCases() ([]Case, error)
 	ListOpenCasesForTopic(topic string) ([]Case, error)
+	ListCasesDueForEscalation(now time.Time) ([]Case, error)
+	NextEscalationDueAt() (*time.Time, error)
 
 	AddScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
+	NextScheduledDueAt() (*time.Time, error)
 	ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, error)
 	ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, error)
 	ListScheduledMessagesForTarget(adapter, target string) ([]ScheduledMessage, error)
 	ScheduledMessageLive(id int64) (bool, error)
+	RemoveScheduledMessage(id int64) error
 	RemoveScheduledMessagesForCase(caseID int64) error
+	RemoveScheduledMessagesForTarget(adapter, target string) error
 	RecordNextScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
 
 	MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt time.Time) (*OutboxEntry, error)
 	AcknowledgeReceipt(outboxID int64) error
 	UpdateOutboxNextAttempt(outboxID int64, nextAttemptAt time.Time) error
 	RemoveOutboxEntriesForCase(caseID int64) error
+	RemoveOutboxEntriesForTarget(adapter, target string) error
 	ListDueOutboxEntries(now time.Time) ([]OutboxEntry, error)
+	ListOutboxEntries() ([]OutboxEntry, error)
+	GetOutboxEntry(id int64) (*OutboxEntry, error)
+	NextOutboxDueAt() (*time.Time, error)
+	RecordOutboxAttempt(outboxID int64, attempt int, firstAttemptAt, nextAttemptAt time.Time) error
 
 	GetTopicConfig(topic string) (*TopicConfig, error)
 	SaveTopicConfig(cfg TopicConfig) error
@@ -54,6 +64,9 @@ type Storage interface {
 	SaveTarget(target Target) error
 	CreateTarget(target Target) (*Target, error)
 	DeleteTarget(adapter, name string) error
+	MarkTargetDead(adapter, name string) error
+	RestartTarget(adapter, name string) error
+	TargetDead(adapter, name string) (bool, error)
 
 	GetCaseAck(caseID int64, adapter, target string) (*CaseAck, error)
 	SaveCaseAck(ack CaseAck) error
@@ -65,6 +78,7 @@ type Storage interface {
 	ListHeldMessagesForTarget(adapter, target string) ([]HeldMessage, error)
 	RemoveHeldMessage(id int64) error
 	RemoveHeldMessagesForCase(caseID int64) error
+	RemoveHeldMessagesForTarget(adapter, target string) error
 
 	GetInfluentAdapterConfig(name string) (*AdapterConfig, error)
 	SaveInfluentAdapterConfig(cfg AdapterConfig) error
@@ -129,6 +143,8 @@ type OutboxEntry struct {
 	ResolutionNotice bool
 	Adapter          string
 	Target           string
+	FirstAttemptAt   time.Time
+	AttemptCount     int
 }
 
 // TopicConfig is the full stored definition for one dotted topic name.
@@ -183,6 +199,7 @@ type Target struct {
 	Name                       string
 	ConsolidationQuantity      *int
 	ConsolidationPeriodSeconds *int
+	Dead                       bool
 }
 
 // CaseAck is a live ack for one case and target.

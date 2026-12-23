@@ -234,12 +234,23 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	if opened == nil || opened.Severity != "critical" {
 		t.Fatalf("saved case = %#v", opened)
 	}
-	due, err := store.ListDueScheduledMessages(time.Now().UTC().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(due) != 1 {
-		t.Fatalf("scheduled after notify = %#v", due)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		due, err := store.ListDueScheduledMessages(time.Now().UTC().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		outbox, err := store.ListOutboxEntries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(due) == 0 && len(outbox) >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("due message did not move to the outbox: scheduled=%#v outbox=%#v", due, outbox)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	oneTime := notify
@@ -333,7 +344,7 @@ func startSupervisedServe(t *testing.T, adapter *testAdapter, cfg config.Config)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registerTestAdapter(adapter), noEnv)
+	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registerTestAdapter(adapter), noEnv, nil)
 	if err != nil {
 		cancel()
 		t.Fatal(err)

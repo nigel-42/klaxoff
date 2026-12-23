@@ -46,6 +46,13 @@ func densityFrom(quantity, period *int) *densityRule {
 }
 
 func (h *Handler) applyConsolidation(msg storage.ScheduledMessage, rule *densityRule, now time.Time) (storage.ScheduledMessage, *storage.HeldMessage, error) {
+	dead, err := h.targetIsDead(msg.Adapter, msg.Target)
+	if err != nil {
+		return storage.ScheduledMessage{}, nil, err
+	}
+	if dead {
+		return storage.ScheduledMessage{}, nil, nil
+	}
 	if rule == nil {
 		return msg, nil, nil
 	}
@@ -137,6 +144,18 @@ func (h *Handler) FlushHeldMessages(ctx context.Context, now time.Time) error {
 		groups[k] = append(groups[k], msg)
 	}
 	for _, k := range order {
+		dead, err := h.targetIsDead(k.adapter, k.target)
+		if err != nil {
+			return err
+		}
+		if dead {
+			for _, msg := range groups[k] {
+				if err := h.Store.RemoveHeldMessage(msg.ID); err != nil {
+					return Temporary(err)
+				}
+			}
+			continue
+		}
 		if err := h.flushGroup(groups[k], now); err != nil {
 			return err
 		}

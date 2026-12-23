@@ -10,28 +10,67 @@ import (
 
 // RecoverOpenCases rebuilds escalation state for every open case after a restart.
 func (h *Handler) RecoverOpenCases(ctx context.Context) error {
-	return h.AdvanceEscalations(ctx, h.now())
-}
-
-// AdvanceEscalations recomputes each open case's level from elapsed time since
-// the case opened, starts a new level when needed, and schedules missing repeats.
-func (h *Handler) AdvanceEscalations(ctx context.Context, now time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	now := h.now()
 	cases, err := h.Store.ListOpenCases()
 	if err != nil {
 		return Temporary(err)
 	}
 	for _, open := range cases {
-		if err := h.advanceCase(open, now); err != nil {
+		if err := h.recoverCase(open, now); err != nil {
 			return err
 		}
 	}
 	return h.FlushHeldMessages(ctx, now)
 }
 
-func (h *Handler) advanceCase(open storage.Case, now time.Time) error {
+// AdvanceEscalations finds cases whose level is due to change from the
+// next_escalation_at index. Pending messages are looked up only if that case
+// escalated.
+func (h *Handler) AdvanceEscalations(ctx context.Context, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cases, err := h.Store.ListCasesDueForEscalation(now)
+	if err != nil {
+		return Temporary(err)
+	}
+	for _, open := range cases {
+		if err := h.advanceDueCase(open, now); err != nil {
+			return err
+		}
+	}
+	return h.FlushHeldMessages(ctx, now)
+}
+
+func (h *Handler) recoverCase(open storage.Case, now time.Time) error {
+	if err := h.advanceDueCase(open, now); err != nil {
+		return err
+	}
+	updated, err := h.Store.FindOpenCase(open.Source, open.Subject)
+	if err != nil {
+		return Temporary(err)
+	}
+	if updated == nil {
+		return nil
+	}
+	rule, err := h.lookupRule(updated.Topic, updated.Severity)
+	if err != nil {
+		return err
+	}
+	if rule == nil || rule.OneTime {
+		return nil
+	}
+	pending, err := h.Store.ListScheduledMessagesForCase(updated.ID)
+	if err != nil {
+		return Temporary(err)
+	}
+	return h.scheduleMissingRepeats(*updated, *rule, pending, now)
+}
+
+func (h *Handler) advanceDueCase(open storage.Case, now time.Time) error {
 	rule, err := h.lookupRule(open.Topic, open.Severity)
 	if err != nil {
 		return err
@@ -43,12 +82,12 @@ func (h *Handler) advanceCase(open storage.Case, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	pending, err := h.Store.ListScheduledMessagesForCase(open.ID)
-	if err != nil {
-		return Temporary(err)
-	}
 
 	if place.Level != open.EscalationLevel {
+		pending, err := h.Store.ListScheduledMessagesForCase(open.ID)
+		if err != nil {
+			return Temporary(err)
+		}
 		if err := h.Store.RemoveScheduledMessagesForCase(open.ID); err != nil {
 			return Temporary(err)
 		}
@@ -84,8 +123,7 @@ func (h *Handler) advanceCase(open storage.Case, now time.Time) error {
 			return Temporary(err)
 		}
 	}
-
-	return h.scheduleMissingRepeats(open, *rule, pending, now)
+	return nil
 }
 
 func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.RoutingRule, pending []storage.ScheduledMessage, now time.Time) error {
@@ -95,6 +133,13 @@ func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.Routing
 	}
 	payload := payloadForCase(open, pending)
 	for _, target := range levelTargets(rule, open.EscalationLevel) {
+		dead, err := h.targetIsDead(target.Adapter, target.Target)
+		if err != nil {
+			return err
+		}
+		if dead {
+			continue
+		}
 		key := target.Adapter + "/" + target.Target
 		if _, ok := have[key]; ok {
 			continue
@@ -186,28 +231,8 @@ func payloadForCase(open storage.Case, pending []storage.ScheduledMessage) []byt
 	return data
 }
 
-// RunEscalationLoop advances open cases until ctx is cancelled. Due messages
-// stay in the scheduled-messages queue; delivery is a later issue.
+// RunEscalationLoop advances due cases until ctx is cancelled. Due messages
+// use the scheduled-message timer in RunDueMessageLoop.
 func (h *Handler) RunEscalationLoop(ctx context.Context, interval time.Duration) {
-	if interval <= 0 {
-		interval = time.Second
-	}
-	if err := h.RecoverOpenCases(ctx); err != nil {
-		h.log().Error("escalation recovery failed", "err", err)
-	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-ticker.C:
-			if h.Now != nil {
-				now = h.Now()
-			}
-			if err := h.AdvanceEscalations(ctx, now.UTC()); err != nil {
-				h.log().Error("escalation advance failed", "err", err)
-			}
-		}
-	}
+	h.RunDueMessageLoop(ctx)
 }
