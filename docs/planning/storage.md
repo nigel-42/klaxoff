@@ -24,7 +24,8 @@ Full table schemas are not defined in this step. Tables are named, only the obvi
 - Both influent and effluent plugins validate this way.
 - Mutable runtime adapter config stays as versioned JSON blobs, owned and validated by each adapter.
 - Target definitions live in the stored SQLite blob in `effluent_adapter_config`, so they can be changed while Klaxoff is running.
-- Effluent adapters have a save-target-config method. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was. A failed target config save routes to `klaxoffCore.targetUpdateFailure` at warning severity.
+- Adapters validate config with `ValidateConfig`. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was. A failed target config save routes to `klaxoffCore.targetUpdateFailure` at warning severity.
+- Add `ListInfluentAdapterConfig()` to `storage.Storage`, mirroring `ListEffluentAdapterConfig()`.
 - Influent adapters validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
 - Static launch-only adapter config, such as `listen`, is not stored in SQLite. `effluent_config.<name>` is static launch-only config and is never written to SQLite.
 - Supervision settings are core launch-only settings and are not stored in SQLite.
@@ -55,7 +56,7 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 ### Outbox
 
-- The outbox table is adopted. It is different from scheduled messages. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
+- The outbox table is adopted. It is different from scheduled messages. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that adapters without delivery receipt acknowledgement do not go to the outbox. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted, along with the case and its scheduled messages.
 - All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. Once the next attempt time is determined, the outbox entry is updated with the new timing. The outbox stores `first_attempt_at` and `attempt_count` with `next_attempt_at`. A give-up writes to `klaxoffCore.deliveryFailed` and clears the outbox entry. The give-up time defined by an adapter serves as both the outbox timeout and the send-call timeout.
 - Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings.
@@ -75,7 +76,7 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 Also stored in SQLite:
 
 - routing rules
-- recipient and channel targets
+- recipient and effluent targets
 - mute rules
 - topic configuration, including escalation levels, level targets, and per-target ack timeouts
 - scheduled messages
@@ -85,6 +86,7 @@ Also stored in SQLite:
 - server time zone
 - effluent adapter configuration (`effluent_adapter_config`)
 - influent adapter configuration (`influent_adapter_config`)
+- published influent sources (`sources`)
 
 Effluent adapter configuration belongs in SQLite so it can be changed while Klaxoff is running. Target definitions live in the stored SQLite blob in `effluent_adapter_config`.
 
@@ -138,7 +140,7 @@ Obvious from the existing design:
 
 - The outbox table is different from scheduled messages.
 - Outbox entries store the case notice content in their own native SQLite columns, plus adapter, target, and delivery kind. Delivery kinds are notice, resolution notice, and digest.
-- Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox.
+- Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that adapters without delivery receipt acknowledgement do not go to the outbox.
 - A next attempt time is used when a send fails, or when a delivery receipt is still outstanding, and the adapter's backoff settings have determined the retry schedule.
 - The outbox stores `first_attempt_at` and `attempt_count` with `next_attempt_at` so retry timing is kept on the outbox.
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted.
@@ -290,7 +292,7 @@ List and save were reviewed as good.
 - add a routing rule
 - delete a routing rule
 
-### Recipient and channel targets
+### Recipient and effluent targets
 
 Existing methods were reviewed as good.
 
@@ -324,7 +326,7 @@ Includes the versioned plugin settings blob. The table is `effluent_adapter_conf
 - save an adapter's configuration
 - list configured adapters
 
-Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob. Target definitions live in this blob. Effluent adapters have a save-target-config method. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was.
+Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob. Target definitions live in this blob. Adapters validate config with `ValidateConfig`. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was.
 
 ### Influent adapter configuration
 

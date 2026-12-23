@@ -30,7 +30,7 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 Core config fields used at this time:
 
 - `influent_plugins`: enabled influent adapters, a list
-- `effluent_plugins`: enabled effluent channels, a list
+- `effluent_plugins`: enabled effluent adapters, a list
 - `setup_timezone`: database setup time zone, used only to seed an empty database
 - `setup_message_log_max_days`: database setup log retention days, used only to seed an empty database
 - `setup_message_log_max_size`: database setup log retention size, used only to seed an empty database
@@ -70,7 +70,7 @@ Defaults for `influent_plugins` and `effluent_plugins` may be added later, once 
 - Supervision settings are core launch-only settings and are not stored in SQLite. Duration values use Go duration strings such as `1s` and `200ms`. Zero or negative values fail launch. See [docs/planning/httpInfluent.md](httpInfluent.md).
 - The send concurrency cap `send_concurrency_cap` is a core launch-only setting and is not stored in SQLite. The default is 10. Zero or negative values fail launch. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - YAML keys use underscores, for example `log_level`.
-- Detailed target, channel, schedule, and escalation configuration lives in SQLite, not as ongoing core config. Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored. Topic configuration is stored in relational tables, not JSON.
+- Detailed target, schedule, and escalation configuration lives in SQLite, not as ongoing core config. Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored. Topic configuration is stored in relational tables, not JSON.
 - The ongoing time zone and log retention settings are stored in SQLite, not as ongoing core config. The retention setting names are `message_log_max_days` and `message_log_max_size`. Default prune thresholds are 30 days and 32 MiB per log.
 - Launch inputs `setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` seed those SQLite settings only when the database is empty. They are not the ongoing configured state.
 

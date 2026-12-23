@@ -10,7 +10,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 7 is planning outbound message queueing and retries: how due scheduled messages are found, how escalation due times are found, how every due message moves to the outbox before a send, how send failures and delivery receipts are retried or given up, how mutes apply to outbox reattempts, how send attempts are logged, how a target is marked dead, and how sends run concurrently.
 
-This step records the #13 decisions below. It replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures.
+This step records the #13 decisions below. It replaces the earlier decision that adapters without delivery receipt acknowledgement do not go to the outbox. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures.
 
 ### Due scheduled messages
 
@@ -24,7 +24,7 @@ Optimize the escalation loop. Only look up a case's pending messages if that cas
 
 Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A `Send` returns no error only if the entire message passed to it was sent. A send interrupted by shutdown leaves the outbox entry alone. It does not count as a send failure and does not write a failed output-log row. The next start resends it. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. Messages aimed at an adapter that is not running are dropped. Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. Scheduled messages, outbox entries, and held messages store the case notice content in their own native SQLite columns, plus adapter, target, and delivery kind. Delivery kinds are notice, resolution notice, and digest.
 
-This is the same for one-time notices and for cases. This replaces the earlier decision that the outbox holds only messages whose delivery receipt has not been confirmed, and that channels without delivery receipt acknowledgement do not go to the outbox.
+This is the same for one-time notices and for cases. This replaces the earlier decision that the outbox holds only messages whose delivery receipt has not been confirmed, and that adapters without delivery receipt acknowledgement do not go to the outbox.
 
 ### Delivery receipts
 

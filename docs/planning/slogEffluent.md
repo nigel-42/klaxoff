@@ -10,17 +10,31 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 8 is planning the slog effluent adapter, which writes notifications as log messages. This replaces SMTP for this step. SMTP is deferred to a future time. The slog effluent adapter is a debugging and proof-of-concept tool and a very simple effluent adapter used to settle the shape of effluent adapters. It sends through the outbound queue, records delivery results, and retries failed sends. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
-This step also records the effluent adapter lifecycle, the effluent config split, target publishing, target config save validation, message splitting, delivery receipts, give-up, unknown or disabled effluent adapters, slog retry settings, shutdown interrupts, failed delivery receipts, output-log rows for digests, slog adapter CLI, dropping extra data, native delivery-message storage, case content, digest summarization, resolution-notice titles, slog file pruning, clearing death status when a target is removed, and the `klaxoffCore.targetUpdateFailure` and `klaxoffCore.sourceUpdateFailure` topics. Standing effluent adapter requirements are collected in [docs/effluent-adapter-requirements.md](../effluent-adapter-requirements.md).
+This step also records the shared adapter lifecycle, the single shared supervisor, symmetric source and target publishing, storage and registry alignment planned for #16, separate `Notice` and `Delivery` structs, the effluent config split, target publishing, `ValidateConfig`, message splitting, delivery receipts, give-up, unknown or disabled effluent adapters, slog retry settings, shutdown interrupts, failed delivery receipts, output-log rows for digests, slog adapter CLI, dropping extra data, native delivery-message storage, case content, digest summarization, resolution-notice titles, slog file pruning, clearing death status when a target is removed, the `sources` table, and the `klaxoffCore.targetUpdateFailure` and `klaxoffCore.sourceUpdateFailure` topics. Standing effluent adapter requirements are collected in [docs/effluent-adapter-requirements.md](../effluent-adapter-requirements.md).
 
 The matching implementation is #16. The current schema version is 1. Until Klaxoff 1.0, schema changes stay at version 1. Do not bump the schema version. See [docs/planning/storage.md](storage.md).
 
-### Effluent adapter lifecycle
+### Shared adapter lifecycle and supervisor
 
-Every effluent adapter implements `Prepare`, `Start`, and `Health`, like influent adapters. `Prepare` runs before the run loop so startup and config errors fail launch. `Prepare` receives the config and setup blobs, a scoped environment lookup, storage, target publishing, and the delivery-receipt callback. `Start` and `Health` let core supervise the effluent adapter the same way influent adapters are supervised. The slog adapter's `Start` can simply wait until shutdown.
+Both `influent.Adapter` and `effluent.Adapter` share the same lifecycle methods:
+
+- `Name() string`
+- `Prepare(ctx context.Context, opts Options) error`
+- `Start(ctx context.Context) error`
+- `Health(ctx context.Context) error`
+- `ValidateConfig(raw json.RawMessage) (json.RawMessage, error)`
+
+`ValidateConfig` replaces any earlier `SaveTargetConfig` naming. It validates raw adapter config JSON, applies adapter-specific defaults such as slog's 32 KiB file pruning default, and returns normalized JSON or an error so core only persists valid config.
+
+Move `influent.Sink` into `influent.Options`, matching `effluent.Options` holding `ReceiptSink`, so `Start(ctx context.Context) error` has the same signature on both sides.
+
+`Prepare` runs before the run loop so startup and config errors fail launch. The slog adapter's `Start` can simply wait until shutdown.
+
+Use a single shared `Supervisor` codebase, working against a common runnable and health-checked adapter interface, for both influent and effluent adapters. Effluent adapter failures go to `klaxoffCore.effluent.<adapterName>`.
+
+Effluent adapters keep these effluent-only methods: `Send`, `SupportsDeliveryReceipts`, `Backoff`, `GiveUpAfter`, and `DeadAfterConsecutiveFailures`. Per-target death and `RestartTarget` stay effluent-side requirements.
 
 Effluent adapters self-register through `init()`, and only adapters listed in `effluent_plugins` run. Each adapter lives in its own file under `internal/effluent/`. Adding an adapter file does not require editing core.
-
-Effluent adapters are supervised like influent adapters. Effluent adapter failures go to `klaxoffCore.effluent.<adapterName>`.
 
 ### Effluent config split
 
@@ -42,21 +56,45 @@ This settles the earlier open question of how effluent adapter configuration fro
 
 An adapter, influent or effluent, can publish a new target list on its own. Both adapter types can trigger a target list publish on their own.
 
+`effluent.Options` includes a `TargetPublisher` interface with:
+
+```go
+PublishTargets(ctx context.Context, targets []string) error
+```
+
+Core binds the adapter's own name when constructing `Options`. Core owns the single transactional write replacing that adapter's published target list and, in the same pass, drops pending `scheduled_messages`, `outbox`, and `held_messages` and clears the dead flag for any removed target. If the write fails, core emits `klaxoffCore.targetUpdateFailure` at warning severity and returns the error.
+
+Adapters can invoke `PublishTargets` during `Prepare`, on config reload, or on their own at any time while running, for example when a future UI adds, updates, or removes a target config.
+
 Level routes still refer to effluent targets by a stable adapter-qualified name, like `smtp/will`. An effluent adapter publishes named targets. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
 
 When a target is no longer defined, meaning it is no longer enumerated in a published target list, or is declared dead, drop that target's consolidated held messages as well as its pending outbox and scheduled messages. The routing schedule that names that target stays, so if a target is re-added later with the same name, that schedule still refers to it.
 
 Removing a target from the published list removes its death status. Re-adding that target treats it as alive until it is marked dead again by consecutive send failures.
 
+### Source publishing
+
+`influent.Options` includes a `SourcePublisher` interface with:
+
+```go
+PublishSources(ctx context.Context, sources []string) error
+```
+
+Core binds the adapter's own name when constructing `Options`. Core owns the single transactional write replacing that adapter's published source list. If the write fails, core emits `klaxoffCore.sourceUpdateFailure` at warning severity and returns the error.
+
+Adapters can invoke `PublishSources` during `Prepare`, on config reload, or on their own at any time while running, for example when a future UI or CLI updates sources.
+
+Published influent sources are stored in the `sources` table. The schema stays at version 1.
+
 ### Slog target config
 
 Slog target config is very simple. Examples: `slog/stderr` points to stderr with text format, and `slog/fileJson` points to a file path with json format. Each slog target names its output (`stderr`, `stdout`, or a file path) and its format (`text` or `json`). Output and format still have no defaults. Target definitions are defined in the setup values or modified while running. This replaces the earlier idea that output and format are adapter-level launch config.
 
-Slog file targets append. Slog file targets have a prune system. Once the file goes over the limit, drop the oldest complete log records until the file is back within the limit. The default limit is 32 KB. Each slog file target definition can set its own limit. If a single record is larger than that limit, keep that newest record. Stdout and stderr are not pruned by the slog adapter.
+Slog file targets append. Slog file targets have a prune system. Once the file goes over the limit, drop the oldest complete log records until the file is back within the limit. The default limit is 32 KiB. Each slog file target definition can set its own limit. If a single record is larger than that limit, keep that newest record. Stdout and stderr are not pruned by the slog adapter.
 
-Effluent adapters have a save-target-config method. The adapter validates the proposed target config and can fill its own defaults. The slog adapter sets the default 32 KB prune limit for file targets when that limit is not declared. If validation fails or required fields are missing, the adapter returns an error to the caller, such as a UI. Core writes the target config only when that validation passes.
+`ValidateConfig` validates the proposed target config and can fill the adapter's own defaults. The slog adapter sets the default 32 KiB prune limit for file targets when that limit is not declared. If validation fails or required fields are missing, the adapter returns an error to the caller, such as a UI. Core writes the target config only when that validation passes.
 
-Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config method. On failure, return an error and route that error to the internal topic `klaxoffCore.targetUpdateFailure`, with a subject matching the adapter and target name. `klaxoffCore.targetUpdateFailure` uses warning severity.
+On failure, return an error and route that error to the internal topic `klaxoffCore.targetUpdateFailure`, with a subject matching the adapter and target name. `klaxoffCore.targetUpdateFailure` uses warning severity.
 
 A failed save writes nothing. The whole list is rejected and the stored list stays as it was.
 
@@ -108,6 +146,8 @@ Drop extra data. The notice no longer has an extra field for undeclared fields. 
 
 ### Delivery message storage
 
+Keep `core.Notice` and `effluent.Delivery` as separate structs, using identical top-level field names for shared fields: `ID`, `Source`, `Subject`, `Topic`, `Severity`, `Time`, `ReceivedAt`, `Title`, and `Body`. `Delivery` also carries outbound-specific fields such as `OutboxID`, `Adapter`, `Target`, `CaseID`, `ResolutionNotice`, and digest items.
+
 Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. This replaces the earlier open question of whether the Delivery handed to an effluent adapter is JSON or a typed Go structure.
 
 The `cases` table stores notice content alongside its identity and escalation state: notice `id`, sender `time`, `received_at`, `title`, and `body`. Every scheduled message for that case, including repeats, escalations, and resolution notices, can be built from the case.
@@ -120,7 +160,17 @@ The title of the notice carries over to the resolution notice. Resolution notice
 
 ### Source config saves
 
-Influent adapters validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes. This matches `klaxoffCore.targetUpdateFailure` on the effluent side.
+Influent adapters use `ValidateConfig` to validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes. This matches `klaxoffCore.targetUpdateFailure` on the effluent side.
+
+### Storage, registry, and config alignment for #16
+
+Add `ListInfluentAdapterConfig()` to `storage.Storage`, mirroring `ListEffluentAdapterConfig()`.
+
+Remove the unused `influent.Registry.Available()` helper.
+
+Plan the `internal/effluent` registry (`Register`, `Lookup`, `Enable`, `RegisterCompiled`, `CompiledRegistry`) mirroring `internal/influent`, without `Available`.
+
+Plan `effluent_config` and `effluent_setup` (YAML config file, env vars, flags, `internal/config`) mirroring `influent_config` and `influent_setup` for #16.
 
 ## Open questions
 

@@ -22,7 +22,7 @@ Each adapter lives in its own file under `internal/influent/` or `internal/efflu
 
 Adapters still run only when listed in `influent_plugins` or `effluent_plugins`.
 
-Launch fails when an enabled influent plugin is unknown or unavailable. That restores the hard launch failure from #47, switching back from `registry.Available` to `registry.Enable`. Launch fails when an enabled effluent plugin is unknown, matching influent.
+Launch fails when an enabled influent plugin is unknown or unavailable. That restores the hard launch failure from #47, switching back from `registry.Available` to `registry.Enable`. Remove the unused `influent.Registry.Available()` helper. Launch fails when an enabled effluent plugin is unknown, matching influent.
 
 ### Core supervision and healthchecks
 
@@ -69,7 +69,7 @@ Effluent config reuses this influent pattern. `effluent_config.<name>` is static
 
 Mutable runtime adapter config stays as versioned JSON blobs in SQLite, owned and validated by each adapter. Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin.
 
-Influent adapters validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
+Influent adapters use `ValidateConfig` to validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
 
 The tables `influent_channels` and `effluent_channels` are renamed to `influent_adapter_config` and `effluent_adapter_config`. The new names are clearer, and the rename is easy before v1.
 

@@ -16,19 +16,41 @@ Adapters run only when listed in `influent_plugins`. Launch fails when an enable
 
 ## Adapter lifecycle
 
-Each input adapter implements one Go interface:
+Both `influent.Adapter` and `effluent.Adapter` share the same lifecycle methods:
 
-- `Prepare` runs before the run loop. Startup, config, and bind errors fail launch.
-- `Start(ctx, sink)` runs until `ctx` is cancelled.
-- `Health(ctx) error` reports whether a running adapter is still healthy.
+- `Name() string`
+- `Prepare(ctx context.Context, opts Options) error`
+- `Start(ctx context.Context) error`
+- `Health(ctx context.Context) error`
+- `ValidateConfig(raw json.RawMessage) (json.RawMessage, error)`
 
-The adapter receives messages in its own way, translates them into the internal format, and calls `sink.Submit(ctx, notice)`.
+`Prepare` runs before the run loop. Startup, config, and bind errors fail launch. `Start(ctx context.Context) error` runs until `ctx` is cancelled. `Health(ctx context.Context) error` reports whether a running adapter is still healthy.
+
+`influent.Sink` lives in `influent.Options`, matching `effluent.Options` holding `ReceiptSink`, so `Start(ctx context.Context) error` has the same signature on both sides. `influent.Options` also holds the config and setup blobs, a scoped environment lookup, storage, and a `SourcePublisher`.
+
+`ValidateConfig` validates raw adapter config JSON, applies adapter-specific defaults, and returns normalized JSON or an error so core only persists valid config. This replaces any earlier `SaveTargetConfig` naming.
+
+The adapter receives messages in its own way, translates them into the internal format, and calls `opts.Sink.Submit(ctx, notice)`.
 
 A nil error from `Submit` means the durable save has committed and it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary.
 
 The adapter acknowledges only after `Submit` returns without error.
 
-An influent adapter can publish a new target list on its own. Both influent and effluent adapters can trigger a target list publish on their own. See [docs/planning/slogEffluent.md](planning/slogEffluent.md).
+## Source publishing
+
+`influent.Options` includes a `SourcePublisher` interface with:
+
+```go
+PublishSources(ctx context.Context, sources []string) error
+```
+
+Core binds the adapter's own name when constructing `Options`. Core owns the single transactional write replacing that adapter's published source list. If the write fails, core emits `klaxoffCore.sourceUpdateFailure` at warning severity and returns the error.
+
+Adapters can invoke `PublishSources` during `Prepare`, on config reload, or on their own at any time while running, for example when a future UI or CLI updates sources.
+
+Published influent sources are stored in the `sources` table. The schema stays at version 1.
+
+An influent adapter can also publish a new target list on its own. Both influent and effluent adapters can trigger a target list publish on their own. See [docs/planning/slogEffluent.md](planning/slogEffluent.md).
 
 ## Required message types
 
@@ -127,11 +149,11 @@ For any enabled plugin `<name>`, core derives the scoped prefix `KLAXOFF_INFLUEN
 
 Mutable runtime adapter config stays as versioned JSON blobs in `influent_adapter_config`, owned and validated by each adapter.
 
-Influent adapters validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
+`ValidateConfig` validates proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
 
 ## Supervision
 
-Once running, core wraps each adapter's `Start` in a supervisor loop with panic recovery and backoff. A runtime failure in one adapter restarts that adapter. It does not take down the whole binary.
+Use a single shared `Supervisor` codebase, working against a common runnable and health-checked adapter interface, for both influent and effluent adapters. Once running, core wraps each adapter's `Start` in a supervisor loop with panic recovery and backoff. A runtime failure in one adapter restarts that adapter. It does not take down the whole binary.
 
 Core polls `Health(ctx)` every `supervision_health_poll_interval` and cancels and restarts an adapter after `supervision_health_failure_threshold` consecutive healthcheck failures.
 

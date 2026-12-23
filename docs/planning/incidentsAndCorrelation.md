@@ -8,7 +8,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 ### Scope of this step
 
-Step 5 is planning incidents and correlation: opening an incident, repeats, severity changes including the `severitydecrease` flag, source resolves, and user resolves. Matching uses source + subject.
+Step 5 is planning incidents and correlation: opening a case, repeats, severity changes including the `severitydecrease` flag, source resolves, and user resolves. Matching uses source + subject.
 
 This step records the already-agreed correlation and severity-change decisions from [docs/design.md](../design.md), plus the fixed severity order and later #9 decisions for the `severitydecrease` field name, one-time routes that close an open case, the unflagged lower-or-equal early exit, escalation schedules, mutes, acks, consolidation, and resolution notices.
 
@@ -68,7 +68,7 @@ Core adapter-failure notices use this same path. A failure is `warning` and a de
 
 ### Escalation levels and scheduling
 
-Escalation levels are 0 through 255. A schedule is the topic + severity routing definition. Each defined escalation level contains its routes (effluent targets) and the corresponding repeat timing, and the time from case open until the case moves to the next level. Many production schedules are expected to define only level 0. An effluent target is one person on one channel.
+Escalation levels are 0 through 255. A schedule is the topic + severity routing definition. Each defined escalation level contains its routes (effluent targets) and the corresponding repeat timing, and the time from case open until the case moves to the next level. Many production schedules are expected to define only level 0. An effluent target is one destination published by an effluent adapter.
 
 Klaxoff computes the current escalation level from the time elapsed since the case opened. When a schedule for an escalation level is started, it schedules a message immediately, unless a mute is in effect or a live ack blocks that target. After that it repeats at the defined intervals. This immediate start applies to opening a case, advancing to the next escalation level, and both severity upgrades and downgrades.
 
@@ -76,7 +76,7 @@ On a severity change, delete every pending scheduled message for that case and s
 
 ### Mutes
 
-Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one person on one channel.
+Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one destination published by an effluent adapter.
 
 A mute definition for an effluent target on a schedule and escalation level can contain rules. Those rules can overlap by day of week, date, or period. They are evaluated in order until a match drops the message. If no rule matches, the message is sent.
 
