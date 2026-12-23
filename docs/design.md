@@ -327,6 +327,8 @@ Existing acks on a case are cleared only when the case's severity goes up. A sev
 
 Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one person on one channel.
 
+A mute definition for an effluent target on a schedule and escalation level can contain rules. Those rules can overlap by day of week, date, or period. They are evaluated in order until a match drops the message. If no rule matches, the message is sent.
+
 There is no separate mute-override mechanism. A severity and escalation level that should not be muted simply has no mute set for that target.
 
 If the matching schedule and escalation level has a mute in effect for that target, no message is sent to that target.

@@ -78,11 +78,15 @@ On a severity change, delete every pending scheduled message for that case and s
 
 ### Mutes
 
-Mutes are defined per effluent target at each schedule and escalation level.
+Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one person on one channel.
+
+A mute definition for an effluent target on a schedule and escalation level can contain rules. Those rules can overlap by day of week, date, or period. They are evaluated in order until a match drops the message. If no rule matches, the message is sent.
 
 There is no separate mute-override mechanism. A severity and escalation level that should not be muted simply has no mute set for that target.
 
 If the matching schedule and escalation level has a mute in effect for that target, no message is sent to that target.
+
+The time zone is stored in SQLite and can be overridden per schedule.
 
 ### Acks
 
