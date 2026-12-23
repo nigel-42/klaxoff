@@ -82,7 +82,13 @@ The HTTP adapter package has a Go method that generates a high-entropy random AP
 
 ## Implementation steps for #8
 
-Implementation steps for #8 are not recorded yet. They will be written after review.
+Each step is one commit and one sub-issue.
+
+- 8.1 Rename adapter config tables: rename `influent_channels` / `effluent_channels` to `influent_adapter_config` / `effluent_adapter_config` in schema v1 and storage methods, with tests.
+- 8.2 Opaque adapter config and scoped env: add `influent_config` and `influent_setup` opaque JSON maps to core config (YAML, env, flags) plus automatic `KLAXOFF_INFLUENT_<UPPER_NAME>_` scoped env lookup passed to adapters, keeping core blind to adapter schemas.
+- 8.3 Drop-in registry, supervision, healthchecks, and #47: support `init()` self-registration in `CompiledRegistry()`, add `Health(ctx) error` to `Adapter`, add core supervision (fail fast on startup/config errors, panic recovery and backoff restart on runtime failures, periodic healthcheck restarts), and restore hard launch failure for unknown enabled influent plugins (#47).
+- 8.4 API keys, salted hashes, seeding, and CLI keygen: implement the HTTP adapter's runtime config blob (source-bound keys as individually salted SHA-256 hashes with constant-time compare, `influent_setup.http` seeding accepting plaintext or pre-hashed entries without storing plaintext in SQLite), the Go keygen method, and the CLI keygen command.
+- 8.5 HTTP adapter and end-to-end tests: add `internal/influent/http.go` (`POST /v1/notices` with strict `core.Notice` JSON, 1 MiB limit, `202`/`400`/`401`/`403`/`503`, `GET /healthz`, configurable `listen` defaulting to `:8080`, graceful shutdown) and end-to-end tests.
 
 ## Open questions
 
