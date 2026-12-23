@@ -5,70 +5,9 @@ import (
 	"fmt"
 )
 
-// ListMuteSchedules returns every mute schedule.
-func (s *Store) ListMuteSchedules() ([]MuteSchedule, error) {
-	rows, err := s.db.Query(`SELECT id, topic, target, schedule FROM mute_schedules ORDER BY id`)
-	if err != nil {
-		return nil, fmt.Errorf("list mute schedules: %w", err)
-	}
-	defer rows.Close()
-
-	var out []MuteSchedule
-	for rows.Next() {
-		var item MuteSchedule
-		if err := rows.Scan(&item.ID, &item.Topic, &item.Target, &item.Schedule); err != nil {
-			return nil, fmt.Errorf("list mute schedules: %w", err)
-		}
-		out = append(out, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list mute schedules: %w", err)
-	}
-	if out == nil {
-		out = []MuteSchedule{}
-	}
-	return out, nil
-}
-
-// SaveMuteSchedule updates an existing mute schedule.
-func (s *Store) SaveMuteSchedule(schedule MuteSchedule) error {
-	res, err := s.db.Exec(`
-		UPDATE mute_schedules SET topic = ?, target = ?, schedule = ? WHERE id = ?
-	`, schedule.Topic, schedule.Target, schedule.Schedule, schedule.ID)
-	if err != nil {
-		return fmt.Errorf("save mute schedule: %w", err)
-	}
-	return requireAffectedOp(res, "save mute schedule", "mute schedule", schedule.ID)
-}
-
-// AddMuteSchedule inserts a mute schedule.
-func (s *Store) AddMuteSchedule(schedule MuteSchedule) (*MuteSchedule, error) {
-	res, err := s.db.Exec(`
-		INSERT INTO mute_schedules (topic, target, schedule) VALUES (?, ?, ?)
-	`, schedule.Topic, schedule.Target, schedule.Schedule)
-	if err != nil {
-		return nil, fmt.Errorf("add mute schedule: %w", err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return nil, fmt.Errorf("add mute schedule: %w", err)
-	}
-	schedule.ID = id
-	return &schedule, nil
-}
-
-// DeleteMuteSchedule removes one mute schedule.
-func (s *Store) DeleteMuteSchedule(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM mute_schedules WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("delete mute schedule: %w", err)
-	}
-	return requireAffectedOp(res, "delete mute schedule", "mute schedule", id)
-}
-
-// ListRoutingRules returns routing rules in stored order.
+// ListRoutingRules returns routing rules in topic and severity order.
 func (s *Store) ListRoutingRules() ([]RoutingRule, error) {
-	rows, err := s.db.Query(`SELECT id, rule FROM routing_rules ORDER BY id`)
+	rows, err := s.db.Query(`SELECT topic, severity, one_time FROM routing_rules ORDER BY topic, severity`)
 	if err != nil {
 		return nil, fmt.Errorf("list routing rules: %w", err)
 	}
@@ -77,13 +16,22 @@ func (s *Store) ListRoutingRules() ([]RoutingRule, error) {
 	var out []RoutingRule
 	for rows.Next() {
 		var item RoutingRule
-		if err := rows.Scan(&item.ID, &item.Rule); err != nil {
+		var oneTime int
+		if err := rows.Scan(&item.Topic, &item.Severity, &oneTime); err != nil {
 			return nil, fmt.Errorf("list routing rules: %w", err)
 		}
+		item.OneTime = oneTime != 0
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list routing rules: %w", err)
+	}
+	for i := range out {
+		levels, err := s.loadLevels(out[i].Topic, out[i].Severity)
+		if err != nil {
+			return nil, fmt.Errorf("list routing rules: %w", err)
+		}
+		out[i].Levels = levels
 	}
 	if out == nil {
 		out = []RoutingRule{}
@@ -91,67 +39,118 @@ func (s *Store) ListRoutingRules() ([]RoutingRule, error) {
 	return out, nil
 }
 
-// SaveRoutingRules replaces the stored routing rules.
+// SaveRoutingRules replaces the stored routing rules for the topics they name.
 func (s *Store) SaveRoutingRules(rules []RoutingRule) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("save routing rules: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.Exec(`DELETE FROM routing_rules`); err != nil {
-		return fmt.Errorf("save routing rules: %w", err)
-	}
+	byTopic := map[string][]RoutingRule{}
+	order := []string{}
 	for _, rule := range rules {
-		if _, err := tx.Exec(`INSERT INTO routing_rules (rule) VALUES (?)`, rule.Rule); err != nil {
+		if rule.Topic == "" {
+			return fmt.Errorf("save routing rules: topic is required")
+		}
+		if _, ok := byTopic[rule.Topic]; !ok {
+			order = append(order, rule.Topic)
+		}
+		byTopic[rule.Topic] = append(byTopic[rule.Topic], rule)
+	}
+	for _, topic := range order {
+		if err := s.replaceTopicConfig(TopicConfig{Topic: topic, Routes: byTopic[topic]}); err != nil {
 			return fmt.Errorf("save routing rules: %w", err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("save routing rules: %w", err)
 	}
 	return nil
 }
 
 // AddRoutingRule inserts one routing rule.
 func (s *Store) AddRoutingRule(rule RoutingRule) (*RoutingRule, error) {
-	res, err := s.db.Exec(`INSERT INTO routing_rules (rule) VALUES (?)`, rule.Rule)
+	if rule.Topic == "" || rule.Severity == "" {
+		return nil, fmt.Errorf("add routing rule: topic and severity are required")
+	}
+	existing, err := s.GetRoutingRule(rule.Topic, rule.Severity)
 	if err != nil {
 		return nil, fmt.Errorf("add routing rule: %w", err)
 	}
-	id, err := res.LastInsertId()
+	if existing != nil {
+		return nil, fmt.Errorf("add routing rule: %s/%s already stored", rule.Topic, rule.Severity)
+	}
+	if len(rule.Levels) == 0 {
+		rule.Levels = []EscalationLevel{{Level: 0}}
+	}
+	if err := validateRoutingRule(rule.Topic, rule); err != nil {
+		return nil, fmt.Errorf("add routing rule: %w", err)
+	}
+	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("add routing rule: %w", err)
 	}
-	rule.ID = id
+	defer func() { _ = tx.Rollback() }()
+	if err := insertRoutingRule(tx, rule); err != nil {
+		return nil, fmt.Errorf("add routing rule: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("add routing rule: %w", err)
+	}
 	return &rule, nil
 }
 
-// DeleteRoutingRule removes one routing rule.
-func (s *Store) DeleteRoutingRule(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM routing_rules WHERE id = ?`, id)
+// DeleteRoutingRule removes one topic and severity routing rule.
+func (s *Store) DeleteRoutingRule(topic, severity string) error {
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("delete routing rule: %w", err)
 	}
-	return requireAffectedOp(res, "delete routing rule", "routing rule", id)
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`DELETE FROM mute_rules WHERE topic = ? AND severity = ?`, topic, severity); err != nil {
+		return fmt.Errorf("delete routing rule: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM level_targets WHERE topic = ? AND severity = ?`, topic, severity); err != nil {
+		return fmt.Errorf("delete routing rule: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM escalation_levels WHERE topic = ? AND severity = ?`, topic, severity); err != nil {
+		return fmt.Errorf("delete routing rule: %w", err)
+	}
+	res, err := tx.Exec(`DELETE FROM routing_rules WHERE topic = ? AND severity = ?`, topic, severity)
+	if err != nil {
+		return fmt.Errorf("delete routing rule: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete routing rule: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("delete routing rule: %s/%s not found", topic, severity)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("delete routing rule: %w", err)
+	}
+	return nil
 }
 
-// GetTarget returns one target.
-func (s *Store) GetTarget(id int64) (*Target, error) {
+// GetTarget returns one published target.
+func (s *Store) GetTarget(adapter, name string) (*Target, error) {
 	var target Target
-	err := s.db.QueryRow(`SELECT id, definition FROM targets WHERE id = ?`, id).Scan(&target.ID, &target.Definition)
+	var quantity, period sql.NullInt64
+	err := s.db.QueryRow(`
+		SELECT adapter, name, consolidation_quantity, consolidation_period_seconds
+		FROM targets WHERE adapter = ? AND name = ?
+	`, adapter, name).Scan(&target.Adapter, &target.Name, &quantity, &period)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get target: %w", err)
 	}
+	target.ConsolidationQuantity = intPtr(quantity)
+	target.ConsolidationPeriodSeconds = intPtr(period)
 	return &target, nil
 }
 
-// ListTargets returns every target.
+// ListTargets returns every published target.
 func (s *Store) ListTargets() ([]Target, error) {
-	rows, err := s.db.Query(`SELECT id, definition FROM targets ORDER BY id`)
+	rows, err := s.db.Query(`
+		SELECT adapter, name, consolidation_quantity, consolidation_period_seconds
+		FROM targets ORDER BY adapter, name
+	`)
 	if err != nil {
 		return nil, fmt.Errorf("list targets: %w", err)
 	}
@@ -160,9 +159,12 @@ func (s *Store) ListTargets() ([]Target, error) {
 	var out []Target
 	for rows.Next() {
 		var item Target
-		if err := rows.Scan(&item.ID, &item.Definition); err != nil {
+		var quantity, period sql.NullInt64
+		if err := rows.Scan(&item.Adapter, &item.Name, &quantity, &period); err != nil {
 			return nil, fmt.Errorf("list targets: %w", err)
 		}
+		item.ConsolidationQuantity = intPtr(quantity)
+		item.ConsolidationPeriodSeconds = intPtr(period)
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -174,34 +176,52 @@ func (s *Store) ListTargets() ([]Target, error) {
 	return out, nil
 }
 
-// SaveTarget updates an existing target.
+// SaveTarget updates an existing published target.
 func (s *Store) SaveTarget(target Target) error {
-	res, err := s.db.Exec(`UPDATE targets SET definition = ? WHERE id = ?`, target.Definition, target.ID)
+	res, err := s.db.Exec(`
+		UPDATE targets
+		SET consolidation_quantity = ?, consolidation_period_seconds = ?
+		WHERE adapter = ? AND name = ?
+	`, nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds), target.Adapter, target.Name)
 	if err != nil {
 		return fmt.Errorf("save target: %w", err)
 	}
-	return requireAffectedOp(res, "save target", "target", target.ID)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("save target: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("save target: %s/%s not found", target.Adapter, target.Name)
+	}
+	return nil
 }
 
-// CreateTarget inserts a target.
+// CreateTarget inserts a published target.
 func (s *Store) CreateTarget(target Target) (*Target, error) {
-	res, err := s.db.Exec(`INSERT INTO targets (definition) VALUES (?)`, target.Definition)
-	if err != nil {
+	if target.Adapter == "" || target.Name == "" {
+		return nil, fmt.Errorf("create target: adapter and name are required")
+	}
+	if _, err := s.db.Exec(`
+		INSERT INTO targets (adapter, name, consolidation_quantity, consolidation_period_seconds)
+		VALUES (?, ?, ?, ?)
+	`, target.Adapter, target.Name, nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds)); err != nil {
 		return nil, fmt.Errorf("create target: %w", err)
 	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return nil, fmt.Errorf("create target: %w", err)
-	}
-	target.ID = id
 	return &target, nil
 }
 
-// DeleteTarget removes one target.
-func (s *Store) DeleteTarget(id int64) error {
-	res, err := s.db.Exec(`DELETE FROM targets WHERE id = ?`, id)
+// DeleteTarget removes one published target.
+func (s *Store) DeleteTarget(adapter, name string) error {
+	res, err := s.db.Exec(`DELETE FROM targets WHERE adapter = ? AND name = ?`, adapter, name)
 	if err != nil {
 		return fmt.Errorf("delete target: %w", err)
 	}
-	return requireAffectedOp(res, "delete target", "target", id)
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("delete target: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("delete target: %s/%s not found", adapter, name)
+	}
+	return nil
 }

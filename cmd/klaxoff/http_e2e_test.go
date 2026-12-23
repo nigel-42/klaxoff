@@ -28,12 +28,27 @@ func TestHTTPEndToEndStartupHealthAuthValidationAndSave(t *testing.T) {
 	}
 	defer store.Close()
 
+	repeat := 60
 	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "wife.chores",
-		Configuration: "{}",
-		Escalations:   map[string]string{"info": `{"one_time":true}`},
-		AckLimits:     "{}",
+		Topic: "wife.chores",
+		Routes: []storage.RoutingRule{{
+			Severity: "info",
+			OneTime:  true,
+			Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops"}}}},
+		}},
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic: "infra.storage",
+		Routes: []storage.RoutingRule{{
+			Severity: "critical",
+			Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops", RepeatSeconds: &repeat}}}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateTarget(storage.Target{Adapter: "slog", Name: "ops"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -174,6 +189,19 @@ func TestHTTPTemporarySubmitReturns503(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "klaxoff.db")
 	store, err := storage.Open(dbPath)
 	if err != nil {
+		t.Fatal(err)
+	}
+	repeat := 60
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic: "infra.storage",
+		Routes: []storage.RoutingRule{{
+			Severity: "critical",
+			Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops", RepeatSeconds: &repeat}}}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateTarget(storage.Target{Adapter: "slog", Name: "ops"}); err != nil {
 		t.Fatal(err)
 	}
 

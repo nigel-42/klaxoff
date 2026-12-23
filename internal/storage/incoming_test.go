@@ -17,10 +17,10 @@ func TestSaveIncomingNoticeWritesSucceedTogether(t *testing.T) {
 			Severity:  "critical",
 			StartedAt: now,
 		},
-		Scheduled: &ScheduledMessage{
+		Scheduled: []ScheduledMessage{{
 			DueAt:   now,
 			Payload: "send-1",
-		},
+		}},
 	})
 	if err != nil {
 		t.Fatalf("SaveIncomingNotice: %v", err)
@@ -75,10 +75,10 @@ func TestSaveIncomingNoticeMidwayFailureLeavesNothingBehind(t *testing.T) {
 			Severity:  "critical",
 			StartedAt: now,
 		},
-		Scheduled: &ScheduledMessage{
+		Scheduled: []ScheduledMessage{{
 			DueAt:   now,
 			Payload: "should-not-exist",
-		},
+		}},
 	})
 	if err == nil {
 		t.Fatal("expected mid-way failure when opening a duplicate case")

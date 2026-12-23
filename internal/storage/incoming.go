@@ -33,9 +33,9 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 			c.StartedAt = time.Now().UTC()
 		}
 		res, err := tx.Exec(`
-			INSERT INTO cases (source, subject, severity, escalation_level, next_escalation_at, started_at)
-			VALUES (?, ?, ?, ?, ?, ?)
-		`, c.Source, c.Subject, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), formatTime(c.StartedAt))
+			INSERT INTO cases (source, subject, topic, severity, escalation_level, next_escalation_at, started_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+		`, c.Source, c.Subject, c.Topic, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), formatTime(c.StartedAt))
 		if err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
@@ -51,8 +51,8 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 			return fmt.Errorf("save incoming notice: update case id is required")
 		}
 		res, err := tx.Exec(`
-			UPDATE cases SET severity = ?, escalation_level = ?, next_escalation_at = ? WHERE id = ?
-		`, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), c.ID)
+			UPDATE cases SET topic = ?, severity = ?, escalation_level = ?, next_escalation_at = ? WHERE id = ?
+		`, c.Topic, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), c.ID)
 		if err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
@@ -81,10 +81,10 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 		}
 	}
 
-	if write.Scheduled != nil {
-		msg := *write.Scheduled
+	for _, msg := range write.Scheduled {
 		if msg.CaseID == nil && openedID != 0 {
-			msg.CaseID = &openedID
+			id := openedID
+			msg.CaseID = &id
 		}
 		if err := insertScheduled(tx, msg); err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
@@ -94,6 +94,15 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 		msg.ResolutionNotice = true
 		msg.CaseID = nil
 		if err := insertScheduled(tx, msg); err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+	}
+	for _, held := range write.Held {
+		if held.CaseID == nil && openedID != 0 && !held.ResolutionNotice {
+			id := openedID
+			held.CaseID = &id
+		}
+		if err := insertHeld(tx, held); err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
 	}
@@ -109,9 +118,23 @@ func insertScheduled(tx execer, msg ScheduledMessage) error {
 		return fmt.Errorf("scheduled message due time is required")
 	}
 	_, err := tx.Exec(`
-		INSERT INTO scheduled_messages (case_id, due_at, payload, resolution_notice)
-		VALUES (?, ?, ?, ?)
-	`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload, boolToInt(msg.ResolutionNotice))
+		INSERT INTO scheduled_messages (case_id, due_at, payload, resolution_notice, adapter, target)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload, boolToInt(msg.ResolutionNotice), msg.Adapter, msg.Target)
+	return err
+}
+
+func insertHeld(tx execer, msg HeldMessage) error {
+	if msg.WindowEndsAt.IsZero() {
+		return fmt.Errorf("held message window end is required")
+	}
+	if msg.HeldAt.IsZero() {
+		return fmt.Errorf("held message original time is required")
+	}
+	_, err := tx.Exec(`
+		INSERT INTO held_messages (case_id, adapter, target, payload, window_ends_at, held_at, resolution_notice)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, nullableID(msg.CaseID), msg.Adapter, msg.Target, msg.Payload, formatTime(msg.WindowEndsAt), formatTime(msg.HeldAt), boolToInt(msg.ResolutionNotice))
 	return err
 }
 
@@ -139,6 +162,20 @@ func closeCasePending(tx execer, id int64) error {
 	if _, err := tx.Exec(`
 		DELETE FROM outbox WHERE case_id = ? AND resolution_notice = 0
 	`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		UPDATE held_messages SET case_id = NULL
+		WHERE case_id = ? AND resolution_notice = 1
+	`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		DELETE FROM held_messages WHERE case_id = ? AND resolution_notice = 0
+	`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM case_acks WHERE case_id = ?`, id); err != nil {
 		return err
 	}
 	return nil

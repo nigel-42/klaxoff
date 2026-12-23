@@ -7,32 +7,57 @@ import (
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
-// targetResolutionFlag is the opt-in stored on a target definition. The flag
-// is off when it is missing.
-type targetResolutionFlag struct {
-	ResolutionNotice bool `json:"resolution_notice"`
-}
-
 type resolutionNoticePayload struct {
 	ResolutionNotice bool   `json:"resolutionnotice"`
 	Source           string `json:"source"`
 	Subject          string `json:"subject"`
 	Severity         string `json:"severity"`
 	EscalationLevel  int    `json:"escalation_level"`
-	TargetID         int64  `json:"target_id"`
+	Adapter          string `json:"adapter"`
+	Target           string `json:"target"`
 }
 
 // resolutionNotices queues a resolution notice for each opted-in target on
-// the case's current escalation level. Until #11 binds targets to levels,
-// every opted-in target is eligible and the current level is recorded.
-func (h *Handler) resolutionNotices(open storage.Case, dueAt time.Time) ([]storage.ScheduledMessage, error) {
-	targets, err := h.Store.ListTargets()
+// the case's current escalation level.
+func (h *Handler) resolutionNotices(write *storage.IncomingNoticeWrite, open storage.Case, dueAt time.Time) error {
+	notices, held, err := h.buildResolutionNotices(open, dueAt)
 	if err != nil {
-		return nil, Temporary(err)
+		return err
+	}
+	write.ResolutionNotices = append(write.ResolutionNotices, notices...)
+	write.Held = append(write.Held, held...)
+	return nil
+}
+
+func (h *Handler) buildResolutionNotices(open storage.Case, dueAt time.Time) ([]storage.ScheduledMessage, []storage.HeldMessage, error) {
+	rule, err := h.Store.GetRoutingRule(open.Topic, open.Severity)
+	if err != nil {
+		return nil, nil, Temporary(err)
+	}
+	if rule == nil {
+		return nil, nil, nil
+	}
+	var level *storage.EscalationLevel
+	for i := range rule.Levels {
+		if rule.Levels[i].Level == open.EscalationLevel {
+			level = &rule.Levels[i]
+			break
+		}
+	}
+	if level == nil {
+		return nil, nil, nil
 	}
 	var out []storage.ScheduledMessage
-	for _, target := range targets {
-		if !targetOptsIntoResolution(target) {
+	var heldOut []storage.HeldMessage
+	for _, target := range level.Targets {
+		if !target.ResolutionNotice {
+			continue
+		}
+		muted, err := h.targetMuted(target, dueAt)
+		if err != nil {
+			return nil, nil, err
+		}
+		if muted {
 			continue
 		}
 		payload, err := json.Marshal(resolutionNoticePayload{
@@ -41,27 +66,34 @@ func (h *Handler) resolutionNotices(open storage.Case, dueAt time.Time) ([]stora
 			Subject:          open.Subject,
 			Severity:         open.Severity,
 			EscalationLevel:  open.EscalationLevel,
-			TargetID:         target.ID,
+			Adapter:          target.Adapter,
+			Target:           target.Target,
 		})
 		if err != nil {
-			return nil, Temporary(err)
+			return nil, nil, Temporary(err)
 		}
-		out = append(out, storage.ScheduledMessage{
+		msg := storage.ScheduledMessage{
 			DueAt:            dueAt,
 			Payload:          string(payload),
 			ResolutionNotice: true,
-		})
+			Adapter:          target.Adapter,
+			Target:           target.Target,
+		}
+		published, err := h.Store.GetTarget(target.Adapter, target.Target)
+		if err != nil {
+			return nil, nil, Temporary(err)
+		}
+		kept, held, err := h.applyConsolidation(msg, consolidationRule(*level, target, published), dueAt)
+		if err != nil {
+			return nil, nil, err
+		}
+		if held != nil {
+			held.ResolutionNotice = true
+			held.CaseID = nil
+			heldOut = append(heldOut, *held)
+			continue
+		}
+		out = append(out, kept)
 	}
-	return out, nil
-}
-
-func targetOptsIntoResolution(target storage.Target) bool {
-	if target.Definition == "" {
-		return false
-	}
-	var flag targetResolutionFlag
-	if err := json.Unmarshal([]byte(target.Definition), &flag); err != nil {
-		return false
-	}
-	return flag.ResolutionNotice
+	return out, heldOut, nil
 }

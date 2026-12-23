@@ -8,24 +8,31 @@ import (
 
 // GetTopicConfig returns the full configuration for a topic.
 func (s *Store) GetTopicConfig(topic string) (*TopicConfig, error) {
-	var cfg TopicConfig
-	var escalations string
-	err := s.db.QueryRow(`
-		SELECT topic, configuration, escalations, ack_limits
-		FROM topic_configuration WHERE topic = ?
-	`, topic).Scan(&cfg.Topic, &cfg.Configuration, &escalations, &cfg.AckLimits)
-	if err == sql.ErrNoRows {
+	stored, err := s.TopicStored(topic)
+	if err != nil {
+		return nil, fmt.Errorf("get topic config: %w", err)
+	}
+	if !stored {
 		return nil, nil
 	}
+	rules, err := s.listRoutingRulesForTopic(topic)
 	if err != nil {
 		return nil, fmt.Errorf("get topic config: %w", err)
 	}
-	parsed, err := decodeEscalations(escalations)
-	if err != nil {
-		return nil, fmt.Errorf("get topic config: %w", err)
+	return &TopicConfig{Topic: topic, Routes: rules}, nil
+}
+
+// TopicStored reports whether a topic already has stored configuration.
+func (s *Store) TopicStored(topic string) (bool, error) {
+	var found string
+	err := s.db.QueryRow(`SELECT topic FROM routing_rules WHERE topic = ? LIMIT 1`, topic).Scan(&found)
+	if err == sql.ErrNoRows {
+		return false, nil
 	}
-	cfg.Escalations = parsed
-	return &cfg, nil
+	if err != nil {
+		return false, fmt.Errorf("topic stored: %w", err)
+	}
+	return true, nil
 }
 
 // SaveTopicConfig writes the full configuration for an existing topic.
@@ -33,31 +40,19 @@ func (s *Store) SaveTopicConfig(cfg TopicConfig) error {
 	if cfg.Topic == "" {
 		return fmt.Errorf("save topic config: topic is required")
 	}
-	escalations, err := encodeEscalations(cfg.Escalations)
+	stored, err := s.TopicStored(cfg.Topic)
 	if err != nil {
 		return fmt.Errorf("save topic config: %w", err)
 	}
-	res, err := s.db.Exec(`
-		UPDATE topic_configuration
-		SET configuration = ?, escalations = ?, ack_limits = ?
-		WHERE topic = ?
-	`, cfg.Configuration, escalations, cfg.AckLimits, cfg.Topic)
-	if err != nil {
-		return fmt.Errorf("save topic config: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("save topic config: %w", err)
-	}
-	if n == 0 {
+	if !stored {
 		return fmt.Errorf("save topic config: topic %q not found", cfg.Topic)
 	}
-	return nil
+	return s.replaceTopicConfig(cfg)
 }
 
 // ListTopics returns stored topic names.
 func (s *Store) ListTopics() ([]string, error) {
-	rows, err := s.db.Query(`SELECT topic FROM topic_configuration ORDER BY topic`)
+	rows, err := s.db.Query(`SELECT DISTINCT topic FROM routing_rules ORDER BY topic`)
 	if err != nil {
 		return nil, fmt.Errorf("list topics: %w", err)
 	}
@@ -85,80 +80,414 @@ func (s *Store) AddTopic(cfg TopicConfig) error {
 	if cfg.Topic == "" {
 		return fmt.Errorf("add topic: topic is required")
 	}
-	escalations, err := encodeEscalations(cfg.Escalations)
+	stored, err := s.TopicStored(cfg.Topic)
 	if err != nil {
 		return fmt.Errorf("add topic: %w", err)
 	}
-	if _, err := s.db.Exec(`
-		INSERT INTO topic_configuration (topic, configuration, escalations, ack_limits)
-		VALUES (?, ?, ?, ?)
-	`, cfg.Topic, cfg.Configuration, escalations, cfg.AckLimits); err != nil {
-		return fmt.Errorf("add topic: %w", err)
+	if stored {
+		return fmt.Errorf("add topic: topic %q already stored", cfg.Topic)
 	}
-	return nil
+	return s.replaceTopicConfig(cfg)
 }
 
-// DeleteTopic removes a topic and its whole configuration, including
-// escalation definitions and ack limits.
+// DeleteTopic removes a topic and its whole configuration.
 func (s *Store) DeleteTopic(topic string) error {
-	res, err := s.db.Exec(`DELETE FROM topic_configuration WHERE topic = ?`, topic)
+	stored, err := s.TopicStored(topic)
 	if err != nil {
 		return fmt.Errorf("delete topic: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("delete topic: %w", err)
-	}
-	if n == 0 {
+	if !stored {
 		return fmt.Errorf("delete topic: topic %q not found", topic)
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("delete topic: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := deleteTopicRows(tx, topic); err != nil {
+		return fmt.Errorf("delete topic: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("delete topic: %w", err)
+	}
 	return nil
 }
 
-// EditTopicEscalation replaces the escalation definition for one topic and severity.
-func (s *Store) EditTopicEscalation(topic, severity, definition string) error {
-	cfg, err := s.GetTopicConfig(topic)
+// SeedTopicsIfMissing writes launch-config topics that are not already stored.
+func (s *Store) SeedTopicsIfMissing(topics []TopicConfig) error {
+	for _, cfg := range topics {
+		if cfg.Topic == "" {
+			return fmt.Errorf("seed topics: topic is required")
+		}
+		stored, err := s.TopicStored(cfg.Topic)
+		if err != nil {
+			return fmt.Errorf("seed topics: %w", err)
+		}
+		if stored {
+			continue
+		}
+		if err := s.replaceTopicConfig(cfg); err != nil {
+			return fmt.Errorf("seed topics: %w", err)
+		}
+	}
+	return nil
+}
+
+// GetRoutingRule returns one topic and severity routing rule, including levels.
+func (s *Store) GetRoutingRule(topic, severity string) (*RoutingRule, error) {
+	var oneTime int
+	err := s.db.QueryRow(`
+		SELECT one_time FROM routing_rules WHERE topic = ? AND severity = ?
+	`, topic, severity).Scan(&oneTime)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get routing rule: %w", err)
+	}
+	rule := RoutingRule{Topic: topic, Severity: severity, OneTime: oneTime != 0}
+	levels, err := s.loadLevels(topic, severity)
+	if err != nil {
+		return nil, fmt.Errorf("get routing rule: %w", err)
+	}
+	rule.Levels = levels
+	return &rule, nil
+}
+
+func (s *Store) replaceTopicConfig(cfg TopicConfig) error {
+	if err := validateTopicConfig(cfg); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	if cfg == nil {
-		return fmt.Errorf("edit topic escalation: topic %q not found", topic)
+	defer func() { _ = tx.Rollback() }()
+
+	if err := deleteTopicRows(tx, cfg.Topic); err != nil {
+		return err
 	}
-	if cfg.Escalations == nil {
-		cfg.Escalations = map[string]string{}
+	for _, rule := range cfg.Routes {
+		rule.Topic = cfg.Topic
+		if err := insertRoutingRule(tx, rule); err != nil {
+			return err
+		}
 	}
-	cfg.Escalations[severity] = definition
-	if err := s.SaveTopicConfig(*cfg); err != nil {
-		return fmt.Errorf("edit topic escalation: %w", err)
+	return tx.Commit()
+}
+
+func validateTopicConfig(cfg TopicConfig) error {
+	if len(cfg.Routes) == 0 {
+		return fmt.Errorf("topic %q needs at least one routing rule", cfg.Topic)
+	}
+	seen := map[string]struct{}{}
+	for _, rule := range cfg.Routes {
+		if rule.Severity == "" {
+			return fmt.Errorf("topic %q routing rule is missing severity", cfg.Topic)
+		}
+		if _, ok := seen[rule.Severity]; ok {
+			return fmt.Errorf("topic %q has duplicate severity %s", cfg.Topic, rule.Severity)
+		}
+		seen[rule.Severity] = struct{}{}
+		if err := validateRoutingRule(cfg.Topic, rule); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// EditTopicAckLimits replaces the ack configuration for one topic.
-func (s *Store) EditTopicAckLimits(topic, ackLimits string) error {
-	res, err := s.db.Exec(`UPDATE topic_configuration SET ack_limits = ? WHERE topic = ?`, ackLimits, topic)
-	if err != nil {
-		return fmt.Errorf("edit topic ack limits: %w", err)
+func validateRoutingRule(topic string, rule RoutingRule) error {
+	if len(rule.Levels) == 0 {
+		return fmt.Errorf("topic %q severity %s needs at least level 0", topic, rule.Severity)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("edit topic ack limits: %w", err)
+	seen := map[int]struct{}{}
+	for _, level := range rule.Levels {
+		if level.Level < 0 || level.Level > 255 {
+			return fmt.Errorf("topic %q severity %s has invalid level %d", topic, rule.Severity, level.Level)
+		}
+		if _, ok := seen[level.Level]; ok {
+			return fmt.Errorf("topic %q severity %s has duplicate level %d", topic, rule.Severity, level.Level)
+		}
+		seen[level.Level] = struct{}{}
+		for _, target := range level.Targets {
+			if target.Adapter == "" || target.Target == "" {
+				return fmt.Errorf("topic %q severity %s level %d target needs adapter and name", topic, rule.Severity, level.Level)
+			}
+			if !rule.OneTime && (target.RepeatSeconds == nil || *target.RepeatSeconds <= 0) {
+				return fmt.Errorf("topic %q severity %s level %d target %s/%s needs a repeat interval", topic, rule.Severity, level.Level, target.Adapter, target.Target)
+			}
+		}
 	}
-	if n == 0 {
-		return fmt.Errorf("edit topic ack limits: topic %q not found", topic)
+	if _, ok := seen[0]; !ok {
+		return fmt.Errorf("topic %q severity %s needs level 0", topic, rule.Severity)
 	}
 	return nil
 }
 
-func encodeEscalations(escalations map[string]string) (string, error) {
-	if escalations == nil {
-		escalations = map[string]string{}
+func insertRoutingRule(tx *sql.Tx, rule RoutingRule) error {
+	if _, err := tx.Exec(`
+		INSERT INTO routing_rules (topic, severity, one_time) VALUES (?, ?, ?)
+	`, rule.Topic, rule.Severity, boolToInt(rule.OneTime)); err != nil {
+		return err
 	}
-	data, err := json.Marshal(escalations)
+	for _, level := range rule.Levels {
+		if _, err := tx.Exec(`
+			INSERT INTO escalation_levels (topic, severity, level, duration_seconds, skip_cross_topic)
+			VALUES (?, ?, ?, ?, ?)
+		`, rule.Topic, rule.Severity, level.Level, nullableInt(level.DurationSeconds), boolToInt(level.SkipCrossTopic)); err != nil {
+			return err
+		}
+		for _, target := range level.Targets {
+			if _, err := tx.Exec(`
+				INSERT INTO level_targets (
+					topic, severity, level, adapter, target, repeat_seconds, ack_timeout_seconds,
+					resolution_notice, consolidation_quantity, consolidation_period_seconds
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`, rule.Topic, rule.Severity, level.Level, target.Adapter, target.Target,
+				nullableInt(target.RepeatSeconds), target.AckTimeoutSeconds, boolToInt(target.ResolutionNotice),
+				nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds)); err != nil {
+				return err
+			}
+			for i, mute := range target.Mutes {
+				position := i
+				if mute.Position != 0 {
+					position = mute.Position
+				}
+				days, err := encodeDays(mute.Days)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`
+					INSERT INTO mute_rules (
+						topic, severity, level, adapter, target, position,
+						days, start_time, end_time, date, from_at, until_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				`, rule.Topic, rule.Severity, level.Level, target.Adapter, target.Target, position,
+					days, nullIfEmpty(mute.StartTime), nullIfEmpty(mute.EndTime), nullIfEmpty(mute.Date),
+					nullIfEmpty(mute.FromAt), nullIfEmpty(mute.UntilAt)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func deleteTopicRows(tx *sql.Tx, topic string) error {
+	stmts := []string{
+		`DELETE FROM mute_rules WHERE topic = ?`,
+		`DELETE FROM level_targets WHERE topic = ?`,
+		`DELETE FROM escalation_levels WHERE topic = ?`,
+		`DELETE FROM routing_rules WHERE topic = ?`,
+	}
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt, topic); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) listRoutingRulesForTopic(topic string) ([]RoutingRule, error) {
+	rows, err := s.db.Query(`
+		SELECT topic, severity, one_time FROM routing_rules WHERE topic = ? ORDER BY severity
+	`, topic)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	defer rows.Close()
+
+	var rules []RoutingRule
+	for rows.Next() {
+		var rule RoutingRule
+		var oneTime int
+		if err := rows.Scan(&rule.Topic, &rule.Severity, &oneTime); err != nil {
+			return nil, err
+		}
+		rule.OneTime = oneTime != 0
+		rules = append(rules, rule)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range rules {
+		levels, err := s.loadLevels(rules[i].Topic, rules[i].Severity)
+		if err != nil {
+			return nil, err
+		}
+		rules[i].Levels = levels
+	}
+	if rules == nil {
+		rules = []RoutingRule{}
+	}
+	return rules, nil
+}
+
+func (s *Store) loadLevels(topic, severity string) ([]EscalationLevel, error) {
+	rows, err := s.db.Query(`
+		SELECT level, duration_seconds, skip_cross_topic
+		FROM escalation_levels
+		WHERE topic = ? AND severity = ?
+		ORDER BY level
+	`, topic, severity)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var levels []EscalationLevel
+	for rows.Next() {
+		var level EscalationLevel
+		var duration sql.NullInt64
+		var skip int
+		if err := rows.Scan(&level.Level, &duration, &skip); err != nil {
+			return nil, err
+		}
+		if duration.Valid {
+			value := int(duration.Int64)
+			level.DurationSeconds = &value
+		}
+		level.SkipCrossTopic = skip != 0
+		levels = append(levels, level)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range levels {
+		targets, err := s.loadLevelTargets(topic, severity, levels[i].Level)
+		if err != nil {
+			return nil, err
+		}
+		levels[i].Targets = targets
+	}
+	if levels == nil {
+		levels = []EscalationLevel{}
+	}
+	return levels, nil
+}
+
+func (s *Store) loadLevelTargets(topic, severity string, level int) ([]LevelTarget, error) {
+	rows, err := s.db.Query(`
+		SELECT adapter, target, repeat_seconds, ack_timeout_seconds, resolution_notice,
+		       consolidation_quantity, consolidation_period_seconds
+		FROM level_targets
+		WHERE topic = ? AND severity = ? AND level = ?
+		ORDER BY adapter, target
+	`, topic, severity, level)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var targets []LevelTarget
+	for rows.Next() {
+		var target LevelTarget
+		var repeat, quantity, period sql.NullInt64
+		var resolution int
+		if err := rows.Scan(&target.Adapter, &target.Target, &repeat, &target.AckTimeoutSeconds, &resolution, &quantity, &period); err != nil {
+			return nil, err
+		}
+		target.RepeatSeconds = intPtr(repeat)
+		target.ResolutionNotice = resolution != 0
+		target.ConsolidationQuantity = intPtr(quantity)
+		target.ConsolidationPeriodSeconds = intPtr(period)
+		targets = append(targets, target)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range targets {
+		mutes, err := s.ListMuteRules(topic, severity, level, targets[i].Adapter, targets[i].Target)
+		if err != nil {
+			return nil, err
+		}
+		targets[i].Mutes = mutes
+	}
+	if targets == nil {
+		targets = []LevelTarget{}
+	}
+	return targets, nil
+}
+
+// ListMuteRules returns mute rules for one target on one level, in position order.
+func (s *Store) ListMuteRules(topic, severity string, level int, adapter, target string) ([]MuteRule, error) {
+	rows, err := s.db.Query(`
+		SELECT position, days, start_time, end_time, date, from_at, until_at
+		FROM mute_rules
+		WHERE topic = ? AND severity = ? AND level = ? AND adapter = ? AND target = ?
+		ORDER BY position
+	`, topic, severity, level, adapter, target)
+	if err != nil {
+		return nil, fmt.Errorf("list mute rules: %w", err)
+	}
+	defer rows.Close()
+
+	var out []MuteRule
+	for rows.Next() {
+		var rule MuteRule
+		var days, start, end, date, fromAt, untilAt sql.NullString
+		if err := rows.Scan(&rule.Position, &days, &start, &end, &date, &fromAt, &untilAt); err != nil {
+			return nil, fmt.Errorf("list mute rules: %w", err)
+		}
+		if days.Valid {
+			parsed, err := decodeDays(days.String)
+			if err != nil {
+				return nil, fmt.Errorf("list mute rules: %w", err)
+			}
+			rule.Days = parsed
+		}
+		rule.StartTime = start.String
+		rule.EndTime = end.String
+		rule.Date = date.String
+		rule.FromAt = fromAt.String
+		rule.UntilAt = untilAt.String
+		out = append(out, rule)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list mute rules: %w", err)
+	}
+	if out == nil {
+		out = []MuteRule{}
+	}
+	return out, nil
+}
+
+func encodeDays(days []string) (any, error) {
+	if len(days) == 0 {
+		return nil, nil
+	}
+	data, err := json.Marshal(days)
+	if err != nil {
+		return nil, err
 	}
 	return string(data), nil
+}
+
+func decodeDays(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var days []string
+	if err := json.Unmarshal([]byte(raw), &days); err != nil {
+		return nil, err
+	}
+	return days, nil
+}
+
+func nullableInt(value *int) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+func intPtr(value sql.NullInt64) *int {
+	if !value.Valid {
+		return nil
+	}
+	n := int(value.Int64)
+	return &n
 }
 
 func decodeEscalations(raw string) (map[string]string, error) {

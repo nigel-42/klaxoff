@@ -4,14 +4,35 @@ import "testing"
 
 func TestTopicConfigurationAddEditListDelete(t *testing.T) {
 	store := openTestStore(t)
+	repeat := 900
 	cfg := TopicConfig{
-		Topic:         "wife.chores.financiallyImpactful",
-		Configuration: `{"one_time":false}`,
-		Escalations: map[string]string{
-			"warning":  `{"levels":[{"after":"15m"}]}`,
-			"critical": `{"levels":[{"after":"5m"}]}`,
-		},
-		AckLimits: `{"warning":"1h"}`,
+		Topic: "wife.chores.financiallyImpactful",
+		Routes: []RoutingRule{{
+			Severity: "warning",
+			Levels: []EscalationLevel{{
+				Level: 0,
+				Targets: []LevelTarget{{
+					Adapter:           "smtp",
+					Target:            "will",
+					RepeatSeconds:     &repeat,
+					AckTimeoutSeconds: 3600,
+					ResolutionNotice:  true,
+					Mutes: []MuteRule{{
+						Days: []string{"sat", "sun"},
+					}},
+				}},
+			}},
+		}, {
+			Severity: "critical",
+			Levels: []EscalationLevel{{
+				Level: 0,
+				Targets: []LevelTarget{{
+					Adapter:       "smtp",
+					Target:        "will",
+					RepeatSeconds: &repeat,
+				}},
+			}},
+		}},
 	}
 	if err := store.AddTopic(cfg); err != nil {
 		t.Fatalf("AddTopic: %v", err)
@@ -21,11 +42,8 @@ func TestTopicConfigurationAddEditListDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.Configuration != cfg.Configuration || got.AckLimits != cfg.AckLimits {
+	if got == nil || got.Topic != cfg.Topic || len(got.Routes) != 2 {
 		t.Fatalf("GetTopicConfig = %#v, want %#v", got, cfg)
-	}
-	if got.Escalations["warning"] != cfg.Escalations["warning"] {
-		t.Fatalf("escalations = %#v", got.Escalations)
 	}
 
 	topics, err := store.ListTopics()
@@ -36,29 +54,24 @@ func TestTopicConfigurationAddEditListDelete(t *testing.T) {
 		t.Fatalf("ListTopics = %#v", topics)
 	}
 
-	cfg.Configuration = `{"one_time":true}`
+	cfg.Routes[0].OneTime = true
+	cfg.Routes[0].Levels[0].Targets[0].RepeatSeconds = nil
 	if err := store.SaveTopicConfig(cfg); err != nil {
 		t.Fatalf("SaveTopicConfig: %v", err)
 	}
-	if err := store.EditTopicEscalation(cfg.Topic, "warning", `{"levels":[{"after":"30m"}]}`); err != nil {
-		t.Fatalf("EditTopicEscalation: %v", err)
-	}
-	if err := store.EditTopicAckLimits(cfg.Topic, `{"warning":"2h"}`); err != nil {
-		t.Fatalf("EditTopicAckLimits: %v", err)
-	}
-
 	got, err = store.GetTopicConfig(cfg.Topic)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Configuration != `{"one_time":true}` {
-		t.Fatalf("configuration = %q", got.Configuration)
+	rule, err := store.GetRoutingRule(cfg.Topic, "warning")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got.Escalations["warning"] != `{"levels":[{"after":"30m"}]}` {
-		t.Fatalf("edited escalation = %q", got.Escalations["warning"])
+	if rule == nil || !rule.OneTime {
+		t.Fatalf("saved one-time rule = %#v", rule)
 	}
-	if got.AckLimits != `{"warning":"2h"}` {
-		t.Fatalf("ack limits = %q", got.AckLimits)
+	if rule.Levels[0].Targets[0].RepeatSeconds != nil {
+		t.Fatalf("one-time target stored a required repeat: %#v", rule.Levels[0].Targets[0])
 	}
 
 	if err := store.DeleteTopic(cfg.Topic); err != nil {
@@ -79,60 +92,101 @@ func TestTopicConfigurationAddEditListDelete(t *testing.T) {
 		t.Fatalf("ListTopics after delete = %#v", topics)
 	}
 
-	var remaining int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM topic_configuration WHERE topic = ?`, cfg.Topic).Scan(&remaining); err != nil {
-		t.Fatal(err)
-	}
-	if remaining != 0 {
-		t.Fatal("deleting a topic left configuration, escalations, or ack limits")
+	for _, table := range []string{"routing_rules", "escalation_levels", "level_targets", "mute_rules"} {
+		var remaining int
+		if err := store.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE topic = ?`, cfg.Topic).Scan(&remaining); err != nil {
+			t.Fatal(err)
+		}
+		if remaining != 0 {
+			t.Fatalf("deleting a topic left rows in %s", table)
+		}
 	}
 }
 
-func TestMuteSchedulesAddEditListDelete(t *testing.T) {
+func TestOneTimeRouteDoesNotRequireRepeatSeconds(t *testing.T) {
 	store := openTestStore(t)
-	added, err := store.AddMuteSchedule(MuteSchedule{
-		Topic:    "wife.chores",
-		Target:   "sms:alex",
-		Schedule: `{"days":["sat"]}`,
-	})
-	if err != nil {
-		t.Fatalf("AddMuteSchedule: %v", err)
-	}
-	listed, err := store.ListMuteSchedules()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(listed) != 1 || listed[0].ID != added.ID {
-		t.Fatalf("ListMuteSchedules = %#v", listed)
-	}
-
-	added.Schedule = `{"days":["sun"]}`
-	if err := store.SaveMuteSchedule(*added); err != nil {
-		t.Fatalf("SaveMuteSchedule: %v", err)
-	}
-	listed, err = store.ListMuteSchedules()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if listed[0].Schedule != `{"days":["sun"]}` {
-		t.Fatalf("edited mute = %#v", listed[0])
+	if err := store.AddTopic(TopicConfig{
+		Topic: "wife.chores",
+		Routes: []RoutingRule{{
+			Severity: "info",
+			OneTime:  true,
+			Levels: []EscalationLevel{{
+				Level: 0,
+				Targets: []LevelTarget{{
+					Adapter: "slog",
+					Target:  "ops",
+				}},
+			}},
+		}},
+	}); err != nil {
+		t.Fatalf("one-time topic without repeat: %v", err)
 	}
 
-	if err := store.DeleteMuteSchedule(added.ID); err != nil {
-		t.Fatalf("DeleteMuteSchedule: %v", err)
+	repeatMissing := TopicConfig{
+		Topic: "infra.storage",
+		Routes: []RoutingRule{{
+			Severity: "critical",
+			Levels: []EscalationLevel{{
+				Level: 0,
+				Targets: []LevelTarget{{
+					Adapter: "slog",
+					Target:  "ops",
+				}},
+			}},
+		}},
 	}
-	listed, err = store.ListMuteSchedules()
+	if err := store.AddTopic(repeatMissing); err == nil {
+		t.Fatal("case route without repeat interval should fail")
+	}
+}
+
+func TestMuteRulesStayOnLevelTargets(t *testing.T) {
+	store := openTestStore(t)
+	repeat := 60
+	if err := store.AddTopic(TopicConfig{
+		Topic: "wife.chores",
+		Routes: []RoutingRule{{
+			Severity: "info",
+			Levels: []EscalationLevel{{
+				Level: 0,
+				Targets: []LevelTarget{{
+					Adapter:       "sms",
+					Target:        "alex",
+					RepeatSeconds: &repeat,
+					Mutes: []MuteRule{
+						{Days: []string{"sat"}},
+						{StartTime: "22:00", EndTime: "07:00"},
+					},
+				}},
+			}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := store.ListMuteRules("wife.chores", "info", 0, "sms", "alex")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed) != 0 {
-		t.Fatalf("mute still listed: %#v", listed)
+	if len(listed) != 2 || listed[0].Days[0] != "sat" || listed[1].StartTime != "22:00" {
+		t.Fatalf("ListMuteRules = %#v", listed)
 	}
 }
 
 func TestRoutingRulesAddEditListDelete(t *testing.T) {
 	store := openTestStore(t)
-	added, err := store.AddRoutingRule(RoutingRule{Rule: `{"topic":"wife.chores"}`})
+	repeat := 30
+	added, err := store.AddRoutingRule(RoutingRule{
+		Topic:    "wife.chores",
+		Severity: "info",
+		OneTime:  true,
+		Levels: []EscalationLevel{{
+			Level: 0,
+			Targets: []LevelTarget{{
+				Adapter: "slog",
+				Target:  "ops",
+			}},
+		}},
+	})
 	if err != nil {
 		t.Fatalf("AddRoutingRule: %v", err)
 	}
@@ -140,74 +194,167 @@ func TestRoutingRulesAddEditListDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed) != 1 || listed[0].ID != added.ID {
+	if len(listed) != 1 || listed[0].Topic != added.Topic {
 		t.Fatalf("ListRoutingRules = %#v", listed)
 	}
 
-	if err := store.SaveRoutingRules([]RoutingRule{{Rule: `{"topic":"infra"}`}}); err != nil {
+	if err := store.SaveRoutingRules([]RoutingRule{{
+		Topic:    "infra",
+		Severity: "critical",
+		Levels: []EscalationLevel{{
+			Level: 0,
+			Targets: []LevelTarget{{
+				Adapter:       "slog",
+				Target:        "ops",
+				RepeatSeconds: &repeat,
+			}},
+		}},
+	}}); err != nil {
 		t.Fatalf("SaveRoutingRules: %v", err)
 	}
 	listed, err = store.ListRoutingRules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed) != 1 || listed[0].Rule != `{"topic":"infra"}` {
+	foundInfra := false
+	for _, rule := range listed {
+		if rule.Topic == "infra" && rule.Severity == "critical" {
+			foundInfra = true
+		}
+	}
+	if !foundInfra {
 		t.Fatalf("saved routing rules = %#v", listed)
 	}
 
-	if err := store.DeleteRoutingRule(listed[0].ID); err != nil {
+	if err := store.DeleteRoutingRule("infra", "critical"); err != nil {
 		t.Fatalf("DeleteRoutingRule: %v", err)
-	}
-	listed, err = store.ListRoutingRules()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(listed) != 0 {
-		t.Fatalf("routing rule still listed: %#v", listed)
 	}
 }
 
 func TestTargetsAddEditListDelete(t *testing.T) {
 	store := openTestStore(t)
-	created, err := store.CreateTarget(Target{Definition: `{"channel":"slog","recipient":"ops"}`})
+	quantity := 3
+	period := 3600
+	created, err := store.CreateTarget(Target{
+		Adapter:                    "slog",
+		Name:                       "ops",
+		ConsolidationQuantity:      &quantity,
+		ConsolidationPeriodSeconds: &period,
+	})
 	if err != nil {
 		t.Fatalf("CreateTarget: %v", err)
 	}
-	got, err := store.GetTarget(created.ID)
+	got, err := store.GetTarget(created.Adapter, created.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got == nil || got.Definition != created.Definition {
+	if got == nil || got.Name != created.Name || got.ConsolidationQuantity == nil || *got.ConsolidationQuantity != 3 {
 		t.Fatalf("GetTarget = %#v", got)
 	}
 	listed, err := store.ListTargets()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed) != 1 || listed[0].ID != created.ID {
+	if len(listed) != 1 || listed[0].Name != created.Name {
 		t.Fatalf("ListTargets = %#v", listed)
 	}
 
-	created.Definition = `{"channel":"smtp","recipient":"ops"}`
+	quantity = 5
+	created.ConsolidationQuantity = &quantity
 	if err := store.SaveTarget(*created); err != nil {
 		t.Fatalf("SaveTarget: %v", err)
 	}
-	got, err = store.GetTarget(created.ID)
+	got, err = store.GetTarget(created.Adapter, created.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Definition != created.Definition {
+	if got.ConsolidationQuantity == nil || *got.ConsolidationQuantity != 5 {
 		t.Fatalf("saved target = %#v", got)
 	}
 
-	if err := store.DeleteTarget(created.ID); err != nil {
+	if err := store.DeleteTarget(created.Adapter, created.Name); err != nil {
 		t.Fatalf("DeleteTarget: %v", err)
 	}
-	got, err = store.GetTarget(created.ID)
+	got, err = store.GetTarget(created.Adapter, created.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got != nil {
 		t.Fatalf("deleted target still present: %#v", got)
+	}
+}
+
+func TestSeedTopicsIfMissingLeavesStoredTopics(t *testing.T) {
+	store := openTestStore(t)
+	repeat := 60
+	stored := TopicConfig{
+		Topic: "wife.chores",
+		Routes: []RoutingRule{{
+			Severity: "info",
+			OneTime:  true,
+			Levels:   []EscalationLevel{{Level: 0}},
+		}},
+	}
+	if err := store.AddTopic(stored); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.SeedTopicsIfMissing([]TopicConfig{
+		{
+			Topic: "wife.chores",
+			Routes: []RoutingRule{{
+				Severity: "critical",
+				Levels: []EscalationLevel{{
+					Level: 0,
+					Targets: []LevelTarget{{
+						Adapter:       "slog",
+						Target:        "ops",
+						RepeatSeconds: &repeat,
+					}},
+				}},
+			}},
+		},
+		{
+			Topic: "infra.storage",
+			Routes: []RoutingRule{{
+				Severity: "critical",
+				Levels: []EscalationLevel{{
+					Level: 0,
+					Targets: []LevelTarget{{
+						Adapter:       "slog",
+						Target:        "ops",
+						RepeatSeconds: &repeat,
+					}},
+				}},
+			}},
+		},
+	}); err != nil {
+		t.Fatalf("SeedTopicsIfMissing: %v", err)
+	}
+
+	chores, err := store.GetTopicConfig("wife.chores")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chores == nil || len(chores.Routes) != 1 || chores.Routes[0].Severity != "info" {
+		t.Fatalf("seed overwrote stored topic: %#v", chores)
+	}
+	infra, err := store.GetTopicConfig("infra.storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if infra == nil || len(infra.Routes) != 1 {
+		t.Fatalf("seed missed new topic: %#v", infra)
+	}
+}
+
+func TestUnusedTopicTablesAreGone(t *testing.T) {
+	store := openTestStore(t)
+	for _, name := range []string{"topic_configuration", "mute_schedules"} {
+		var found string
+		err := store.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&found)
+		if err == nil {
+			t.Fatalf("unused table %s is still present", name)
+		}
 	}
 }

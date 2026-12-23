@@ -143,7 +143,7 @@ func TestCoreFailureDeadAndRecoveryNotices(t *testing.T) {
 			if !logContains(logs, "klaxoff.notify") || !logContains(logs, "klaxoff.resolve") {
 				t.Fatalf("input log missing failure or recovery notice: %#v", logs)
 			}
-			if !logContains(logs, "klaxoffcore.influent.test") {
+			if !logContains(logs, "klaxoffCore.influent.test") {
 				t.Fatalf("input log missing failure topic: %#v", logs)
 			}
 			return

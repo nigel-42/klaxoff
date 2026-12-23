@@ -7,7 +7,7 @@ func TestAdapterFailureNoticeUsesCoreTopicAndSubject(t *testing.T) {
 	if err := notice.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if notice.Source != "klaxoffcore" || notice.Subject != "influent/http" || notice.Topic != "klaxoffcore.influent.http" {
+	if notice.Source != "klaxoffCore" || notice.Subject != "influent/http" || notice.Topic != "klaxoffCore.influent.http" {
 		t.Fatalf("notice = %#v", notice)
 	}
 	if notice.Severity != "warning" {
@@ -15,7 +15,7 @@ func TestAdapterFailureNoticeUsesCoreTopicAndSubject(t *testing.T) {
 	}
 
 	dead := AdapterFailureNotice(DirectionEffluent, "slog", SeverityCritical, "dead", "stopped")
-	if dead.Topic != "klaxoffcore.effluent.slog" || dead.Subject != "effluent/slog" {
+	if dead.Topic != "klaxoffCore.effluent.slog" || dead.Subject != "effluent/slog" {
 		t.Fatalf("effluent notice = %#v", dead)
 	}
 
