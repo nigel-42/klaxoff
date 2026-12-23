@@ -153,7 +153,9 @@ func (a *httpAdapter) Start(ctx context.Context) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		server.SetKeepAlivesEnabled(false)
 		_ = server.Shutdown(shutdownCtx)
+		_ = server.Close()
 		<-errCh
 		a.mu.Lock()
 		a.server = nil
