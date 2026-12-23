@@ -53,6 +53,13 @@ func (h *Handler) buildResolutionNotices(open storage.Case, dueAt time.Time) ([]
 		if !target.ResolutionNotice {
 			continue
 		}
+		dead, err := h.targetIsDead(target.Adapter, target.Target)
+		if err != nil {
+			return nil, nil, err
+		}
+		if dead {
+			continue
+		}
 		muted, err := h.targetMuted(target, dueAt)
 		if err != nil {
 			return nil, nil, err

@@ -27,6 +27,8 @@ func (a *testEffluent) Backoff(attempt int) time.Duration { return time.Minute }
 
 func (a *testEffluent) GiveUpAfter() time.Duration { return time.Hour }
 
+func (a *testEffluent) DeadAfterConsecutiveFailures() int { return 100 }
+
 func (a *testEffluent) Send(ctx context.Context, delivery effluent.Delivery) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()

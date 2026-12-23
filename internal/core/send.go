@@ -27,6 +27,17 @@ func (h *Handler) sendLiveScheduledMessage(ctx context.Context, msg storage.Sche
 }
 
 func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry, now time.Time, reattempt bool) error {
+	dead, err := h.targetIsDead(entry.Adapter, entry.Target)
+	if err != nil {
+		return err
+	}
+	if dead {
+		if err := h.Store.AcknowledgeReceipt(entry.ID); err != nil {
+			return Temporary(err)
+		}
+		return nil
+	}
+
 	adapter := h.effluentAdapter(entry.Adapter)
 	if adapter == nil {
 		h.log().Error("effluent adapter is not available", "adapter", entry.Adapter, "target", entry.Target, "outbox", entry.ID)
@@ -52,7 +63,7 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 		}
 	}
 
-	err := adapter.Send(ctx, effluent.Delivery{
+	err = adapter.Send(ctx, effluent.Delivery{
 		OutboxID:         entry.ID,
 		Adapter:          entry.Adapter,
 		Target:           entry.Target,
@@ -65,8 +76,19 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 		if logErr := h.writeOutputLog(entry, now, "failed", ""); logErr != nil {
 			return logErr
 		}
+		if failErr := h.noteSendFailure(ctx, entry.Adapter, entry.Target, now); failErr != nil {
+			return failErr
+		}
+		dead, deadErr := h.targetIsDead(entry.Adapter, entry.Target)
+		if deadErr != nil {
+			return deadErr
+		}
+		if dead {
+			return nil
+		}
 		return h.scheduleRetryOrGiveUp(ctx, entry, now, adapter)
 	}
+	h.noteSendSuccess(entry.Adapter, entry.Target)
 	if logErr := h.writeOutputLog(entry, now, "sent", ""); logErr != nil {
 		return logErr
 	}

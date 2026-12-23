@@ -67,6 +67,14 @@ func (s *Store) ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, err
 	return scanScheduledMessages(rows)
 }
 
+// RemoveScheduledMessage deletes one scheduled message.
+func (s *Store) RemoveScheduledMessage(id int64) error {
+	if _, err := s.db.Exec(`DELETE FROM scheduled_messages WHERE id = ?`, id); err != nil {
+		return fmt.Errorf("remove scheduled message: %w", err)
+	}
+	return nil
+}
+
 // ScheduledMessageLive reports whether a scheduled message is still in the table.
 func (s *Store) ScheduledMessageLive(id int64) (bool, error) {
 	var found int
@@ -108,6 +116,14 @@ func (s *Store) ListScheduledMessagesForTarget(adapter, target string) ([]Schedu
 	}
 	defer rows.Close()
 	return scanScheduledMessages(rows)
+}
+
+// RemoveScheduledMessagesForTarget deletes scheduled messages for one adapter target.
+func (s *Store) RemoveScheduledMessagesForTarget(adapter, target string) error {
+	if _, err := s.db.Exec(`DELETE FROM scheduled_messages WHERE adapter = ? AND target = ?`, adapter, target); err != nil {
+		return fmt.Errorf("remove scheduled messages for target: %w", err)
+	}
+	return nil
 }
 
 // RemoveScheduledMessagesForCase deletes scheduled messages that belong to a case.
@@ -245,6 +261,14 @@ func (s *Store) UpdateOutboxNextAttempt(outboxID int64, nextAttemptAt time.Time)
 		return fmt.Errorf("update outbox next attempt: %w", err)
 	}
 	return requireAffectedOp(res, "update outbox next attempt", "outbox entry", outboxID)
+}
+
+// RemoveOutboxEntriesForTarget deletes outbox entries for one adapter target.
+func (s *Store) RemoveOutboxEntriesForTarget(adapter, target string) error {
+	if _, err := s.db.Exec(`DELETE FROM outbox WHERE adapter = ? AND target = ?`, adapter, target); err != nil {
+		return fmt.Errorf("remove outbox entries for target: %w", err)
+	}
+	return nil
 }
 
 // RemoveOutboxEntriesForCase deletes outbox entries that belong to a case.

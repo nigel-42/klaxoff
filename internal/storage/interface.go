@@ -27,13 +27,16 @@ type Storage interface {
 	ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, error)
 	ListScheduledMessagesForTarget(adapter, target string) ([]ScheduledMessage, error)
 	ScheduledMessageLive(id int64) (bool, error)
+	RemoveScheduledMessage(id int64) error
 	RemoveScheduledMessagesForCase(caseID int64) error
+	RemoveScheduledMessagesForTarget(adapter, target string) error
 	RecordNextScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
 
 	MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt time.Time) (*OutboxEntry, error)
 	AcknowledgeReceipt(outboxID int64) error
 	UpdateOutboxNextAttempt(outboxID int64, nextAttemptAt time.Time) error
 	RemoveOutboxEntriesForCase(caseID int64) error
+	RemoveOutboxEntriesForTarget(adapter, target string) error
 	ListDueOutboxEntries(now time.Time) ([]OutboxEntry, error)
 	ListOutboxEntries() ([]OutboxEntry, error)
 	GetOutboxEntry(id int64) (*OutboxEntry, error)
@@ -75,6 +78,7 @@ type Storage interface {
 	ListHeldMessagesForTarget(adapter, target string) ([]HeldMessage, error)
 	RemoveHeldMessage(id int64) error
 	RemoveHeldMessagesForCase(caseID int64) error
+	RemoveHeldMessagesForTarget(adapter, target string) error
 
 	GetInfluentAdapterConfig(name string) (*AdapterConfig, error)
 	SaveInfluentAdapterConfig(cfg AdapterConfig) error

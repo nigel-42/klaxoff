@@ -133,6 +133,13 @@ func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.Routing
 	}
 	payload := payloadForCase(open, pending)
 	for _, target := range levelTargets(rule, open.EscalationLevel) {
+		dead, err := h.targetIsDead(target.Adapter, target.Target)
+		if err != nil {
+			return err
+		}
+		if dead {
+			continue
+		}
 		key := target.Adapter + "/" + target.Target
 		if _, ok := have[key]; ok {
 			continue

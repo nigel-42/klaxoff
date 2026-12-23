@@ -94,6 +94,13 @@ func (h *Handler) rebuildCaseForConfig(open storage.Case, rule storage.RoutingRu
 	payload := payloadForCase(open, pending)
 	level := levelByNumber(rule, place.Level)
 	for _, target := range level.Targets {
+		dead, err := h.targetIsDead(target.Adapter, target.Target)
+		if err != nil {
+			return err
+		}
+		if dead {
+			continue
+		}
 		muted, err := h.targetMuted(target, now)
 		if err != nil {
 			return err

@@ -66,6 +66,14 @@ func (s *Store) RemoveHeldMessage(id int64) error {
 	return requireAffectedOp(res, "remove held message", "held message", id)
 }
 
+// RemoveHeldMessagesForTarget deletes held messages for one adapter target.
+func (s *Store) RemoveHeldMessagesForTarget(adapter, target string) error {
+	if _, err := s.db.Exec(`DELETE FROM held_messages WHERE adapter = ? AND target = ?`, adapter, target); err != nil {
+		return fmt.Errorf("remove held messages for target: %w", err)
+	}
+	return nil
+}
+
 // RemoveHeldMessagesForCase deletes held messages that belong to a case,
 // except held resolution notices, which lose the case link instead.
 func (s *Store) RemoveHeldMessagesForCase(caseID int64) error {

@@ -26,6 +26,16 @@ func (h *Handler) ProcessDueScheduledMessages(ctx context.Context, now time.Time
 		if !live {
 			continue
 		}
+		dead, err := h.targetIsDead(msg.Adapter, msg.Target)
+		if err != nil {
+			return err
+		}
+		if dead {
+			if err := h.Store.RemoveScheduledMessage(msg.ID); err != nil {
+				return Temporary(err)
+			}
+			continue
+		}
 		if err := h.dispatchLiveScheduledMessage(ctx, msg, now); err != nil {
 			return err
 		}

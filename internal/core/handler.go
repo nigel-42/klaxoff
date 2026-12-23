@@ -16,6 +16,7 @@ const (
 	internalTopicPrefix = "klaxoffCore."
 	missingTopic        = "klaxoffCore.missingTopic"
 	missingTarget       = "klaxoffCore.missingTarget"
+	targetUnreachable   = "klaxoffCore.targetUnreachable"
 )
 
 // Handler is the core sink for notify and resolve notices.
@@ -29,6 +30,9 @@ type Handler struct {
 	wakeCh chan struct{}
 
 	sendScheduled func(ctx context.Context, msg storage.ScheduledMessage, now time.Time) error
+
+	failMu         sync.Mutex
+	targetFailures map[string]int
 }
 
 type pendingReport struct {
@@ -233,6 +237,13 @@ func (h *Handler) scheduleLevel(write *storage.IncomingNoticeWrite, rule storage
 	targets := level.Targets
 	var reports []pendingReport
 	for _, target := range targets {
+		dead, err := h.targetIsDead(target.Adapter, target.Target)
+		if err != nil {
+			return nil, err
+		}
+		if dead {
+			continue
+		}
 		published, err := h.Store.GetTarget(target.Adapter, target.Target)
 		if err != nil {
 			return nil, Temporary(err)

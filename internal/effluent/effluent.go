@@ -38,4 +38,5 @@ type Adapter interface {
 	SupportsDeliveryReceipts() bool
 	Backoff(attempt int) time.Duration
 	GiveUpAfter() time.Duration
+	DeadAfterConsecutiveFailures() int
 }

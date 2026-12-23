@@ -132,3 +132,4 @@ type giveUpEffluent struct {
 
 func (a *giveUpEffluent) Backoff(attempt int) time.Duration { return time.Millisecond }
 func (a *giveUpEffluent) GiveUpAfter() time.Duration        { return time.Millisecond }
+func (a *giveUpEffluent) DeadAfterConsecutiveFailures() int { return 100 }
