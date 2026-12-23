@@ -14,10 +14,6 @@ type Handler struct {
 	Now   func() time.Time
 }
 
-type oneTimeSetting struct {
-	OneTime bool `json:"one_time"`
-}
-
 // Submit saves the notice durably, then returns. A nil error means the
 // adapter may acknowledge.
 func (h *Handler) Submit(ctx context.Context, notice Notice) error {
@@ -77,10 +73,10 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 		if oneTime {
 			id := open.ID
 			write.CloseCase = &id
-			write.Scheduled = &storage.ScheduledMessage{
+			write.Scheduled = []storage.ScheduledMessage{{
 				DueAt:   notice.ReceivedAt,
 				Payload: string(payload),
-			}
+			}}
 			notices, err := h.resolutionNotices(*open, notice.ReceivedAt)
 			if err != nil {
 				return err
@@ -101,11 +97,11 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 			write.UpdateCase = &updated
 			id := open.ID
 			write.ClearScheduledForCase = &id
-			write.Scheduled = &storage.ScheduledMessage{
+			write.Scheduled = []storage.ScheduledMessage{{
 				CaseID:  &id,
 				DueAt:   notice.ReceivedAt,
 				Payload: string(payload),
-			}
+			}}
 		}
 		return nil
 	}
@@ -119,7 +115,7 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 		DueAt:   notice.ReceivedAt,
 		Payload: string(payload),
 	}
-	write.Scheduled = &due
+	write.Scheduled = []storage.ScheduledMessage{due}
 
 	if oneTime {
 		return nil
@@ -132,6 +128,7 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 	opened := &storage.Case{
 		Source:    notice.Source,
 		Subject:   notice.Subject,
+		Topic:     notice.Topic,
 		Severity:  notice.Severity,
 		StartedAt: notice.ReceivedAt,
 	}
@@ -158,25 +155,17 @@ func (h *Handler) planResolve(write *storage.IncomingNoticeWrite, notice Notice)
 	return nil
 }
 
-// isOneTime reads only the one-time setting for a routing rule. Unconfigured
-// topic/severity combinations are cases. The full topic format is #11.
+// isOneTime reads the one-time flag from the relational routing rule.
+// Unconfigured topic/severity combinations stay cases until 12.2.
 func (h *Handler) isOneTime(topic, severity string) (bool, error) {
-	cfg, err := h.Store.GetTopicConfig(topic)
+	rule, err := h.Store.GetRoutingRule(topic, severity)
 	if err != nil {
 		return false, Temporary(err)
 	}
-	if cfg == nil {
+	if rule == nil {
 		return false, nil
 	}
-	raw, ok := cfg.Escalations[severity]
-	if !ok || raw == "" {
-		return false, nil
-	}
-	var setting oneTimeSetting
-	if err := json.Unmarshal([]byte(raw), &setting); err != nil {
-		return false, nil
-	}
-	return setting.OneTime, nil
+	return rule.OneTime, nil
 }
 
 // continuesPastSeverityExit reports whether an open-case notify should keep

@@ -12,9 +12,9 @@ func (s *Store) AddScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, er
 		return nil, fmt.Errorf("add scheduled message: due time is required")
 	}
 	res, err := s.db.Exec(`
-		INSERT INTO scheduled_messages (case_id, due_at, payload, resolution_notice)
-		VALUES (?, ?, ?, ?)
-	`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload, boolToInt(msg.ResolutionNotice))
+		INSERT INTO scheduled_messages (case_id, due_at, payload, resolution_notice, adapter, target)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload, boolToInt(msg.ResolutionNotice), msg.Adapter, msg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("add scheduled message: %w", err)
 	}
@@ -34,7 +34,7 @@ func (s *Store) RecordNextScheduledMessage(msg ScheduledMessage) (*ScheduledMess
 // ListDueScheduledMessages returns scheduled messages whose due time is at or before now.
 func (s *Store) ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, error) {
 	rows, err := s.db.Query(`
-		SELECT id, case_id, due_at, payload, resolution_notice
+		SELECT id, case_id, due_at, payload, resolution_notice, adapter, target
 		FROM scheduled_messages
 		WHERE due_at <= ?
 		ORDER BY due_at, id
@@ -57,6 +57,21 @@ func (s *Store) ScheduledMessageLive(id int64) (bool, error) {
 		return false, fmt.Errorf("check scheduled message: %w", err)
 	}
 	return true, nil
+}
+
+// ListScheduledMessagesForCase returns pending scheduled messages for a case.
+func (s *Store) ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, error) {
+	rows, err := s.db.Query(`
+		SELECT id, case_id, due_at, payload, resolution_notice, adapter, target
+		FROM scheduled_messages
+		WHERE case_id = ?
+		ORDER BY due_at, id
+	`, caseID)
+	if err != nil {
+		return nil, fmt.Errorf("list scheduled messages for case: %w", err)
+	}
+	defer rows.Close()
+	return scanScheduledMessages(rows)
 }
 
 // RemoveScheduledMessagesForCase deletes scheduled messages that belong to a case.
@@ -86,8 +101,8 @@ func (s *Store) MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt ti
 	var dueAt string
 	var resolutionNotice int
 	err = tx.QueryRow(`
-		SELECT id, case_id, due_at, payload, resolution_notice FROM scheduled_messages WHERE id = ?
-	`, scheduledID).Scan(&msg.ID, &caseID, &dueAt, &msg.Payload, &resolutionNotice)
+		SELECT id, case_id, due_at, payload, resolution_notice, adapter, target FROM scheduled_messages WHERE id = ?
+	`, scheduledID).Scan(&msg.ID, &caseID, &dueAt, &msg.Payload, &resolutionNotice, &msg.Adapter, &msg.Target)
 	if err == sql.ErrNoRows {
 		return nil, fmt.Errorf("move scheduled message to outbox: scheduled message %d not found", scheduledID)
 	}
@@ -101,9 +116,9 @@ func (s *Store) MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt ti
 	msg.ResolutionNotice = resolutionNotice != 0
 
 	res, err := tx.Exec(`
-		INSERT INTO outbox (case_id, next_attempt_at, payload, resolution_notice)
-		VALUES (?, ?, ?, ?)
-	`, nullableID(msg.CaseID), formatTime(nextAttemptAt), msg.Payload, boolToInt(msg.ResolutionNotice))
+		INSERT INTO outbox (case_id, next_attempt_at, payload, resolution_notice, adapter, target)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, nullableID(msg.CaseID), formatTime(nextAttemptAt), msg.Payload, boolToInt(msg.ResolutionNotice), msg.Adapter, msg.Target)
 	if err != nil {
 		return nil, fmt.Errorf("move scheduled message to outbox: %w", err)
 	}
@@ -127,6 +142,8 @@ func (s *Store) MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt ti
 		NextAttemptAt:    nextAttemptAt.UTC(),
 		Payload:          msg.Payload,
 		ResolutionNotice: msg.ResolutionNotice,
+		Adapter:          msg.Adapter,
+		Target:           msg.Target,
 	}, nil
 }
 
@@ -159,7 +176,7 @@ func (s *Store) RemoveOutboxEntriesForCase(caseID int64) error {
 // ListDueOutboxEntries returns outbox entries whose next attempt time is at or before now.
 func (s *Store) ListDueOutboxEntries(now time.Time) ([]OutboxEntry, error) {
 	rows, err := s.db.Query(`
-		SELECT id, case_id, next_attempt_at, payload, resolution_notice
+		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target
 		FROM outbox
 		WHERE next_attempt_at <= ?
 		ORDER BY next_attempt_at, id
@@ -209,7 +226,7 @@ func scanScheduled(row caseScanner) (*ScheduledMessage, error) {
 	var caseID sql.NullInt64
 	var dueAt string
 	var resolutionNotice int
-	if err := row.Scan(&msg.ID, &caseID, &dueAt, &msg.Payload, &resolutionNotice); err != nil {
+	if err := row.Scan(&msg.ID, &caseID, &dueAt, &msg.Payload, &resolutionNotice, &msg.Adapter, &msg.Target); err != nil {
 		return nil, err
 	}
 	msg.ResolutionNotice = resolutionNotice != 0
@@ -230,7 +247,7 @@ func scanOutbox(row caseScanner) (*OutboxEntry, error) {
 	var caseID sql.NullInt64
 	var next string
 	var resolutionNotice int
-	if err := row.Scan(&entry.ID, &caseID, &next, &entry.Payload, &resolutionNotice); err != nil {
+	if err := row.Scan(&entry.ID, &caseID, &next, &entry.Payload, &resolutionNotice, &entry.Adapter, &entry.Target); err != nil {
 		return nil, err
 	}
 	entry.ResolutionNotice = resolutionNotice != 0

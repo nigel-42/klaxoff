@@ -60,6 +60,52 @@ type Config struct {
 	// InfluentSetup holds opaque runtime adapter setup keyed by plugin name.
 	// Values seed an empty SQLite row on first launch.
 	InfluentSetup map[string]json.RawMessage `yaml:"-"`
+
+	// SetupTopics seeds topic configuration for topics that are not already stored.
+	SetupTopics map[string]TopicSeed `yaml:"setup_topics"`
+}
+
+// TopicSeed is launch-config topic configuration used only to fill a topic
+// that is not already stored.
+type TopicSeed struct {
+	Routes []RouteSeed `yaml:"routes"`
+}
+
+// RouteSeed is one topic and severity routing definition in launch config.
+type RouteSeed struct {
+	Severity string      `yaml:"severity"`
+	OneTime  bool        `yaml:"one_time"`
+	Levels   []LevelSeed `yaml:"levels"`
+}
+
+// LevelSeed is one escalation level in launch config.
+type LevelSeed struct {
+	Level           int          `yaml:"level"`
+	DurationSeconds *int         `yaml:"duration_seconds"`
+	SkipCrossTopic  bool         `yaml:"skip_cross_topic"`
+	Targets         []TargetSeed `yaml:"targets"`
+}
+
+// TargetSeed is one level target in launch config.
+type TargetSeed struct {
+	Adapter                    string     `yaml:"adapter"`
+	Target                     string     `yaml:"target"`
+	RepeatSeconds              *int       `yaml:"repeat_seconds"`
+	AckTimeoutSeconds          int        `yaml:"ack_timeout_seconds"`
+	ResolutionNotice           bool       `yaml:"resolution_notice"`
+	ConsolidationQuantity      *int       `yaml:"consolidation_quantity"`
+	ConsolidationPeriodSeconds *int       `yaml:"consolidation_period_seconds"`
+	Mutes                      []MuteSeed `yaml:"mutes"`
+}
+
+// MuteSeed is one mute range rule in launch config.
+type MuteSeed struct {
+	Days      []string `yaml:"days"`
+	StartTime string   `yaml:"start"`
+	EndTime   string   `yaml:"end"`
+	Date      string   `yaml:"date"`
+	FromAt    string   `yaml:"from"`
+	UntilAt   string   `yaml:"until"`
 }
 
 type parsedFlags struct {

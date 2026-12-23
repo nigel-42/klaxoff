@@ -65,6 +65,11 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 		logger.Error("storage setup failed", "err", err)
 		return 1
 	}
+	if err := store.SeedTopicsIfMissing(topicSeedsFromConfig(cfg)); err != nil {
+		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
+		logger.Error("topic seed failed", "err", err)
+		return 1
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

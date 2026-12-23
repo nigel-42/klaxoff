@@ -173,10 +173,12 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	defer store.Close()
 
 	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "wife.chores",
-		Configuration: "{}",
-		Escalations:   map[string]string{"info": `{"one_time":true}`},
-		AckLimits:     "{}",
+		Topic: "wife.chores",
+		Routes: []storage.RoutingRule{{
+			Severity: "info",
+			OneTime:  true,
+			Levels:   []storage.EscalationLevel{{Level: 0}},
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}

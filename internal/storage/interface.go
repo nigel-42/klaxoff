@@ -17,9 +17,11 @@ type Storage interface {
 	UpdateEscalationState(id int64, state EscalationState) error
 	RemoveCase(id int64) error
 	ListOpenCases() ([]Case, error)
+	ListOpenCasesForTopic(topic string) ([]Case, error)
 
 	AddScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
 	ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, error)
+	ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, error)
 	ScheduledMessageLive(id int64) (bool, error)
 	RemoveScheduledMessagesForCase(caseID int64) error
 	RecordNextScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
@@ -35,24 +37,33 @@ type Storage interface {
 	ListTopics() ([]string, error)
 	AddTopic(cfg TopicConfig) error
 	DeleteTopic(topic string) error
-	EditTopicEscalation(topic, severity, definition string) error
-	EditTopicAckLimits(topic, ackLimits string) error
+	TopicStored(topic string) (bool, error)
+	SeedTopicsIfMissing(topics []TopicConfig) error
+	GetRoutingRule(topic, severity string) (*RoutingRule, error)
 
-	ListMuteSchedules() ([]MuteSchedule, error)
-	SaveMuteSchedule(schedule MuteSchedule) error
-	AddMuteSchedule(schedule MuteSchedule) (*MuteSchedule, error)
-	DeleteMuteSchedule(id int64) error
+	ListMuteRules(topic, severity string, level int, adapter, target string) ([]MuteRule, error)
 
 	ListRoutingRules() ([]RoutingRule, error)
 	SaveRoutingRules(rules []RoutingRule) error
 	AddRoutingRule(rule RoutingRule) (*RoutingRule, error)
-	DeleteRoutingRule(id int64) error
+	DeleteRoutingRule(topic, severity string) error
 
-	GetTarget(id int64) (*Target, error)
+	GetTarget(adapter, name string) (*Target, error)
 	ListTargets() ([]Target, error)
 	SaveTarget(target Target) error
 	CreateTarget(target Target) (*Target, error)
-	DeleteTarget(id int64) error
+	DeleteTarget(adapter, name string) error
+
+	GetCaseAck(caseID int64, adapter, target string) (*CaseAck, error)
+	SaveCaseAck(ack CaseAck) error
+	ListCaseAcks(caseID int64) ([]CaseAck, error)
+	DeleteCaseAcksForCase(caseID int64) error
+
+	AddHeldMessage(msg HeldMessage) (*HeldMessage, error)
+	ListHeldMessages() ([]HeldMessage, error)
+	ListHeldMessagesForTarget(adapter, target string) ([]HeldMessage, error)
+	RemoveHeldMessage(id int64) error
+	RemoveHeldMessagesForCase(caseID int64) error
 
 	GetInfluentAdapterConfig(name string) (*AdapterConfig, error)
 	SaveInfluentAdapterConfig(cfg AdapterConfig) error
@@ -83,6 +94,7 @@ type Case struct {
 	ID               int64
 	Source           string
 	Subject          string
+	Topic            string
 	Severity         string
 	EscalationLevel  int
 	NextEscalationAt time.Time
@@ -103,6 +115,8 @@ type ScheduledMessage struct {
 	DueAt            time.Time
 	Payload          string
 	ResolutionNotice bool
+	Adapter          string
+	Target           string
 }
 
 // OutboxEntry is a send whose delivery receipt has not been confirmed.
@@ -112,36 +126,81 @@ type OutboxEntry struct {
 	NextAttemptAt    time.Time
 	Payload          string
 	ResolutionNotice bool
+	Adapter          string
+	Target           string
 }
 
 // TopicConfig is the full stored definition for one dotted topic name.
-// Escalations are keyed by severity. The nested JSON shapes stay open until
-// the full schema is designed.
 type TopicConfig struct {
-	Topic         string
-	Configuration string
-	Escalations   map[string]string
-	AckLimits     string
+	Topic  string
+	Routes []RoutingRule
 }
 
-// MuteSchedule is a mute for one topic and target.
-type MuteSchedule struct {
-	ID       int64
-	Topic    string
-	Target   string
-	Schedule string
-}
-
-// RoutingRule is one stored routing rule.
+// RoutingRule is one topic and severity routing definition.
 type RoutingRule struct {
-	ID   int64
-	Rule string
+	Topic    string
+	Severity string
+	OneTime  bool
+	Levels   []EscalationLevel
 }
 
-// Target is one recipient and channel target.
+// EscalationLevel is one level of a topic and severity schedule.
+type EscalationLevel struct {
+	Level           int
+	DurationSeconds *int
+	SkipCrossTopic  bool
+	Targets         []LevelTarget
+}
+
+// LevelTarget is one effluent target on one escalation level.
+type LevelTarget struct {
+	Adapter                    string
+	Target                     string
+	RepeatSeconds              *int
+	AckTimeoutSeconds          int
+	ResolutionNotice           bool
+	ConsolidationQuantity      *int
+	ConsolidationPeriodSeconds *int
+	Mutes                      []MuteRule
+}
+
+// MuteRule is one range mute for a target on a level. Rules are stored in
+// position order.
+type MuteRule struct {
+	Position  int
+	Days      []string
+	StartTime string
+	EndTime   string
+	Date      string
+	FromAt    string
+	UntilAt   string
+}
+
+// Target is one published effluent target, keyed by adapter and name.
 type Target struct {
-	ID         int64
-	Definition string
+	Adapter                    string
+	Name                       string
+	ConsolidationQuantity      *int
+	ConsolidationPeriodSeconds *int
+}
+
+// CaseAck is a live ack for one case and target.
+type CaseAck struct {
+	CaseID  int64
+	Adapter string
+	Target  string
+	AckedAt time.Time
+}
+
+// HeldMessage is a consolidation hold until the digest window ends.
+type HeldMessage struct {
+	ID               int64
+	CaseID           *int64
+	Adapter          string
+	Target           string
+	Payload          string
+	WindowEndsAt     time.Time
+	ResolutionNotice bool
 }
 
 // AdapterConfig is a plugin settings blob and its version. Storage saves the
@@ -191,8 +250,9 @@ type IncomingNoticeWrite struct {
 	UpdateCase            *Case
 	CloseCase             *int64
 	ClearScheduledForCase *int64
-	Scheduled             *ScheduledMessage
+	Scheduled             []ScheduledMessage
 	ResolutionNotices     []ScheduledMessage
+	Held                  []HeldMessage
 }
 
 // OutputLogEntry is one delivery record.

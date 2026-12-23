@@ -50,16 +50,14 @@ func TestNewNotifyOpensCaseAndQueuesSend(t *testing.T) {
 
 func TestUnflaggedLowerOrEqualRepeatStopsAfterInputLog(t *testing.T) {
 	h, store := newTestHandler(t)
-	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "infra.storage",
-		Configuration: "{}",
-		Escalations: map[string]string{
-			"info": `{"one_time":true}`,
-		},
-		AckLimits: "{}",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "info",
+		OneTime:  true,
+		Levels:   []storage.EscalationLevel{{Level: 0}},
+	}, storage.RoutingRule{
+		Severity: "warning",
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{repeatTarget()}}},
+	})
 
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
@@ -210,17 +208,20 @@ func TestOpenCaseWithoutScheduleStaysOnLevelZero(t *testing.T) {
 
 func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
 	h, store := newTestHandler(t)
-	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "infra.storage",
-		Configuration: "{}",
-		Escalations: map[string]string{
-			"warning":  `{"levels":[{"after":"10m"},{"after":"20m"}]}`,
-			"critical": `{"levels":[{"after":"5m"},{"after":"15m"}]}`,
+	d10, d20, d5, d15 := 600, 1200, 300, 900
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "warning",
+		Levels: []storage.EscalationLevel{
+			{Level: 0, DurationSeconds: &d10, Targets: []storage.LevelTarget{repeatTarget()}},
+			{Level: 1, DurationSeconds: &d20, Targets: []storage.LevelTarget{repeatTarget()}},
 		},
-		AckLimits: "{}",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}, storage.RoutingRule{
+		Severity: "critical",
+		Levels: []storage.EscalationLevel{
+			{Level: 0, DurationSeconds: &d5, Targets: []storage.LevelTarget{repeatTarget()}},
+			{Level: 1, DurationSeconds: &d15, Targets: []storage.LevelTarget{repeatTarget()}},
+		},
+	})
 
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
@@ -318,17 +319,14 @@ func TestDeadAdapterCriticalRaisesOpenWarningCase(t *testing.T) {
 
 func TestOneTimeNoticeQueuesSendAndWritesNoCase(t *testing.T) {
 	h, store := newTestHandler(t)
-	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "wife.chores",
-		Configuration: "{}",
-		Escalations: map[string]string{
-			"info":     `{"one_time":true}`,
-			"critical": `{"one_time":false}`,
-		},
-		AckLimits: "{}",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	addTopicRoutes(t, store, "wife.chores", storage.RoutingRule{
+		Severity: "info",
+		OneTime:  true,
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops"}}}},
+	}, storage.RoutingRule{
+		Severity: "critical",
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{repeatTarget()}}},
+	})
 
 	info := testNotify("n-info", "info")
 	info.Topic = "wife.chores"
@@ -368,18 +366,18 @@ func TestOneTimeNoticeQueuesSendAndWritesNoCase(t *testing.T) {
 
 func TestOneTimeRouteClosesOpenCaseAfterEarlyExit(t *testing.T) {
 	h, store := newTestHandler(t)
-	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "infra.storage",
-		Configuration: "{}",
-		Escalations: map[string]string{
-			"info":     `{"one_time":true}`,
-			"warning":  `{"one_time":false}`,
-			"critical": `{"one_time":true}`,
-		},
-		AckLimits: "{}",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "info",
+		OneTime:  true,
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops"}}}},
+	}, storage.RoutingRule{
+		Severity: "warning",
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{repeatTarget()}}},
+	}, storage.RoutingRule{
+		Severity: "critical",
+		OneTime:  true,
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops"}}}},
+	})
 
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
@@ -457,16 +455,11 @@ func TestFlaggedEqualOneTimeRouteClosesOpenCase(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "infra.storage",
-		Configuration: "{}",
-		Escalations: map[string]string{
-			"warning": `{"one_time":true}`,
-		},
-		AckLimits: "{}",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "warning",
+		OneTime:  true,
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops"}}}},
+	})
 
 	flagged := testNotify("n-2", "warning")
 	flagged.SeverityDecrease = true
@@ -497,14 +490,11 @@ func TestUnconfiguredTopicSeverityIsTreatedAsCase(t *testing.T) {
 		t.Fatal("unconfigured topic/severity should open a case")
 	}
 
-	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "partial.topic",
-		Configuration: "{}",
-		Escalations:   map[string]string{"info": `{"one_time":true}`},
-		AckLimits:     "{}",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	addTopicRoutes(t, store, "partial.topic", storage.RoutingRule{
+		Severity: "info",
+		OneTime:  true,
+		Levels:   []storage.EscalationLevel{{Level: 0}},
+	})
 	other := testNotify("n-2", "warning")
 	other.Topic = "partial.topic"
 	other.Subject = "other"
@@ -573,13 +563,15 @@ func TestResolveClosesCaseAndClearsPending(t *testing.T) {
 
 func TestResolveQueuesResolutionNoticeForOptedInTargets(t *testing.T) {
 	h, store := newTestHandler(t)
-	opted, err := store.CreateTarget(storage.Target{Definition: `{"channel":"slog","recipient":"ops","resolution_notice":true}`})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.CreateTarget(storage.Target{Definition: `{"channel":"slog","recipient":"dev"}`}); err != nil {
-		t.Fatal(err)
-	}
+	opted := repeatTarget()
+	opted.ResolutionNotice = true
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "critical",
+		Levels: []storage.EscalationLevel{{
+			Level:   0,
+			Targets: []storage.LevelTarget{opted, repeatTargetNamed("dev")},
+		}},
+	})
 
 	notice := testNotify("n-1", "critical")
 	if err := h.Submit(context.Background(), notice); err != nil {
@@ -602,27 +594,26 @@ func TestResolveQueuesResolutionNoticeForOptedInTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(due) != 1 || !due[0].ResolutionNotice || due[0].CaseID != nil {
-		t.Fatalf("resolution notices = %#v, want one held flag for target %d", due, opted.ID)
+		t.Fatalf("resolution notices = %#v, want one held flag for target %s/%s", due, opted.Adapter, opted.Target)
 	}
 }
 
 func TestOneTimeCloseQueuesResolutionNotice(t *testing.T) {
 	h, store := newTestHandler(t)
-	if _, err := store.CreateTarget(storage.Target{Definition: `{"resolution_notice":true}`}); err != nil {
-		t.Fatal(err)
-	}
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddTopic(storage.TopicConfig{
-		Topic:         "infra.storage",
-		Configuration: "{}",
-		Escalations:   map[string]string{"critical": `{"one_time":true}`},
-		AckLimits:     "{}",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	opted := repeatTarget()
+	opted.ResolutionNotice = true
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "warning",
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{opted}}},
+	}, storage.RoutingRule{
+		Severity: "critical",
+		OneTime:  true,
+		Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops"}}}},
+	})
 
 	closeNotice := testNotify("n-2", "critical")
 	if err := h.Submit(context.Background(), closeNotice); err != nil {
@@ -745,6 +736,22 @@ func newTestHandler(t *testing.T) (*Handler, *storage.Store) {
 	t.Cleanup(func() { _ = store.Close() })
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	return &Handler{Store: store, Now: func() time.Time { return now }}, store
+}
+
+func addTopicRoutes(t *testing.T, store *storage.Store, topic string, rules ...storage.RoutingRule) {
+	t.Helper()
+	if err := store.AddTopic(storage.TopicConfig{Topic: topic, Routes: rules}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func repeatTarget() storage.LevelTarget {
+	return repeatTargetNamed("ops")
+}
+
+func repeatTargetNamed(name string) storage.LevelTarget {
+	n := 60
+	return storage.LevelTarget{Adapter: "slog", Target: name, RepeatSeconds: &n}
 }
 
 func testNotify(id, severity string) Notice {

@@ -6,10 +6,10 @@ import (
 	"strings"
 )
 
-// CurrentSchemaVersion is the first current schema for this project.
-// Versions 1-6 from storage subtasks 4.1-4.6 were unreleased development
-// history. Nothing is deployed, so the consolidated current schema starts at 1.
-const CurrentSchemaVersion = 1
+// CurrentSchemaVersion is the relational topic-configuration schema.
+// Version 1 was the first consolidated schema. Version 2 replaces the JSON
+// topic_configuration and mute_schedules tables with relational rows.
+const CurrentSchemaVersion = 2
 
 type tableSchema struct {
 	name    string
@@ -20,26 +20,38 @@ type tableSchema struct {
 var currentSchema = []tableSchema{
 	{name: "schema_version", columns: []string{"id", "version"}},
 	{name: "cases", columns: []string{
-		"id", "source", "subject", "severity",
+		"id", "source", "subject", "topic", "severity",
 		"escalation_level", "next_escalation_at", "started_at",
 	}},
 	{name: "scheduled_messages", columns: []string{
-		"id", "case_id", "due_at", "payload", "resolution_notice",
+		"id", "case_id", "due_at", "payload", "resolution_notice", "adapter", "target",
 	}},
 	{name: "outbox", columns: []string{
-		"id", "case_id", "next_attempt_at", "payload", "resolution_notice",
-	}},
-	{name: "topic_configuration", columns: []string{
-		"topic", "configuration", "escalations", "ack_limits",
-	}},
-	{name: "mute_schedules", columns: []string{
-		"id", "topic", "target", "schedule",
+		"id", "case_id", "next_attempt_at", "payload", "resolution_notice", "adapter", "target",
 	}},
 	{name: "routing_rules", columns: []string{
-		"id", "rule",
+		"topic", "severity", "one_time",
+	}},
+	{name: "escalation_levels", columns: []string{
+		"topic", "severity", "level", "duration_seconds", "skip_cross_topic",
+	}},
+	{name: "level_targets", columns: []string{
+		"topic", "severity", "level", "adapter", "target",
+		"repeat_seconds", "ack_timeout_seconds", "resolution_notice",
+		"consolidation_quantity", "consolidation_period_seconds",
+	}},
+	{name: "mute_rules", columns: []string{
+		"topic", "severity", "level", "adapter", "target", "position",
+		"days", "start_time", "end_time", "date", "from_at", "until_at",
 	}},
 	{name: "targets", columns: []string{
-		"id", "definition",
+		"adapter", "name", "consolidation_quantity", "consolidation_period_seconds",
+	}},
+	{name: "case_acks", columns: []string{
+		"case_id", "adapter", "target", "acked_at",
+	}},
+	{name: "held_messages", columns: []string{
+		"id", "case_id", "adapter", "target", "payload", "window_ends_at", "resolution_notice",
 	}},
 	{name: "influent_adapter_config", columns: []string{
 		"name", "settings", "blob_version",
