@@ -33,7 +33,7 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 ### Notices and cases
 
 - The required influent adapter message types are `klaxoff.notify` (notice) and `klaxoff.resolve` (resolved). Users will also need a resolved message type and an ack message type. Their architecture is TBD and is covered in #19.
-- Whether a notify is one-time or opens a case is Klaxoff configuration, set per routing rule, not something the influent message distinguishes. A routing rule is a topic + severity combination. An unconfigured topic/severity combination defaults to a case.
+- Whether a notify is one-time or opens a case is Klaxoff configuration, set per routing rule, not something the influent message distinguishes. A routing rule is a topic + severity combination. If a notify's topic and severity has no configuration, log the missing config and write a message to an internal Klaxoff topic, like dead adapters. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic/severity defaults to a case. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - A one-time notice has no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
 - Case is an internal Klaxoff core idea only. A case is the stored item that stays open until the source or a user resolves it, and it handles stateful effluent messaging.
 - An open case is looked up by source and subject. That lookup is kept and is no longer under discussion.
@@ -60,10 +60,10 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 - Each topic and subtopic stores its own full configuration definition.
 - Topics are stored by full dotted name and do not nest in storage.
-- One topic configuration table holds topic configuration, escalation definitions, and ack limits.
+- Topic configuration holds escalation definitions and ack limits. The layout of topic configuration across tables is left open in #11.
 - Escalation definitions are per topic and per severity.
 - Each escalation level of each severity curve stores its own full definition, including targets and notification frequency.
-- Mute schedules stay in their own table, because mute settings are per topic and target.
+- Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level. The layout of mute configuration across tables is left open in #11.
 - Inheritance and overrides are convenience features for other projects that edit configuration for people. Klaxoff reads the full definitions.
 
 ### Other data stored in SQLite
@@ -105,6 +105,7 @@ Obvious from the existing design:
 
 - The cases table holds one open case per source and subject.
 - Lookup of an open case uses source and subject.
+- The topic should be stored on the case so core can find a topic's open cases after a config change. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
 
 The rest of the schema is work in progress.
@@ -138,11 +139,11 @@ One-time notices have no case and no stored state for persistence, escalation, o
 
 Obvious from the existing design:
 
-- One table holds topic configuration, escalation definitions, and ack limits.
 - Each topic and subtopic stores its own full configuration.
 - Topics are stored by full dotted name and do not nest.
 - Escalation definitions are per topic and per severity.
-- Ack limits are part of this table.
+- Ack limits are part of topic configuration.
+- The layout of topic configuration across tables is left open in #11.
 
 The rest of the schema is work in progress.
 
@@ -150,7 +151,8 @@ The rest of the schema is work in progress.
 
 Obvious from the existing design:
 
-- Mute schedules stay in their own table, because mute settings are per topic and target.
+- Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level.
+- The layout of mute configuration across tables is left open in #11.
 
 The rest of the schema is work in progress.
 
@@ -208,7 +210,7 @@ The outbox table is adopted. It is different from scheduled messages.
 
 ### Topic configuration
 
-One table holds topic configuration, escalation definitions, and ack limits. Adding or removing an escalation path is an edit of that topic's configuration.
+Topic configuration holds escalation definitions and ack limits. Adding or removing an escalation path is an edit of that topic's configuration. The layout of topic configuration across tables is left open in #11.
 
 - get the full configuration for a topic
 - save the full configuration for a topic
@@ -261,7 +263,7 @@ Existing methods were reviewed as good.
 
 ### Mute schedules
 
-Mute schedules stay in their own table, because mute settings are per topic and target.
+Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level. The layout of mute configuration across tables is left open in #11.
 
 Existing methods were reviewed as good.
 
@@ -339,4 +341,5 @@ These items are still undecided, or are left for later.
 
 - Architectures for message polling, including timers versus a polling process, will be discussed later. The database queue is decided. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database entry is the source of truth.
 - Full schemas for the tables will be handled later.
+- Layout of topic configuration across tables is left open in #11. Will wants to review all tables after the other format items. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - How later effluent adapter configuration from SQLite, Compose environment variables, a non-core config file, and runtime flags would combine. Deferred to the later effluent discussion.

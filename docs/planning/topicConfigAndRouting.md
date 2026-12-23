@@ -1,0 +1,124 @@
+# Topic configuration and routing
+
+This document records decisions agreed so far for step 6, topic configuration and routing (issue #11). Agreed decisions are listed first. Open questions are listed separately. Nothing here should be read as a decision beyond what has been agreed.
+
+The owner uses **influent** for inputs and **effluent** for outputs. Those terms are used below.
+
+## Agreed decisions
+
+### Scope of this step
+
+Step 6 is planning topic configuration and routing: each topic stores its full config, and each escalation level of each severity curve has a full definition of targets and per-target frequency.
+
+This step records the already-agreed topic, routing-rule, escalation, mute, ack, consolidation, and resolution-notice decisions from [docs/design.md](../design.md), plus the #11 decisions for seeding, encoding, target references, durations, one-time routes, missing topic/severity configuration, mute rule shape, ack timeout, consolidation density, resolution-notice opt-in, time zone, and config changes on open cases.
+
+The layout of topic configuration across tables is left open. Will wants to review all tables after the other format items.
+
+### Seeding and encoding
+
+Topic configuration can be seeded from the launch config. Seeding only fills a topic that is not already stored, the same way `setup_timezone` seeds only an empty database. Later launches do not overwrite a topic already stored.
+
+The launch config file stays YAML. Stored topic configuration is JSON.
+
+### Target references
+
+Level routes refer to effluent targets by a stable name. An effluent adapter publishes named targets. The reference is adapter-qualified, like `smtp/will`, so two adapters can both publish a target with the same name.
+
+An effluent target is still one person on one channel.
+
+### Level duration and repeat interval
+
+A level duration is the number of seconds that the current level's routing rules are used, counted from case open or from when the previous level ended. If the duration is blank, there is no further escalation. Store it as whole seconds.
+
+The repeat interval is the interval at which to notify, in seconds. It is required on schedules. Schedules are for cases that require resolution, which is a system for repeat notification.
+
+Escalation levels remain 0 through 255. A schedule remains the topic + severity routing definition. Klaxoff still computes the current escalation level from the time elapsed since the case opened.
+
+### One-time routes
+
+One-time versus case stays a setting on the routing rule (topic + severity). Incoming notices carry no one-time flag. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
+
+If a case is already open and the matching routing rule is one-time, that open case is closed.
+
+The format of a one-time route is still open. See [Open questions](#open-questions).
+
+### Missing topic/severity configuration
+
+If a notify's topic and severity has no configuration, log the missing config and write a message to an internal Klaxoff topic, like dead adapters. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic/severity defaults to a case.
+
+The internal missing-config notice uses warning severity.
+
+The exact internal topic name, and the related missing-config details that were not separately confirmed, are still open. See [Open questions](#open-questions).
+
+The current code still treats an unconfigured topic/severity combination as a case. Changing that handling belongs to the later implementation of this planning.
+
+### Mutes
+
+Mute rules are range rules, simple enough to enter on a future UI. A mute definition for an effluent target on a schedule and escalation level can contain overlapping rules by day of week, date, or period. Rules are evaluated in order until a match drops the message. If no rule matches, the message is sent.
+
+Example shape:
+
+```json
+{"days": ["sat", "sun"]}
+{"start": "22:00", "end": "07:00"}
+{"date": "12-25"}
+{"from": "2026-12-24T18:00", "until": "2026-12-26T08:00"}
+```
+
+A field left out means any day or any time. A start later than the end crosses midnight. The mute sits on the target inside the level. Cron strings were considered and not chosen. Mutes use the one stored server time zone.
+
+There is still no separate mute-override mechanism. A severity and escalation level that should not be muted simply has no mute set for that target. When a mute ends, Klaxoff waits for the next scheduled repeat, the same way it does when an ack expires.
+
+### Ack timeout
+
+One ack timeout for the whole escalation level. Store it as whole seconds, consistent with the other durations.
+
+If a level is 2 days and the ack timeout is 8 hours, a later ack can start another timeout on the same level after the previous ack expires, until the next escalation level, at which point that new level's timeout is consulted.
+
+Existing behavior remains: an ack for a target that already has a live ack is ignored; expiry clears the ack and waits for the next scheduled repeat; existing acks are cleared only when severity goes up. A timeout of 0 still means acks are ignored on that level.
+
+### Consolidation density
+
+Maximum message density is two values: a quantity and a time period, for example 3 per hour or 30 per week. Record the period in seconds, consistent with the other durations.
+
+The cross-topic consolidation definition is declared on the adapter-side target definition. When the adapter publishes a named target, it also hands core that cross-topic limit, and core keeps it where the consolidation decision can read it. Core stays blind to the rest of the adapter's target definition.
+
+Opting out of cross-topic consolidation is a flag in the level's definition. A one-time route carries that same flag on its single target list so a one-time route can opt out.
+
+Keep the existing consolidation precedence: if the routing rule or schedule declares that it does not want cross-topic consolidation, use that schedule's own consolidation rule. If that schedule has no consolidation rule, there is no consolidation. Otherwise, if the target has a cross-topic consolidation rule, that rule overrides the schedule rule. Otherwise use the schedule's own consolidation rule if one is set.
+
+### Resolution notices
+
+The resolution-notice opt-in is set for each target on each level, not on the target itself.
+
+A mute still blocks a resolution notice. An ack does not. Resolution notices still go through consolidation. When a case closes, resolution notices still use the opt-in flags on the case's current escalation level.
+
+The current code still reads a resolution-notice flag from the target definition itself. Moving that flag onto each target on each level belongs to the later implementation of this planning.
+
+### Time zone
+
+There is no per-schedule time zone override. A future UI can handle that if desired. Mutes use the one stored server time zone.
+
+### Config changes on open cases
+
+Open cases pick up a topic config change immediately. Core pushes the change. Saving a topic's config and updating that topic's open cases happen together through core, so a later GUI cannot write the database behind core's back.
+
+The case's start time stays. Core recomputes the current escalation level from the new durations and rebuilds that case's pending scheduled messages. If the case stays on the same level, do not notify again right away; the next repeat uses the new interval. If the case moves to a different level, or a target is newly added to the current level, that target is notified immediately. Targets removed from the level lose their pending messages. Messages already in the outbox stay.
+
+The cases table does not store the topic today, so the topic should be stored on the case so core can find those open cases.
+
+If a topic or severity config no longer exists, close its open cases. Closing resolution notices use the flags from the config that was just removed.
+
+## Open questions
+
+These items are still undecided, or are left for later.
+
+- Layout of topic configuration across tables. Will wants to review all tables after the other format items. Do not decide the layout here.
+- Whether a one-time route uses a single target list shaped like level 0, without a level duration or a repeat interval. That format is a proposal. Will asked to be reminded how a one-time route is differentiated and did not separately confirm this format proposal. One-time versus case remains a setting on the routing rule.
+- The exact name of the internal missing-config topic. `klaxoffcore.missingconfig` is a proposal.
+- If that internal missing-config topic is itself unconfigured, whether to only log it so the report cannot loop. This is a proposal.
+- Whether a resolve should still close an open case even if that topic's config is gone. This is a proposal.
+- If an open case receives a higher severity whose config is missing, whether to drop that notify and leave the open case as it is. This is a proposal.
+- User ack transport, and user resolve architecture, are TBD and covered in #19.
+- Architectures for message polling, including timers versus a polling process, will be discussed later.
+- Full table schemas will be handled later.

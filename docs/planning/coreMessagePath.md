@@ -16,9 +16,9 @@ Resolve is its own message type. There is no resolved flag.
 
 #6 stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
-A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone, so for example info on a topic can be one-time while critical on the same topic is a case. An unconfigured topic/severity combination defaults to a case.
+A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone, so for example info on a topic can be one-time while critical on the same topic is a case. If a notify's topic and severity has no configuration, log the missing config and write a message to an internal Klaxoff topic, like dead adapters. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic/severity defaults to a case. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 
-Until the topic configuration format is designed in #11, #6 reads only a one-time setting from topic configuration.
+#6 reads only a one-time setting from topic configuration. The fuller topic configuration format is planned in #11.
 
 ### Influent plugin interface
 
@@ -70,7 +70,7 @@ These items are still undecided, or are left for later.
 
 - Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `warning`, `error`, `critical`. A notify whose severity is not one of these is invalid. The current code still accepts any non-empty severity string. Enforcing the fixed set belongs to the #9 implementation.
 - Severity change handling is in #9.
-- The topic configuration format is designed in #11.
+- Topic configuration and routing are planned in #11. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md). The layout of topic configuration across tables is still open.
 - User resolved and ack message types, and their architecture, are TBD and covered in #19.
 - HTTP adapter details and authentication were planned in #7 and implemented in #8.
 - Architectures for message polling, including timers versus a polling process, will be discussed later. Routing and sending later work from the scheduled messages table. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.

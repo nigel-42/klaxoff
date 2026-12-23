@@ -102,7 +102,7 @@ System status needs clearing from the source. A source resolve is how that happe
 
 ## One-time notices
 
-A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. One-time remains a setting on the routing rule. An unconfigured topic and severity still defaults to a case.
+A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. One-time remains a setting on the routing rule. If a notify's topic and severity has no configuration, log the missing config and write a message to an internal Klaxoff topic, like dead adapters. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic and severity defaults to a case.
 
 A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
 
