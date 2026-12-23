@@ -1,21 +1,10 @@
 package core
 
 import (
-	"encoding/json"
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
-
-type resolutionNoticePayload struct {
-	ResolutionNotice bool   `json:"resolutionnotice"`
-	Source           string `json:"source"`
-	Subject          string `json:"subject"`
-	Severity         string `json:"severity"`
-	EscalationLevel  int    `json:"escalation_level"`
-	Adapter          string `json:"adapter"`
-	Target           string `json:"target"`
-}
 
 // resolutionNotices queues a resolution notice for each opted-in target on
 // the case's current escalation level.
@@ -49,6 +38,9 @@ func (h *Handler) buildResolutionNotices(open storage.Case, dueAt time.Time) ([]
 	}
 	var out []storage.ScheduledMessage
 	var heldOut []storage.HeldMessage
+	content := contentFromCase(open)
+	content.Kind = storage.KindResolutionNotice
+	content.Body = ""
 	for _, target := range level.Targets {
 		if !target.ResolutionNotice {
 			continue
@@ -67,24 +59,12 @@ func (h *Handler) buildResolutionNotices(open storage.Case, dueAt time.Time) ([]
 		if muted {
 			continue
 		}
-		payload, err := json.Marshal(resolutionNoticePayload{
-			ResolutionNotice: true,
-			Source:           open.Source,
-			Subject:          open.Subject,
-			Severity:         open.Severity,
-			EscalationLevel:  open.EscalationLevel,
-			Adapter:          target.Adapter,
-			Target:           target.Target,
-		})
-		if err != nil {
-			return nil, nil, Temporary(err)
-		}
 		msg := storage.ScheduledMessage{
 			DueAt:            dueAt,
-			Payload:          string(payload),
 			ResolutionNotice: true,
 			Adapter:          target.Adapter,
 			Target:           target.Target,
+			DeliveryContent:  content,
 		}
 		published, err := h.Store.GetTarget(target.Adapter, target.Target)
 		if err != nil {
@@ -97,6 +77,7 @@ func (h *Handler) buildResolutionNotices(open storage.Case, dueAt time.Time) ([]
 		if held != nil {
 			held.ResolutionNotice = true
 			held.CaseID = nil
+			held.Kind = storage.KindResolutionNotice
 			heldOut = append(heldOut, *held)
 			continue
 		}

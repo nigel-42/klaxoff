@@ -1,6 +1,18 @@
 package storage
 
-import "time"
+import (
+	"context"
+	"time"
+)
+
+const (
+	// KindNotice is a normal outbound notice.
+	KindNotice = "notice"
+	// KindResolutionNotice is a case-resolution notice.
+	KindResolutionNotice = "resolution_notice"
+	// KindDigest is a summarized consolidation digest.
+	KindDigest = "digest"
+)
 
 // Storage is the database-agnostic persistence interface. SQLite is the
 // current implementation.
@@ -66,6 +78,10 @@ type Storage interface {
 	MarkTargetDead(adapter, name string) error
 	RestartTarget(adapter, name string) error
 	TargetDead(adapter, name string) (bool, error)
+	PublishTargets(ctx context.Context, adapter string, targets []string) error
+
+	ListSources(adapter string) ([]string, error)
+	PublishSources(ctx context.Context, adapter string, sources []string) error
 
 	GetCaseAck(caseID int64, adapter, target string) (*CaseAck, error)
 	SaveCaseAck(ack CaseAck) error
@@ -81,6 +97,7 @@ type Storage interface {
 
 	GetInfluentAdapterConfig(name string) (*AdapterConfig, error)
 	SaveInfluentAdapterConfig(cfg AdapterConfig) error
+	ListInfluentAdapterConfig() ([]AdapterConfig, error)
 	GetEffluentAdapterConfig(name string) (*AdapterConfig, error)
 	SaveEffluentAdapterConfig(cfg AdapterConfig) error
 	ListEffluentAdapterConfig() ([]AdapterConfig, error)
@@ -103,6 +120,37 @@ type Storage interface {
 	PruneOutputLog(now time.Time) error
 }
 
+// DeliveryContent is the native notice content stored on cases and delivery rows.
+// NoticeID is the source notice id. The row primary key remains ID.
+type DeliveryContent struct {
+	NoticeID   string
+	Source     string
+	Subject    string
+	Topic      string
+	Severity   string
+	Time       time.Time
+	ReceivedAt time.Time
+	Title      string
+	Body       string
+	Kind       string
+	Digest     []DigestItem
+}
+
+// DigestItem is one summarized message inside a digest delivery.
+type DigestItem struct {
+	NoticeID         string      `json:"id"`
+	Source           string      `json:"source"`
+	Subject          string      `json:"subject"`
+	Topic            string      `json:"topic"`
+	Severity         string      `json:"severity"`
+	Time             time.Time   `json:"time"`
+	ReceivedAt       time.Time   `json:"received_at"`
+	Title            string      `json:"title"`
+	Body             string      `json:"body"`
+	ResolutionNotice bool        `json:"resolution_notice,omitempty"`
+	Times            []time.Time `json:"times"`
+}
+
 // Case is an open stored case. History of resolved cases lives in the logs.
 type Case struct {
 	ID               int64
@@ -113,6 +161,11 @@ type Case struct {
 	EscalationLevel  int
 	NextEscalationAt time.Time
 	StartedAt        time.Time
+	NoticeID         string
+	Time             time.Time
+	ReceivedAt       time.Time
+	Title            string
+	Body             string
 }
 
 // EscalationState is the time-based escalation position of a case.
@@ -127,10 +180,10 @@ type ScheduledMessage struct {
 	ID               int64
 	CaseID           *int64
 	DueAt            time.Time
-	Payload          string
 	ResolutionNotice bool
 	Adapter          string
 	Target           string
+	DeliveryContent
 }
 
 // OutboxEntry is a send whose delivery receipt has not been confirmed.
@@ -138,12 +191,12 @@ type OutboxEntry struct {
 	ID               int64
 	CaseID           *int64
 	NextAttemptAt    time.Time
-	Payload          string
 	ResolutionNotice bool
 	Adapter          string
 	Target           string
 	FirstAttemptAt   time.Time
 	AttemptCount     int
+	DeliveryContent
 }
 
 // TopicConfig is the full stored definition for one dotted topic name.
@@ -215,10 +268,10 @@ type HeldMessage struct {
 	CaseID           *int64
 	Adapter          string
 	Target           string
-	Payload          string
 	WindowEndsAt     time.Time
 	HeldAt           time.Time
 	ResolutionNotice bool
+	DeliveryContent
 }
 
 // AdapterConfig is a plugin settings blob and its version. Storage saves the

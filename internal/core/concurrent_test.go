@@ -65,12 +65,12 @@ func TestOneTargetMessagesStayInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
-		DueAt: now, Payload: "one", Adapter: "slog", Target: "ops",
+		DueAt: now, Title: "one", Adapter: "slog", Target: "ops",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
-		DueAt: now, Payload: "two", Adapter: "slog", Target: "ops",
+		DueAt: now, Title: "two", Adapter: "slog", Target: "ops",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestSendConcurrencyCapLimitsRunningSends(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
-			DueAt: now, Payload: name, Adapter: "slog", Target: name,
+			DueAt: now, Title: name, Adapter: "slog", Target: name,
 		}); err != nil {
 			t.Fatal(err)
 		}

@@ -253,7 +253,7 @@ func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
 		CaseID:  &opened.ID,
 		DueAt:   first.Time.Add(time.Minute),
-		Payload: "pending-repeat",
+		Title: "pending-repeat",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 1 || pending[0].Payload == "pending-repeat" {
+	if len(pending) != 1 || pending[0].Title == "pending-repeat" {
 		t.Fatalf("scheduled after severity change = %#v, want the immediate new send", pending)
 	}
 	outbox, err := store.ListDueOutboxEntries(raise.ReceivedAt.Add(time.Second))
@@ -399,7 +399,7 @@ func TestOneTimeRouteClosesOpenCaseAfterEarlyExit(t *testing.T) {
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
 		CaseID:  &opened.ID,
 		DueAt:   first.Time,
-		Payload: "pending-repeat",
+		Title: "pending-repeat",
 	}); err != nil {
 		t.Fatal(err)
 	}

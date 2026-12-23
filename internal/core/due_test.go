@@ -12,7 +12,7 @@ func TestProcessDueScheduledMessagesSkipsRowsThatAreNoLongerLive(t *testing.T) {
 	h, store := newTestHandler(t)
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	live, err := store.AddScheduledMessage(storage.ScheduledMessage{
-		DueAt: now, Payload: "live", Adapter: "slog", Target: "ops",
+		DueAt: now, Title: "live", Adapter: "slog", Target: "ops",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func (s staleAfterListStore) ListDueScheduledMessages(now time.Time) ([]storage.
 	if err != nil {
 		return nil, err
 	}
-	due = append(due, storage.ScheduledMessage{ID: s.staleID, DueAt: now, Payload: "stale"})
+	due = append(due, storage.ScheduledMessage{ID: s.staleID, DueAt: now, Title: "stale"})
 	return due, nil
 }
 
@@ -50,12 +50,12 @@ func TestNextDueWaitUsesEarliestScheduledMessage(t *testing.T) {
 	h, store := newTestHandler(t)
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
-		DueAt: now.Add(2 * time.Minute), Payload: "later",
+		DueAt: now.Add(2 * time.Minute), Title: "later",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
-		DueAt: now.Add(30 * time.Second), Payload: "soon",
+		DueAt: now.Add(30 * time.Second), Title: "soon",
 	}); err != nil {
 		t.Fatal(err)
 	}

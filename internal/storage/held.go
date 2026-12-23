@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const heldColumns = `id, case_id, adapter, target, window_ends_at, held_at, resolution_notice, ` + deliveryColumns
+
 // AddHeldMessage stores a consolidation hold.
 func (s *Store) AddHeldMessage(msg HeldMessage) (*HeldMessage, error) {
 	if msg.WindowEndsAt.IsZero() {
@@ -14,10 +16,19 @@ func (s *Store) AddHeldMessage(msg HeldMessage) (*HeldMessage, error) {
 	if msg.HeldAt.IsZero() {
 		return nil, fmt.Errorf("add held message: original time is required")
 	}
+	normalizeDelivery(&msg.DeliveryContent, msg.ResolutionNotice)
+	if msg.Kind == KindResolutionNotice {
+		msg.ResolutionNotice = true
+	}
+	args, err := deliveryArgs(msg.DeliveryContent)
+	if err != nil {
+		return nil, fmt.Errorf("add held message: %w", err)
+	}
+	insertArgs := append([]any{nullableID(msg.CaseID), msg.Adapter, msg.Target, formatTime(msg.WindowEndsAt), formatTime(msg.HeldAt), boolToInt(msg.ResolutionNotice)}, args...)
 	res, err := s.db.Exec(`
-		INSERT INTO held_messages (case_id, adapter, target, payload, window_ends_at, held_at, resolution_notice)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, nullableID(msg.CaseID), msg.Adapter, msg.Target, msg.Payload, formatTime(msg.WindowEndsAt), formatTime(msg.HeldAt), boolToInt(msg.ResolutionNotice))
+		INSERT INTO held_messages (case_id, adapter, target, window_ends_at, held_at, resolution_notice, notice_id, source, subject, topic, severity, "time", received_at, title, body, kind, digest)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, insertArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("add held message: %w", err)
 	}
@@ -32,7 +43,7 @@ func (s *Store) AddHeldMessage(msg HeldMessage) (*HeldMessage, error) {
 // ListHeldMessages returns every held message.
 func (s *Store) ListHeldMessages() ([]HeldMessage, error) {
 	rows, err := s.db.Query(`
-		SELECT id, case_id, adapter, target, payload, window_ends_at, held_at, resolution_notice
+		SELECT ` + heldColumns + `
 		FROM held_messages ORDER BY window_ends_at, id
 	`)
 	if err != nil {
@@ -45,7 +56,7 @@ func (s *Store) ListHeldMessages() ([]HeldMessage, error) {
 // ListHeldMessagesForTarget returns held messages for one adapter target.
 func (s *Store) ListHeldMessagesForTarget(adapter, target string) ([]HeldMessage, error) {
 	rows, err := s.db.Query(`
-		SELECT id, case_id, adapter, target, payload, window_ends_at, held_at, resolution_notice
+		SELECT `+heldColumns+`
 		FROM held_messages
 		WHERE adapter = ? AND target = ?
 		ORDER BY window_ends_at, id
@@ -114,7 +125,9 @@ func scanHeld(row caseScanner) (*HeldMessage, error) {
 	var caseID sql.NullInt64
 	var ends, heldAt string
 	var resolution int
-	if err := row.Scan(&msg.ID, &caseID, &msg.Adapter, &msg.Target, &msg.Payload, &ends, &heldAt, &resolution); err != nil {
+	var noticeID, source, subject, topic, severity, title, body, kind string
+	var noticeTime, receivedAt, digest sql.NullString
+	if err := row.Scan(&msg.ID, &caseID, &msg.Adapter, &msg.Target, &ends, &heldAt, &resolution, &noticeID, &source, &subject, &topic, &severity, &noticeTime, &receivedAt, &title, &body, &kind, &digest); err != nil {
 		return nil, err
 	}
 	msg.ResolutionNotice = resolution != 0
@@ -132,13 +145,18 @@ func scanHeld(row caseScanner) (*HeldMessage, error) {
 		return nil, err
 	}
 	msg.HeldAt = held
+	content, err := scanDelivery(&noticeID, &source, &subject, &topic, &severity, noticeTime, receivedAt, &title, &body, &kind, digest)
+	if err != nil {
+		return nil, err
+	}
+	msg.DeliveryContent = content
 	return &msg, nil
 }
 
 // ListDueHeldMessages returns held messages whose window has ended.
 func (s *Store) ListDueHeldMessages(now time.Time) ([]HeldMessage, error) {
 	rows, err := s.db.Query(`
-		SELECT id, case_id, adapter, target, payload, window_ends_at, held_at, resolution_notice
+		SELECT `+heldColumns+`
 		FROM held_messages
 		WHERE window_ends_at <= ?
 		ORDER BY window_ends_at, id

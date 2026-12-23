@@ -28,11 +28,20 @@ func (s *Store) SaveEffluentAdapterConfig(cfg AdapterConfig) error {
 	return saveAdapterConfig(s.db, "effluent_adapter_config", cfg)
 }
 
+// ListInfluentAdapterConfig returns configured influent adapters.
+func (s *Store) ListInfluentAdapterConfig() ([]AdapterConfig, error) {
+	return listAdapterConfig(s.db, "influent_adapter_config")
+}
+
 // ListEffluentAdapterConfig returns configured effluent adapters.
 func (s *Store) ListEffluentAdapterConfig() ([]AdapterConfig, error) {
-	rows, err := s.db.Query(`SELECT name, settings, blob_version FROM effluent_adapter_config ORDER BY name`)
+	return listAdapterConfig(s.db, "effluent_adapter_config")
+}
+
+func listAdapterConfig(db *sql.DB, table string) ([]AdapterConfig, error) {
+	rows, err := db.Query(`SELECT name, settings, blob_version FROM ` + table + ` ORDER BY name`)
 	if err != nil {
-		return nil, fmt.Errorf("list effluent adapter config: %w", err)
+		return nil, fmt.Errorf("list adapter config: %w", err)
 	}
 	defer rows.Close()
 
@@ -40,12 +49,12 @@ func (s *Store) ListEffluentAdapterConfig() ([]AdapterConfig, error) {
 	for rows.Next() {
 		var cfg AdapterConfig
 		if err := rows.Scan(&cfg.Name, &cfg.Settings, &cfg.BlobVersion); err != nil {
-			return nil, fmt.Errorf("list effluent adapter config: %w", err)
+			return nil, fmt.Errorf("list adapter config: %w", err)
 		}
 		out = append(out, cfg)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list effluent adapter config: %w", err)
+		return nil, fmt.Errorf("list adapter config: %w", err)
 	}
 	if out == nil {
 		out = []AdapterConfig{}

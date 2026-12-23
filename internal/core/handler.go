@@ -111,7 +111,7 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 		if rule.OneTime {
 			id := open.ID
 			write.CloseCase = &id
-			reports, err := h.scheduleLevel(write, *rule, 0, nil, notice.ReceivedAt, payload, false)
+			reports, err := h.scheduleLevel(write, *rule, 0, nil, notice.ReceivedAt, contentFromNotice(notice), false)
 			if err != nil {
 				return nil, err
 			}
@@ -140,11 +140,16 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 			updated := *open
 			updated.Severity = next
 			updated.Topic = notice.Topic
+			updated.NoticeID = notice.ID
+			updated.Time = notice.Time
+			updated.ReceivedAt = notice.ReceivedAt
+			updated.Title = notice.Data.Title
+			updated.Body = notice.Data.Body
 			applyPlacement(&updated, place)
 			write.UpdateCase = &updated
 			id := open.ID
 			write.ClearScheduledForCase = &id
-			reports, err := h.scheduleLevel(write, *nextRule, place.Level, &id, notice.ReceivedAt, payload, false)
+			reports, err := h.scheduleLevel(write, *nextRule, place.Level, &id, notice.ReceivedAt, contentFromNotice(notice), false)
 			if err != nil {
 				return nil, err
 			}
@@ -162,7 +167,7 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 	}
 
 	if rule.OneTime {
-		reports, err := h.scheduleLevel(write, *rule, 0, nil, notice.ReceivedAt, payload, true)
+		reports, err := h.scheduleLevel(write, *rule, 0, nil, notice.ReceivedAt, contentFromNotice(notice), true)
 		if err != nil {
 			return nil, err
 		}
@@ -173,16 +178,11 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 	if err != nil {
 		return nil, err
 	}
-	opened := &storage.Case{
-		Source:    notice.Source,
-		Subject:   notice.Subject,
-		Topic:     notice.Topic,
-		Severity:  notice.Severity,
-		StartedAt: notice.ReceivedAt,
-	}
+	opened := caseFromNotice(notice)
+	opened.StartedAt = notice.ReceivedAt
 	applyPlacement(opened, place)
 	write.OpenCase = opened
-	reports, err := h.scheduleLevel(write, *rule, place.Level, nil, notice.ReceivedAt, payload, false)
+	reports, err := h.scheduleLevel(write, *rule, place.Level, nil, notice.ReceivedAt, contentFromNotice(notice), false)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +233,7 @@ func (h *Handler) missingRuleReports(notice Notice, keepOpenCase bool) []pending
 	}}
 }
 
-func (h *Handler) scheduleLevel(write *storage.IncomingNoticeWrite, rule storage.RoutingRule, levelNum int, caseID *int64, dueAt time.Time, payload []byte, oneTime bool) ([]pendingReport, error) {
+func (h *Handler) scheduleLevel(write *storage.IncomingNoticeWrite, rule storage.RoutingRule, levelNum int, caseID *int64, dueAt time.Time, content storage.DeliveryContent, oneTime bool) ([]pendingReport, error) {
 	level := levelByNumber(rule, levelNum)
 	targets := level.Targets
 	var reports []pendingReport
@@ -265,21 +265,21 @@ func (h *Handler) scheduleLevel(write *storage.IncomingNoticeWrite, rule storage
 		if muted {
 			if !oneTime && target.RepeatSeconds != nil && *target.RepeatSeconds > 0 {
 				write.Scheduled = append(write.Scheduled, storage.ScheduledMessage{
-					CaseID:  caseID,
-					DueAt:   dueAt.Add(time.Duration(*target.RepeatSeconds) * time.Second),
-					Payload: string(payload),
-					Adapter: target.Adapter,
-					Target:  target.Target,
+					CaseID:          caseID,
+					DueAt:           dueAt.Add(time.Duration(*target.RepeatSeconds) * time.Second),
+					Adapter:         target.Adapter,
+					Target:          target.Target,
+					DeliveryContent: content,
 				})
 			}
 			continue
 		}
 		msg := storage.ScheduledMessage{
-			CaseID:  caseID,
-			DueAt:   dueAt,
-			Payload: string(payload),
-			Adapter: target.Adapter,
-			Target:  target.Target,
+			CaseID:          caseID,
+			DueAt:           dueAt,
+			Adapter:         target.Adapter,
+			Target:          target.Target,
+			DeliveryContent: content,
 		}
 		kept, held, err := h.applyConsolidation(msg, consolidationRule(level, target, published), dueAt)
 		if err != nil {

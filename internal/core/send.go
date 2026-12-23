@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/effluent"
@@ -67,7 +66,7 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 		OutboxID:         entry.ID,
 		Adapter:          entry.Adapter,
 		Target:           entry.Target,
-		Payload:          entry.Payload,
+		Payload:          payloadFromContent(entry.DeliveryContent),
 		CaseID:           entry.CaseID,
 		ResolutionNotice: entry.ResolutionNotice,
 	})
@@ -246,7 +245,7 @@ func (h *Handler) afterSuccessfulSend(entry storage.OutboxEntry, sentAt time.Tim
 		h.NotifyDueWork()
 		return nil
 	}
-	if err := h.RecordTargetRepeat(*open, entry.Adapter, entry.Target, sentAt, entry.Payload); err != nil {
+	if err := h.RecordTargetRepeat(*open, entry.Adapter, entry.Target, sentAt, entry.DeliveryContent); err != nil {
 		return err
 	}
 	h.NotifyDueWork()
@@ -308,11 +307,7 @@ func (h *Handler) outboxMuted(entry storage.OutboxEntry, now time.Time) (bool, e
 		}
 		topic, severity, level = open.Topic, open.Severity, open.EscalationLevel
 	} else {
-		var notice Notice
-		if err := json.Unmarshal([]byte(entry.Payload), &notice); err != nil {
-			return false, nil
-		}
-		topic, severity = notice.Topic, notice.Severity
+		topic, severity = entry.Topic, entry.Severity
 	}
 	if topic == "" || severity == "" {
 		return false, nil

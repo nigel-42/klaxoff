@@ -39,7 +39,7 @@ func TestCaseAcksAndHeldMessages(t *testing.T) {
 		CaseID:       &opened.ID,
 		Adapter:      "smtp",
 		Target:       "will",
-		Payload:      "held-1",
+		Title:        "held-1",
 		WindowEndsAt: now.Add(time.Hour),
 		HeldAt:       now,
 	})
