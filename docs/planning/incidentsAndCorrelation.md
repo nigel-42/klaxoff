@@ -114,7 +114,7 @@ Messages beyond the density are held in `held_messages`, and a digest is produce
 
 A consolidation window is a fixed window that starts with the first message to that target under that consolidation rule. The digest is sent when the consolidation window ends. The digest counts as one message in the next consolidation window. If only one held message is left when the consolidation window ends, it is sent as a normal message rather than as a digest.
 
-Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
+Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. When a target is no longer defined or is declared dead, that target's held messages are also dropped. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
 
 One-time notices go through consolidation. One-time remains a setting on the routing rule. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message.
 

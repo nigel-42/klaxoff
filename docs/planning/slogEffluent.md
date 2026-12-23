@@ -10,7 +10,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 8 is planning the slog effluent adapter, which writes notifications as log messages. This replaces SMTP for this step. SMTP is deferred to a future time. The slog effluent adapter is a debugging and proof-of-concept tool and a very simple effluent adapter used to settle the shape of effluent adapters. It sends through the outbound queue, records delivery results, and retries failed sends. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
-This step also records the effluent adapter lifecycle, the effluent config split, target publishing, target config save validation, message splitting, delivery receipts, give-up, unknown or disabled effluent adapters, and slog retry settings.
+This step also records the effluent adapter lifecycle, the effluent config split, target publishing, target config save validation, message splitting, delivery receipts, give-up, unknown or disabled effluent adapters, slog retry settings, shutdown interrupts, failed delivery receipts, output-log rows for digests, and slog adapter CLI.
 
 The matching implementation is #16. The current schema version is 1. Until Klaxoff 1.0, schema changes stay at version 1. Do not bump the schema version. See [docs/planning/storage.md](storage.md).
 
@@ -44,15 +44,15 @@ An adapter, influent or effluent, can publish a new target list on its own. Both
 
 Level routes still refer to effluent targets by a stable adapter-qualified name, like `smtp/will`. An effluent adapter publishes named targets. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
 
-Targets no longer enumerated have all pending outbox and scheduled messages removed. The routing schedule that names that target stays, so if a target is re-added later with the same name, that schedule still refers to it.
-
-Whether held consolidation messages are also removed when a target is no longer enumerated is still open.
+When a target is no longer defined, meaning it is no longer enumerated in a published target list, or is declared dead, drop that target's consolidated held messages as well as its pending outbox and scheduled messages. The routing schedule that names that target stays, so if a target is re-added later with the same name, that schedule still refers to it.
 
 ### Slog target config
 
 Slog target config is very simple. Examples: `slog/stderr` points to stderr with text format, and `slog/fileJson` points to a file path with json format. Each slog target names its output (`stderr`, `stdout`, or a file path) and its format (`text` or `json`). There are no defaults for slog targets. Target definitions are defined in the setup values or modified while running. This replaces the earlier idea that output and format are adapter-level launch config.
 
-Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config-list method. On failure, return an error and route that error to the internal topic `klaxoffCore.effluentAdapterTargetUpdateFailure`, with a subject matching the adapter and target name.
+Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config-list method. On failure, return an error and route that error to the internal topic `klaxoffCore.effluentAdapterTargetUpdateFailure`, with a subject matching the adapter and target name. `klaxoffCore.effluentAdapterTargetUpdateFailure` uses warning severity.
+
+The save-target-config-list method writes nothing if validation fails. The whole list is rejected and the stored list stays as it was.
 
 ### Message splitting
 
@@ -64,7 +64,9 @@ Core still owns the density decision and holds the messages. Effluent adapters f
 
 Whether an effluent adapter supports delivery confirmation is declared by that adapter. The receipt callback is passed into `Prepare`. Core ignores a receipt from an adapter that does not support delivery receipts. A late receipt after core has given up is ignored.
 
-A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. On restart, unconfirmed outbox entries are resent.
+A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. A receipt-capable effluent adapter can report a failed delivery, and core then retries that send. On restart, unconfirmed outbox entries are resent.
+
+A send interrupted by shutdown leaves that outbox entry in place and does not count as a send failure, so the next start resends it.
 
 ### Give-up
 
@@ -80,23 +82,24 @@ Launch fails when an enabled effluent plugin is unknown, matching influent. Mess
 
 The slog adapter's backoff, give-up time, and consecutive-failure count are launch-only config values that can be passed to the slog adapter. They live in `effluent_config.slog`.
 
-The slog adapter's launch-only defaults are:
+The slog adapter's launch-only defaults are confirmed:
 
 - backoff starts at 1 second and doubles up to 30 seconds
 - give-up after 1 minute
 - mark a target dead after 10 consecutive send failures
 
+### Output log
+
+The output log records one row for each send attempt, including when the delivery is a digest that covers several cases.
+
+### Slog adapter CLI
+
+The slog effluent adapter needs no adapter CLI commands.
+
 ## Open questions
 
 These items are still undecided, or are left for later.
 
-- Whether the Delivery handed to an effluent adapter is JSON or a typed Go structure.
-- Whether held consolidation messages are removed when a target is no longer enumerated.
-- The severity of `klaxoffCore.effluentAdapterTargetUpdateFailure`.
-- Whether a failed target-list save rejects the whole list.
-- Whether an interrupted send during shutdown counts as a send failure.
-- Whether a receipt-capable adapter can report a failed delivery.
-- How the output log records a digest that covers several cases.
-- Whether slog needs an adapter CLI command.
+- Whether the Delivery handed to an effluent adapter is JSON or a typed Go structure. Storing delivery messages in native SQLite columns and passing Go structs, versus storing JSON, is still open.
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
 - Full table schemas will be handled later.

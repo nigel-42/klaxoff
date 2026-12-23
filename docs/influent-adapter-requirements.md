@@ -155,7 +155,7 @@ A dead adapter's `critical` notice raises an open `warning` case through the sam
 
 ## Adapter CLI
 
-Adapter CLI commands live in the adapter and register through a generic facility. Core only dispatches. Invocation is `klaxoff <influent|effluent> <adapter> <command>`. Adapter CLI commands work even if the adapter is not enabled and do not need the database.
+Adapter CLI commands live in the adapter and register through a generic facility. Core only dispatches. Invocation is `klaxoff <influent|effluent> <adapter> <command>`. Adapter CLI commands work even if the adapter is not enabled and do not need the database. The slog effluent adapter needs no adapter CLI commands.
 
 ## HTTP adapter
 

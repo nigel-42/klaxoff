@@ -24,7 +24,7 @@ Full table schemas are not defined in this step. Tables are named, only the obvi
 - Both influent and effluent plugins validate this way.
 - Mutable runtime adapter config stays as versioned JSON blobs, owned and validated by each adapter.
 - Target definitions live in the stored SQLite blob in `effluent_adapter_config`, so they can be changed while Klaxoff is running.
-- Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config-list method.
+- Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config-list method. The save-target-config-list method writes nothing if validation fails. The whole list is rejected and the stored list stays as it was.
 - Static launch-only adapter config, such as `listen`, is not stored in SQLite. `effluent_config.<name>` is static launch-only config and is never written to SQLite.
 - Supervision settings are core launch-only settings and are not stored in SQLite.
 - The send concurrency cap `send_concurrency_cap` is a core launch-only setting and is not stored in SQLite.
@@ -123,7 +123,7 @@ Obvious from the existing design:
 - Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
 - When a case is resolved, by a user or by the source, any scheduled messages for that case are removed.
 - When a target dies, any scheduled messages for that target are removed.
-- When a target is no longer enumerated, pending scheduled messages for that target are removed. The routing schedule that names that target stays.
+- When a target is no longer enumerated, pending scheduled messages for that target are removed. The routing schedule that names that target stays. Held messages for that target are also dropped.
 
 The rest of the schema is work in progress.
 
@@ -138,6 +138,7 @@ Obvious from the existing design:
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted.
 - When a target dies, its outbox entries are removed along with its scheduled messages.
 - When a target is no longer enumerated, pending outbox entries for that target are removed.
+- A send interrupted by shutdown leaves that outbox entry in place and does not count as a send failure, so the next start resends it.
 
 The rest of the schema is work in progress.
 
@@ -172,7 +173,7 @@ Obvious from the existing design:
 - `held_messages` holds consolidation messages, separate from scheduled messages, until the digest window ends.
 - It stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Digests keep each held notice's original held time via `held_at`.
 - When a target dies, its held messages are removed along with its scheduled messages.
-- Whether held consolidation messages are removed when a target is no longer enumerated is still open.
+- When a target is no longer enumerated, that target's held messages are dropped as well as its pending outbox and scheduled messages. The routing schedule that names that target stays.
 
 The rest of the schema is work in progress.
 
@@ -181,6 +182,7 @@ The rest of the schema is work in progress.
 Obvious from the existing design:
 
 - The logs record inputs and delivery records.
+- The output log records one row for each send attempt, including when the delivery is a digest that covers several cases.
 - They are pruned by retention settings.
 
 The rest of the schema is work in progress.
@@ -312,7 +314,7 @@ Includes the versioned plugin settings blob. The table is `effluent_adapter_conf
 - save an adapter's configuration
 - list configured adapters
 
-Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob. Target definitions live in this blob. Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config-list method.
+Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob. Target definitions live in this blob. Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config-list method. The save-target-config-list method writes nothing if validation fails. The whole list is rejected and the stored list stays as it was.
 
 ### Influent adapter configuration
 
@@ -371,4 +373,3 @@ A database recorded as version 1 is validated before launch. An existing databas
 These items are still undecided, or are left for later.
 
 - Full schemas for the tables will be handled later.
-- Whether held consolidation messages are removed when a target is no longer enumerated.
