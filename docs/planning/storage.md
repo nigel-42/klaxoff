@@ -19,9 +19,11 @@ Full table schemas are not defined in this step. Tables are named, only the obvi
 
 ### Plugin settings
 
-- Settings specific to each plugin are stored as JSON blobs.
+- Settings specific to each plugin are stored as JSON blobs in `influent_adapter_config` and `effluent_adapter_config`. Those tables were previously named `influent_channels` and `effluent_channels`. The rename is recorded in #7 and is easy before v1.
 - Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin.
 - Both influent and effluent plugins validate this way.
+- Mutable runtime adapter config stays as versioned JSON blobs, owned and validated by each adapter.
+- Static launch-only adapter config, such as `listen`, is not stored in SQLite.
 
 Blobs will be versioned, so that a plugin can migrate a stored blob, similar to a database schema migration, when the plugin has a newer version than the config blob.
 
@@ -75,11 +77,12 @@ Also stored in SQLite:
 - outbox entries
 - log retention
 - server time zone
-- effluent channel configuration
+- effluent adapter configuration (`effluent_adapter_config`)
+- influent adapter configuration (`influent_adapter_config`)
 
-Effluent channel configuration belongs in SQLite so it can be changed while Klaxoff is running.
+Effluent adapter configuration belongs in SQLite so it can be changed while Klaxoff is running.
 
-Effluent channels may also be configured through Docker Compose environment variables, a config file that is not the core config file, and possibly runtime flags. How those sources combine is not decided now. Effluent channel configuration will be discussed when that work is reached. The later places are the planning issues for the slog effluent channel (#15) and dockerization (#23).
+Core stays blind to adapter config schemas. Static launch-only adapter config is `influent_config.<name>` and is not written to SQLite. Runtime setup values in `influent_setup.<name>` seed an empty SQLite row on first launch only. How later effluent-specific sources combine can still be discussed with the slog effluent channel (#15) and dockerization (#23).
 
 ### Schema changes
 
@@ -163,7 +166,7 @@ The rest of the schema is work in progress.
 
 The owner approved these methods. They may be incomplete until the full table schemas are worked out. They are phrased as operations, not as final Go signatures.
 
-The owner stated that plugin settings blobs will be stored in the influent and effluent channel tables.
+The owner stated that plugin settings blobs will be stored in the influent and effluent adapter config tables. Those tables are `influent_adapter_config` and `effluent_adapter_config`.
 
 The owner stated that both influent and effluent plugins should validate the blob before saving to the database. Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin.
 
@@ -266,26 +269,26 @@ Existing methods were reviewed as good.
 - add a mute schedule
 - delete a mute schedule
 
-### Effluent channel configuration
+### Effluent adapter configuration
 
 Existing methods were reviewed as good.
 
-Includes the versioned plugin settings blob.
+Includes the versioned plugin settings blob. The table is `effluent_adapter_config`.
 
-- get a channel's configuration and blob version
-- save a channel's configuration
-- list configured channels
+- get an adapter's configuration and blob version
+- save an adapter's configuration
+- list configured adapters
 
 Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob.
 
-### Influent channel configuration
+### Influent adapter configuration
 
-Added to the list because the owner stated that plugin settings blobs will be stored in the influent and effluent channel tables.
+Added to the list because the owner stated that plugin settings blobs will be stored in the influent and effluent adapter config tables. The table is `influent_adapter_config`.
 
-- get a channel's configuration
-- set a channel's configuration
+- get an adapter's configuration
+- set an adapter's configuration
 
-Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. Influent plugins validate this way, as effluent plugins do.
+Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. Influent plugins validate this way, as effluent plugins do. Runtime adapter config, including HTTP API key hashes, lives in this table.
 
 ### Log retention settings
 
@@ -335,4 +338,4 @@ These items are still undecided, or are left for later.
 
 - Architectures for message polling, including timers versus a polling process, will be discussed later. The database queue is decided. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database entry is the source of truth.
 - Full schemas for the tables will be handled later.
-- How effluent channel configuration from SQLite, Compose environment variables, a non-core config file, and runtime flags would combine. Deferred to the later effluent discussion.
+- How later effluent adapter configuration from SQLite, Compose environment variables, a non-core config file, and runtime flags would combine. Deferred to the later effluent discussion.

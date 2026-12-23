@@ -22,6 +22,7 @@ Separate projects for collecting status and for configuring reminders are out of
 ### Language and deployment
 
 - All core code is in Go.
+- Klaxoff is a single Go executable. Enabled adapters run as in-process goroutines managed by core. There are no separate OS subprocesses, and no distributed IPC or gRPC plugin architecture.
 - Pure Go container images are ideal.
 - Deployment is Docker Compose for now, as one core microservice.
 
@@ -34,11 +35,13 @@ Separate projects for collecting status and for configuring reminders are out of
 
 ### Influent (inputs)
 
-The core exposes no input of its own. Each input adapter implements one Go interface with `Start(ctx, sink)`. An adapter receives messages in its own way, translates them into the internal format, and calls `sink.Submit(ctx, notice)`. A nil error from Submit means it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary, for example for HTTP responses.
+The core exposes no input of its own. Each input adapter implements one Go interface with `Start(ctx, sink)` and `Health(ctx) error`. An adapter receives messages in its own way, translates them into the internal format, and calls `sink.Submit(ctx, notice)`. A nil error from Submit means it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary, for example for HTTP responses.
 
 The first version has only the HTTP input adapter, built against the plugin interface so pluggability is validated early. CloudEvents and SQS input adapters come later. Custom message sources will likely use CloudEvents.
 
 Adapters can run side by side, each with its own handling for its source.
+
+The HTTP adapter is named `http`. It serves plain HTTP on a configurable `listen` address, default `:8080`. TLS is left to a reverse proxy for v1. It accepts notices at `POST /v1/notices` as strict `core.Notice` JSON, and exposes unauthenticated `GET /healthz`. The request body size limit is 1 MiB. A successful durable save returns `202 Accepted` with a small JSON body. Bad JSON or an invalid notice returns `400 Bad Request`. A missing or invalid API key returns `401 Unauthorized`. A source mismatch returns `403 Forbidden`. A temporary failure returns `503 Service Unavailable`.
 
 ### Internal message
 
@@ -99,6 +102,10 @@ Most notices are one-time, or are cleared by a user ack or resolve. System statu
 ### Authentication
 
 Both influent messages and user acks and resolves must be authenticated. Sources authenticate with an API key. Users authenticate acks and resolves with tokens.
+
+The HTTP adapter reads the source API key from `Authorization: Bearer <key>`. Keys are stored in `influent_adapter_config` as individually salted SHA-256 hashes, with a random salt per key and a constant-time compare. Each key entry is bound to one or more allowed `source` values. A missing or invalid key is unauthorized. A valid key used with a source it is not bound to is forbidden.
+
+The HTTP adapter package can generate a high-entropy random API key and its salted hash entry. #8 adds a CLI keygen command. `influent_setup.http` accepts either plaintext keys or pre-hashed entries. A plaintext key is salted and hashed before it is written, so SQLite never stores plaintext.
 
 ### Correlation keys
 
@@ -166,15 +173,19 @@ Each send is recorded as a delivery record. See [Internal message](#internal-mes
 
 ### Plugin loading
 
-Plugins are compiled into the binary and registered at startup behind small Go interfaces. That keeps images pure Go. Input adapters use the same approach: every adapter implements one Go interface.
+Plugins are compiled into the binary and registered behind small Go interfaces. That keeps images pure Go. Input adapters use the same approach: every adapter implements one Go interface.
 
-gRPC or separate plugin processes (for example go-plugin) may come later if channels need to be deployed independently.
+Each adapter lives in its own file under `internal/influent/` or `internal/effluent/` and self-registers into the compiled registry via `init()`. Adding an adapter file does not require editing core. Adapters still run only when listed in `influent_plugins` or `effluent_plugins`. Launch fails when an enabled influent plugin is unknown or unavailable.
+
+Startup, config, and bind errors fail launch before the run loop starts. Once running, core wraps each adapter's `Start` in a supervisor loop with panic recovery and backoff, so a runtime failure in one adapter restarts that adapter instead of taking down the whole binary. Core polls `Health(ctx)` periodically and cancels and restarts an adapter after N consecutive failures.
+
+Klaxoff stays a single Go executable with in-process adapters. Distributed plugin processes, IPC, and gRPC are not part of this design.
 
 ### Storage
 
 - SQLite is the store.
 - SQLite is kept behind a Go interface so the store stays database-agnostic.
-- Settings specific to each plugin are stored as versioned JSON blobs. Storage exposes the save method. Before calling that save method, the core passes the new blob to the plugin for validation. Storage does not call the plugin. Both influent and effluent plugins validate this way. Because blobs are versioned, a plugin can migrate a stored blob when the plugin is newer than the blob. Storage has no method that asks the plugin to validate or migrate a blob.
+- Settings specific to each plugin are stored as versioned JSON blobs in `influent_adapter_config` and `effluent_adapter_config`. Those tables were previously named `influent_channels` and `effluent_channels`. Storage exposes the save method. Before calling that save method, the core passes the new blob to the plugin for validation. Storage does not call the plugin. Both influent and effluent plugins validate this way. Because blobs are versioned, a plugin can migrate a stored blob when the plugin is newer than the blob. Storage has no method that asks the plugin to validate or migrate a blob. Mutable runtime adapter config is owned and validated by each adapter.
 - The storage package handles schema validation and migration. Storage operations include validate-schema and attempt-migration. A fresh database receives the current schema in one application. A same-version database is validated before launch. A database newer than this build fails launch. An older database is migrated on a temporary copy: the current schema's single ETL function upgrades from the database's source version, the temporary database is validated, and the original file is replaced only when that validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
 - The cases table holds one open case per source and subject. Lookup of an open case uses source and subject. When a case is resolved, by a user or by the source, the case is removed from that table, along with any scheduled messages and outbox entries for that case.
 - The scheduled messages table is the durable queue of messages that are due to be sent later. That includes next escalation sends for a case and similar later sends. The message queue lives in the database. Routing and sending later work from that table. There is no separate inbox table.
@@ -194,8 +205,17 @@ gRPC or separate plugin processes (for example go-plugin) may come later if chan
 Static settings live in a config file. These include:
 
 - enabled plugins
+- opaque per-adapter launch config and setup values
 
-Settings such as the HTTP port belong to the influent plugin, not the core config.
+Core stays completely blind to adapter config schemas. Each adapter owns its own config parsing, defaults, and validation.
+
+`influent_config.<name>` is static launch-only config, such as the HTTP adapter's `listen` address. It is read on every launch and never written to SQLite. It is supported via YAML (`influent_config`), environment (`KLAXOFF_INFLUENT_CONFIG_<UPPER_NAME>`), and flag (`--influent-config <name>=...`).
+
+`influent_setup.<name>` holds runtime or mutable config setup values. It is used only to seed an empty SQLite row on first launch, the same pattern as core's `setup_*` values. It is supported via YAML (`influent_setup`), environment (`KLAXOFF_INFLUENT_SETUP_<UPPER_NAME>`), and flag (`--influent-setup <name>=...`).
+
+For any enabled plugin `<name>`, core automatically derives `KLAXOFF_INFLUENT_<UPPER_NAME>_` or `KLAXOFF_EFFLUENT_<UPPER_NAME>_` and passes a scoped lookup function to the adapter. Core does not name adapter-specific environment variables.
+
+Settings such as the HTTP `listen` address belong to the influent plugin, not the core config.
 
 The following live in SQLite, so a future GUI or config API project can edit them:
 
@@ -218,7 +238,7 @@ The core saves each message durably, then tells the adapter it is safe to acknow
 
 A single storage method performs all writes for an incoming notice in one database transaction: the input log entry, the case open, update, or close as applicable, and a scheduled message due now. All of those writes succeed, or none of them do. The adapter acknowledges only after that method returns without error. There is no new table for this, and no separate inbox table. Routing and sending later work from the scheduled messages table.
 
-- An HTTP adapter responds after the save.
+- An HTTP adapter responds after the save. A committed save returns `202 Accepted`. A temporary failure returns `503 Service Unavailable`.
 - An SQS adapter deletes the queue message after the save.
 
 If an acknowledgement is lost and the source retries, a one-time notice may be sent twice. That is accepted for v1.

@@ -25,7 +25,7 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 
 - Format: YAML.
 - YAML library: `go.yaml.in/yaml/v4`.
-- The config file holds only core settings.
+- The config file holds core settings, plus opaque per-adapter `influent_config` and `influent_setup` maps. Core does not parse adapter schemas.
 
 Core config fields used at this time:
 
@@ -51,7 +51,7 @@ Core config fields used at this time:
 
 Defaults for `influent_plugins` and `effluent_plugins` may be added later, once there are basic proof-of-concept influent and effluent modules.
 
-- The HTTP port is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. How influent plugin config is handled and parsed is still to be decided, and that question is noted on the HTTP influent planning issue (#7).
+- The HTTP `listen` address is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. Influent plugin config handling is decided in #7: core stays blind to adapter schemas, `influent_config.<name>` is static launch-only config, and `influent_setup.<name>` seeds an empty SQLite row on first launch. See [docs/planning/httpInfluent.md](httpInfluent.md).
 - YAML keys use underscores, for example `log_level`.
 - Detailed target, channel, schedule, and escalation configuration lives in SQLite, not in this file.
 - The ongoing time zone and log retention settings are stored in SQLite, not as ongoing core config. The retention setting names are `message_log_max_days` and `message_log_max_size`. Default prune thresholds are 30 days and 32 MiB per log.
