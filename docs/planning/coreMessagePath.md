@@ -22,7 +22,7 @@ A routing rule is a topic + severity combination. One-time versus case is set pe
 
 ### Influent plugin interface
 
-Each input adapter implements one Go interface with `Prepare`, `Start(ctx, sink)`, and `Health(ctx) error`. The adapter calls `sink.Submit(ctx, notice)`. Core also writes adapter failure, dead, and recovery notices through this same sink.
+Each input adapter implements the shared lifecycle methods `Name`, `Prepare`, `Start`, `Health`, and `ValidateConfig`. `influent.Sink` lives in `influent.Options`. The adapter calls `opts.Sink.Submit(ctx, notice)`. Core also writes adapter failure, dead, and recovery notices through this same sink.
 
 A nil error from Submit means it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary, for example for HTTP responses.
 

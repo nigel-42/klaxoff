@@ -6,13 +6,9 @@ import (
 	"strings"
 )
 
-// CurrentSchemaVersion is the outbound-queueing schema.
-// Version 1 was the first consolidated schema. Version 2 replaces the JSON
-// topic_configuration and mute_schedules tables with relational rows.
-// Version 3 stores each held notice's original time. Version 4 indexes due
-// work and stores whether a target is dead. Version 5 stores outbox retry
-// timing.
-const CurrentSchemaVersion = 5
+// CurrentSchemaVersion is the current storage schema. Until Klaxoff 1.0,
+// schema changes stay at version 1.
+const CurrentSchemaVersion = 1
 
 type tableSchema struct {
 	name    string
@@ -74,8 +70,8 @@ var currentSchema = []tableSchema{
 	}},
 }
 
-// SchemaVersion reads the recorded schema version. A database that has not
-// been migrated yet reports version 0.
+// SchemaVersion reads the recorded schema version. A database with no
+// recorded schema version reports 0.
 func (s *Store) SchemaVersion() (int, error) {
 	return readSchemaVersion(s.db)
 }
@@ -100,7 +96,7 @@ func readSchemaVersion(db *sql.DB) (int, error) {
 	return version, nil
 }
 
-// RecordSchemaVersion stores the schema version after a migration.
+// RecordSchemaVersion stores the schema version.
 func (s *Store) RecordSchemaVersion(version int) error {
 	return recordSchemaVersion(s.db, version)
 }
@@ -122,17 +118,16 @@ func recordSchemaVersion(db execer, version int) error {
 	return nil
 }
 
-// ValidateSchema checks that the database matches the expected schema for
-// this store's target version.
+// ValidateSchema checks that the database matches the current schema.
 func (s *Store) ValidateSchema() error {
 	version, err := s.SchemaVersion()
 	if err != nil {
 		return fmt.Errorf("validate schema: %w", err)
 	}
-	if version != s.targetVersion {
-		return fmt.Errorf("validate schema: database schema version %d does not match target version %d", version, s.targetVersion)
+	if version != CurrentSchemaVersion {
+		return fmt.Errorf("validate schema: database schema version %d does not match current version %d", version, CurrentSchemaVersion)
 	}
-	return validateSchema(s.db, version, s.expectedSchema)
+	return validateSchema(s.db, version, currentSchema)
 }
 
 func validateSchema(db *sql.DB, version int, want []tableSchema) error {

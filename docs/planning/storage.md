@@ -23,7 +23,11 @@ Full table schemas are not defined in this step. Tables are named, only the obvi
 - Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin.
 - Both influent and effluent plugins validate this way.
 - Mutable runtime adapter config stays as versioned JSON blobs, owned and validated by each adapter.
-- Static launch-only adapter config, such as `listen`, is not stored in SQLite.
+- Target definitions live in the stored SQLite blob in `effluent_adapter_config`, so they can be changed while Klaxoff is running.
+- Adapters validate config with `ValidateConfig`. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was. A failed target config save routes to `klaxoffCore.targetUpdateFailure` at warning severity.
+- Add `ListInfluentAdapterConfig()` to `storage.Storage`, mirroring `ListEffluentAdapterConfig()`.
+- Influent adapters validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
+- Static launch-only adapter config, such as `listen`, is not stored in SQLite. `effluent_config.<name>` is static launch-only config and is never written to SQLite.
 - Supervision settings are core launch-only settings and are not stored in SQLite.
 - The send concurrency cap `send_concurrency_cap` is a core launch-only setting and is not stored in SQLite.
 
@@ -38,11 +42,13 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 - A one-time notice has no case and no stored state for persistence, escalation, or user action. Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings. A give-up writes to `klaxoffCore.deliveryFailed`. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - Case is an internal Klaxoff core idea only. A case is the stored item that stays open until the source or a user resolves it, and it handles stateful effluent messaging.
 - An open case is looked up by source and subject. That lookup is kept and is no longer under discussion.
+- The `cases` table stores notice content alongside its identity and escalation state: notice `id`, sender `time`, `received_at`, `title`, and `body`. Every scheduled message for that case, including repeats, escalations, and resolution notices, can be built from the case.
 - When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
 
 ### Scheduled messages
 
 - The scheduled messages table is adopted. It is the durable queue of messages that are due to be sent later: next escalation sends for a case, and similar later sends. Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
+- Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. Scheduled messages, outbox entries, and held messages store the case notice content in their own native SQLite columns, plus adapter, target, and delivery kind. Delivery kinds are notice, resolution notice, and digest. `severitydecrease` stays an input-only flag and is not delivered. See [docs/planning/slogEffluent.md](slogEffluent.md).
 - The message queue lives in the database.
 - Index `scheduled_messages` on `due_at`. Core uses one timer for the earliest due message. When that timer wakes, core checks that the row is still live before sending, then sets the timer for the next due message. The database entry is the source of truth.
 - After a send that should happen again later, the next scheduled message is recorded.
@@ -50,9 +56,9 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 ### Outbox
 
-- The outbox table is adopted. It is different from scheduled messages. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
+- The outbox table is adopted. It is different from scheduled messages. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that adapters without delivery receipt acknowledgement do not go to the outbox. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted, along with the case and its scheduled messages.
-- All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. Once the next attempt time is determined, the outbox entry is updated with the new timing. The outbox stores `first_attempt_at` and `attempt_count` with `next_attempt_at`. A give-up writes to `klaxoffCore.deliveryFailed` and clears the outbox entry.
+- All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. Once the next attempt time is determined, the outbox entry is updated with the new timing. The outbox stores `first_attempt_at` and `attempt_count` with `next_attempt_at`. A give-up writes to `klaxoffCore.deliveryFailed` and clears the outbox entry. The give-up time defined by an adapter serves as both the outbox timeout and the send-call timeout.
 - Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings.
 
 ### Configuration stored in full
@@ -70,7 +76,7 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 Also stored in SQLite:
 
 - routing rules
-- recipient and channel targets
+- recipient and effluent targets
 - mute rules
 - topic configuration, including escalation levels, level targets, and per-target ack timeouts
 - scheduled messages
@@ -80,23 +86,23 @@ Also stored in SQLite:
 - server time zone
 - effluent adapter configuration (`effluent_adapter_config`)
 - influent adapter configuration (`influent_adapter_config`)
+- published influent sources (`sources`)
 
-Effluent adapter configuration belongs in SQLite so it can be changed while Klaxoff is running.
+Effluent adapter configuration belongs in SQLite so it can be changed while Klaxoff is running. Target definitions live in the stored SQLite blob in `effluent_adapter_config`.
 
-Core stays blind to adapter config schemas. Static launch-only adapter config is `influent_config.<name>` and is not written to SQLite. Runtime setup values in `influent_setup.<name>` seed an empty SQLite row on first launch only. Supervision settings are also launch-only and are not written to SQLite. The send concurrency cap `send_concurrency_cap` is also launch-only and is not written to SQLite. How later effluent-specific sources combine can still be discussed with the slog effluent channel (#15) and dockerization (#23).
+Core stays blind to adapter config schemas. Static launch-only adapter config is `influent_config.<name>` and `effluent_config.<name>`, and is not written to SQLite. Runtime setup values in `influent_setup.<name>` seed an empty SQLite row on first launch only. `effluent_setup.<name>` seeds `effluent_adapter_config` only when that adapter has no stored row. Supervision settings are also launch-only and are not written to SQLite. The send concurrency cap `send_concurrency_cap` is also launch-only and is not written to SQLite. The slog adapter's backoff, give-up time, and consecutive-failure count are launch-only config values and are not written to SQLite. Effluent config reuses the influent pattern. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 ### Schema changes
 
-- Schema changes use schema versions with a migration facility.
-- The storage package handles schema validation and migration.
-- Storage operations include validate-schema and attempt-migration.
-- A fresh database receives the current schema in one application, not by replaying earlier development steps.
-- One recorded schema version distinguishes an older or newer database from the current schema.
-- On launch, a same-version database is validated before launch and otherwise left unchanged.
-- A database newer than this build fails launch.
-- An older database is migrated on a temporary copy. The current schema owns one ETL function, updated when the schema changes. That ETL chooses the upgrade path from the database's source version. The temporary database is validated, and the original file is replaced only when validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
-- The migration runner receives the target version, the expected schema, and the ETL function as inputs. Production launch passes the current schema version, the current expected schema, and the current ETL function.
-- The current schema version is 5. Version 4 indexed `scheduled_messages` on `due_at` and `cases` on `next_escalation_at`, and stored whether a target is dead. Version 5 stores outbox retry timing in `first_attempt_at` and `attempt_count`.
+- The current schema version is 1.
+- Until Klaxoff 1.0, schema changes stay at version 1. Do not bump the schema version when making changes.
+- ETL and migration logic come only after Klaxoff 1.0.
+- The storage package handles schema validation.
+- Storage operations include validate-schema.
+- A fresh database receives the current schema in one application, recorded as version 1, not by replaying earlier development steps.
+- One recorded schema version identifies the current schema.
+- On launch, a database recorded as version 1 is validated against the current schema and otherwise left unchanged.
+- If a database already exists and is not the current v1 schema, launch fails. Storage does not migrate that database, and the original file is left untouched.
 
 ### Tables in scope
 
@@ -107,6 +113,7 @@ Obvious from the existing design:
 - The cases table holds one open case per source and subject.
 - Lookup of an open case uses source and subject.
 - The topic is stored on the case so core can find a topic's open cases after a config change. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- The `cases` table stores notice content alongside its identity and escalation state: notice `id`, sender `time`, `received_at`, `title`, and `body`.
 - Cases already store `next_escalation_at`. Index `next_escalation_at` so core can find cases whose level is due to change.
 - When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
 
@@ -120,8 +127,10 @@ Obvious from the existing design:
 - A due time is an obvious column. Index `scheduled_messages` on `due_at`.
 - A scheduled message that belongs to a case has a link to that case.
 - Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
+- Scheduled messages store the case notice content in their own native SQLite columns, plus adapter, target, and delivery kind. Delivery kinds are notice, resolution notice, and digest.
 - When a case is resolved, by a user or by the source, any scheduled messages for that case are removed.
 - When a target dies, any scheduled messages for that target are removed.
+- When a target is no longer enumerated, pending scheduled messages for that target are removed. The routing schedule that names that target stays. Held messages for that target are also dropped.
 
 The rest of the schema is work in progress.
 
@@ -130,11 +139,14 @@ The rest of the schema is work in progress.
 Obvious from the existing design:
 
 - The outbox table is different from scheduled messages.
-- Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox.
+- Outbox entries store the case notice content in their own native SQLite columns, plus adapter, target, and delivery kind. Delivery kinds are notice, resolution notice, and digest.
+- Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that adapters without delivery receipt acknowledgement do not go to the outbox.
 - A next attempt time is used when a send fails, or when a delivery receipt is still outstanding, and the adapter's backoff settings have determined the retry schedule.
 - The outbox stores `first_attempt_at` and `attempt_count` with `next_attempt_at` so retry timing is kept on the outbox.
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted.
 - When a target dies, its outbox entries are removed along with its scheduled messages.
+- When a target is no longer enumerated, pending outbox entries for that target are removed.
+- A send interrupted by shutdown leaves the outbox entry alone. It does not count as a send failure and does not write a failed output-log row. The next start resends it.
 
 The rest of the schema is work in progress.
 
@@ -150,6 +162,7 @@ Obvious from the existing design:
 - Ack timeouts are stored on each target of each level.
 - Topic configuration is stored in `routing_rules`, `escalation_levels`, `level_targets`, `mute_rules`, and `targets`. Unused tables `topic_configuration` and `mute_schedules` were removed. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - `targets` stores whether a target is dead so that state survives a restart.
+- Removing a target from the published list removes its death status. Re-adding that target treats it as alive until it is marked dead again by consecutive send failures.
 
 The rest of the schema is work in progress.
 
@@ -168,7 +181,9 @@ Obvious from the existing design:
 
 - `held_messages` holds consolidation messages, separate from scheduled messages, until the digest window ends.
 - It stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Digests keep each held notice's original held time via `held_at`.
+- Held messages store the case notice content in their own native SQLite columns, plus adapter, target, and delivery kind.
 - When a target dies, its held messages are removed along with its scheduled messages.
+- When a target is no longer enumerated, that target's held messages are dropped as well as its pending outbox and scheduled messages. The routing schedule that names that target stays.
 
 The rest of the schema is work in progress.
 
@@ -177,6 +192,9 @@ The rest of the schema is work in progress.
 Obvious from the existing design:
 
 - The logs record inputs and delivery records.
+- The output log records one row for each send attempt, including when the delivery is a digest that covers several cases.
+- A digest's output-log row leaves `case_id` empty.
+- A send interrupted by shutdown does not write a failed output-log row.
 - They are pruned by retention settings.
 
 The rest of the schema is work in progress.
@@ -214,6 +232,7 @@ The scheduled messages table is adopted.
 - check that a scheduled message is still live
 - remove the scheduled messages for a case when the case is resolved
 - remove the scheduled messages for a target when that target dies
+- remove the pending scheduled messages for a target when that target is no longer enumerated
 - record the next scheduled message after a send
 
 ### Outbox
@@ -226,6 +245,7 @@ The outbox table is adopted. It is different from scheduled messages.
 - update an outbox entry with the next attempt time
 - delete the outbox entries for a case when the case is resolved
 - delete the outbox entries for a target when that target dies
+- delete the pending outbox entries for a target when that target is no longer enumerated
 - list outbox entries that are due for another attempt
 - list unconfirmed outbox entries, for resend after a restart
 
@@ -272,7 +292,7 @@ List and save were reviewed as good.
 - add a routing rule
 - delete a routing rule
 
-### Recipient and channel targets
+### Recipient and effluent targets
 
 Existing methods were reviewed as good.
 
@@ -306,7 +326,7 @@ Includes the versioned plugin settings blob. The table is `effluent_adapter_conf
 - save an adapter's configuration
 - list configured adapters
 
-Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob.
+Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob. Target definitions live in this blob. Adapters validate config with `ValidateConfig`. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was.
 
 ### Influent adapter configuration
 
@@ -315,7 +335,7 @@ Added to the list because the owner stated that plugin settings blobs will be st
 - get an adapter's configuration
 - set an adapter's configuration
 
-Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. Influent plugins validate this way, as effluent plugins do. Runtime adapter config, including HTTP API key hashes, lives in this table.
+Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. Influent plugins validate this way, as effluent plugins do. Runtime adapter config, including HTTP API key hashes, lives in this table. Influent adapters validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
 
 ### Log retention settings
 
@@ -349,21 +369,19 @@ An empty database is one that has just been created and has no previously stored
 
 Existing methods were reviewed as good.
 
-Used by migrations on launch.
+Used on launch to identify the current schema.
 
 - read the schema version
-- record the schema version after a migration
+- record the schema version
 
-The storage package handles schema validation and migration. These operations are included:
+The storage package handles schema validation. These operations are included:
 
 - validate the schema
-- attempt a migration
 
-A same-version database is validated before launch. An older database is migrated on a temporary copy through the current schema ETL, then validated, and the original file is replaced only after that validation passes.
+A database recorded as version 1 is validated before launch. An existing database that is not the current v1 schema fails launch and is not migrated.
 
 ## Open questions
 
 These items are still undecided, or are left for later.
 
 - Full schemas for the tables will be handled later.
-- How later effluent adapter configuration from SQLite, Compose environment variables, a non-core config file, and runtime flags would combine. Deferred to the later effluent discussion.
