@@ -10,7 +10,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 1 is the project skeleton: Go module layout and the config file.
 
-Dockerization (container image and Docker Compose) is not part of this step. It is step 12.
+Dockerization (container image and Docker Compose) is not part of this step. It is #23.
 
 ### Module and file structure
 
@@ -19,7 +19,7 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 - `cmd/klaxoff/main.go` is the entry point. `cmd/` holds programs. `klaxoff/` names the one program built. A later second program would get its own folder under `cmd/`.
 - `main` stays thin: it reads config, wires packages together, and handles startup and shutdown.
 - `internal/` holds the real code, in packages for config, core, storage, influent, and effluent. The `internal/` rule stops other modules from importing them. Packages inside Klaxoff can still import them.
-- Also at the root: `docs/` (`design.md` and planning notes), `go.mod` and `go.sum`, `README.md`, and later an example config file. The Dockerfile and Compose file come in step 12.
+- Also at the root: `docs/` (`design.md` and planning notes), `go.mod` and `go.sum`, `README.md`, and later an example config file. The Dockerfile and Compose file come in #23.
 
 ### Config file
 
