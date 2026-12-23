@@ -1,0 +1,60 @@
+# Outbound queueing
+
+This document records decisions agreed so far for step 7, outbound message queueing and retries (issue #13). Agreed decisions are listed first. Open questions are listed separately. Nothing here should be read as a decision beyond what has been agreed.
+
+The owner uses **influent** for inputs and **effluent** for outputs. Those terms are used below.
+
+## Agreed decisions
+
+### Scope of this step
+
+Step 7 is planning outbound message queueing and retries: how due scheduled messages are found, how escalation due times are found, how every due message moves to the outbox before a send, how send failures and delivery receipts are retried or given up, how mutes apply to outbox reattempts, how send attempts are logged, how a target is marked dead, and how sends run concurrently.
+
+This step records the #13 decisions below. It replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures.
+
+### Due scheduled messages
+
+Index `scheduled_messages` on `due_at`. Core uses one timer for the earliest due message. When that timer wakes, core checks that the row is still live before sending, then sets the timer for the next due message. The database entry remains the source of truth.
+
+### Escalation due times
+
+Optimize the escalation loop. Only look up a case's pending messages if that case escalated. Cases already store `next_escalation_at`, so index that too so core can find cases whose level is due to change.
+
+### Outbox before the send
+
+Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter.
+
+This is the same for one-time notices and for cases. This replaces the earlier decision that the outbox holds only messages whose delivery receipt has not been confirmed, and that channels without delivery receipt acknowledgement do not go to the outbox.
+
+### Delivery receipts
+
+The adapter reports a delivery receipt back to core, and core then clears the outbox entry. A late receipt after core has given up is ignored. On restart, unconfirmed outbox entries are resent.
+
+### Backoff and give-up
+
+All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. A give-up writes to `klaxoffCore.deliveryFailed`. Core waits for up to the give-up time for the adapter, then moves on. That give-up time is one number, owned by the adapter.
+
+This replaces the earlier possibility of a discard timeout that was not a firm requirement.
+
+### Mutes on outbox reattempts
+
+Check mutes before reattempting outbox entries.
+
+### Output log
+
+Every send attempt, including failures and retries, is written to the output log.
+
+### Dead targets
+
+A target that gets a declared number of consecutive send failures is marked dead, much like a dead adapter, and can be restarted like a dead adapter. The adapter declares that consecutive-failure count. Marking a target dead writes to `klaxoffCore.targetUnreachable`. A dead target stays dead across a Klaxoff restart until someone restarts that target. When a target dies, later messages for it are dropped and its scheduled messages are deleted. Only live targets are sent and consolidated. When a dead target is restarted, it waits for the next scheduled repeat.
+
+### Concurrent sends
+
+Different targets can be sent concurrently. One target's messages stay in order. A server-level configurable cap limits sending concurrency and defaults to 10. Only running sends count against that cap.
+
+## Open questions
+
+These items are still undecided, or are left for later.
+
+- Full table schemas will be handled later.
+- User ack transport, and user resolve architecture, are TBD and covered in #19.

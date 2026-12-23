@@ -34,7 +34,7 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 - The required influent adapter message types are `klaxoff.notify` (notice) and `klaxoff.resolve` (resolved). Users will also need a resolved message type and an ack message type. Their architecture is TBD and is covered in #19.
 - Whether a notify is one-time or opens a case is Klaxoff configuration, set per routing rule, not something the influent message distinguishes. A routing rule is a topic + severity combination. The one-time flag is on that routing rule. A one-time route declares the flag and defines its targets on level 0. One-time routes use the same SQL data structure as repeat messages. Do not require or consult the repeat intervals on targets for one-time flagged schedules. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic/severity defaults to a case. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
-- A one-time notice has no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
+- A one-time notice has no case and no stored state for persistence, escalation, or user action. Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings. A give-up writes to `klaxoffCore.deliveryFailed`. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - Case is an internal Klaxoff core idea only. A case is the stored item that stays open until the source or a user resolves it, and it handles stateful effluent messaging.
 - An open case is looked up by source and subject. That lookup is kept and is no longer under discussion.
 - When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
@@ -50,11 +50,10 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 ### Outbox
 
-- The outbox table is adopted. It is different from scheduled messages. It holds messages that have been sent but whose delivery receipt has not been confirmed.
-- Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
+- The outbox table is adopted. It is different from scheduled messages. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted, along with the case and its scheduled messages.
-- Receipt failure handling is statically defined for each effluent plugin. For example, a REST API may need exponential backoff, or handling based on the error code. The plugin determines the retry scheduling. Once the next attempt time is determined, the outbox entry is updated with the new timing.
-- On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
+- All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. Once the next attempt time is determined, the outbox entry is updated with the new timing. A give-up writes to `klaxoffCore.deliveryFailed`.
+- Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings.
 
 ### Configuration stored in full
 
@@ -127,14 +126,13 @@ The rest of the schema is work in progress.
 Obvious from the existing design:
 
 - The outbox table is different from scheduled messages.
-- It holds messages that have been sent but whose delivery receipt has not been confirmed.
-- Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
-- A next attempt time is used when a receipt fails and the plugin has determined the retry schedule.
+- Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox.
+- A next attempt time is used when a send fails, or when a delivery receipt is still outstanding, and the adapter's backoff settings have determined the retry schedule.
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted.
 
 The rest of the schema is work in progress.
 
-One-time notices have no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
+One-time notices have no case and no stored state for persistence, escalation, or user action. Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings. A give-up writes to `klaxoffCore.deliveryFailed`. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
 #### Topic configuration
 
