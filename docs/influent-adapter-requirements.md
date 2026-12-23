@@ -104,7 +104,7 @@ System status needs clearing from the source. A source resolve is how that happe
 
 A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. One-time remains a setting on the routing rule. A one-time route declares that flag and defines its targets on level 0. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic and severity defaults to a case.
 
-A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
+A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message for each target on level 0. One-time routes use the same SQL data structure as repeat messages.
 
 If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes.
 

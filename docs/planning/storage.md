@@ -33,7 +33,7 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 ### Notices and cases
 
 - The required influent adapter message types are `klaxoff.notify` (notice) and `klaxoff.resolve` (resolved). Users will also need a resolved message type and an ack message type. Their architecture is TBD and is covered in #19.
-- Whether a notify is one-time or opens a case is Klaxoff configuration, set per routing rule, not something the influent message distinguishes. A routing rule is a topic + severity combination. The one-time flag is on that routing rule. A one-time route declares the flag and defines its targets on level 0. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic/severity defaults to a case. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- Whether a notify is one-time or opens a case is Klaxoff configuration, set per routing rule, not something the influent message distinguishes. A routing rule is a topic + severity combination. The one-time flag is on that routing rule. A one-time route declares the flag and defines its targets on level 0. One-time routes use the same SQL data structure as repeat messages. Do not require or consult the repeat intervals on targets for one-time flagged schedules. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic/severity defaults to a case. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - A one-time notice has no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
 - Case is an internal Klaxoff core idea only. A case is the stored item that stays open until the source or a user resolves it, and it handles stateful effluent messaging.
 - An open case is looked up by source and subject. That lookup is kept and is no longer under discussion.
@@ -41,7 +41,7 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 ### Scheduled messages
 
-- The scheduled messages table is adopted. It is the durable queue of messages that are due to be sent later: next escalation sends for a case, and similar later sends.
+- The scheduled messages table is adopted. It is the durable queue of messages that are due to be sent later: next escalation sends for a case, and similar later sends. Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
 - The message queue lives in the database.
 - A messaging process, or timers, finds entries that are due. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is.
 - After a send that should happen again later, the next scheduled message is recorded.
@@ -117,6 +117,7 @@ Obvious from the existing design:
 - The table is the durable queue of messages due to be sent later.
 - A due time is an obvious column.
 - A scheduled message that belongs to a case has a link to that case.
+- Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
 - When a case is resolved, by a user or by the source, any scheduled messages for that case are removed.
 
 The rest of the schema is work in progress.

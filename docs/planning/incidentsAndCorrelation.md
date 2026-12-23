@@ -30,7 +30,7 @@ The correlation key only identifies the case. Routing does not depend on it.
 
 `klaxoff.notify` is a normal alert or reminder. If no case is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat. A repeat only changes the underlying case row if the severity has changed. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
-A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. Incoming notices carry no one-time flag or field. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
+A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. Incoming notices carry no one-time flag or field. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message for each target on level 0.
 
 If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
 

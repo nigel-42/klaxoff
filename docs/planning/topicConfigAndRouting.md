@@ -10,7 +10,9 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 6 is planning topic configuration and routing: each topic stores its full config, and each escalation level of each severity curve has a full definition of targets and per-target frequency.
 
-This step records the already-agreed topic, routing-rule, escalation, mute, ack, consolidation, and resolution-notice decisions from [docs/design.md](../design.md), plus the #11 decisions for seeding, relational storage, target references, durations, one-time routes, missing topic/severity configuration, mute rule shape, per-target ack timeout, consolidation density, resolution-notice opt-in, time zone, config changes on open cases, the table layout, and internal `klaxoffCore` topics.
+This step records the already-agreed topic, routing-rule, escalation, mute, ack, consolidation, and resolution-notice decisions from [docs/design.md](../design.md), plus the #11 decisions for seeding, relational storage, target references, durations, one-time routes, missing topic/severity configuration, mute rule shape, per-target ack timeout, consolidation density, resolution-notice opt-in, time zone, config changes on open cases, the table layout, internal `klaxoffCore` topics, scheduled-message rows, and held messages.
+
+Mutes and escalation are in scope for this topic-configuration plan and its implementation. Acks stay out of this implementation because acks have a user input that is not well defined. Ack transport and user resolve architecture remain for #19. The ack timeout configuration itself is stored on each target of each level.
 
 ### Seeding and encoding
 
@@ -24,19 +26,23 @@ Level routes refer to effluent targets by a stable name. An effluent adapter pub
 
 An effluent target is still one person on one channel. A level target points at that adapter-qualified name.
 
+If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
+
 ### Level duration and repeat interval
 
 A level duration is the number of seconds that the current level's routing rules are used, counted from case open or from when the previous level ended. If the duration is blank, there is no further escalation. Store it as whole seconds.
 
-The repeat interval is the interval at which to notify, in seconds. Each target on a level has its own repeat interval. It is required on schedules. Schedules are for cases that require resolution, which is a system for repeat notification.
+The repeat interval is the interval at which to notify, in seconds. Each target on a level has its own repeat interval. It is required on schedules for cases that require resolution, which is a system for repeat notification. Do not require or consult the repeat intervals on targets for one-time flagged schedules.
 
 Escalation levels remain 0 through 255. A schedule remains the topic + severity routing definition. Klaxoff still computes the current escalation level from the time elapsed since the case opened.
 
 ### One-time routes
 
-One-time versus case stays a setting on the routing rule (topic + severity). The one-time flag is on the topic and severity routing rule in the relational table structure. Incoming notices carry no one-time flag. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
+One-time versus case stays a setting on the routing rule (topic + severity). The one-time flag is on the topic and severity routing rule in the relational table structure. Incoming notices carry no one-time flag. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message for each target on level 0.
 
 A one-time route is a topic and severity that declares the one-time flag and defines its targets on level 0.
+
+One-time routes use the same SQL data structure as repeat messages. The SQL data structure for topic configuration is the same for one-time and repeat messages. Do not require or consult the repeat intervals on targets for one-time flagged schedules.
 
 If a case is already open and the matching routing rule is one-time, that open case is closed.
 
@@ -56,7 +62,7 @@ The current code still treats an unconfigured topic/severity combination as a ca
 
 Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`.
 
-`klaxoffCore.missingTopic` reports missing topic/severity configuration. `klaxoffCore.missingTarget` is written when a target is missing while attempting to use an adapter.
+`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
 
 If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
@@ -105,7 +111,7 @@ Opting out of cross-topic consolidation is a flag in the level's definition. A o
 
 Keep the existing consolidation precedence: if the routing rule or schedule declares that it does not want cross-topic consolidation, use that schedule's own consolidation rule. If that schedule has no consolidation rule, there is no consolidation. Otherwise, if the target has a cross-topic consolidation rule, that rule overrides the schedule rule. Otherwise use the schedule's own consolidation rule if one is set.
 
-Held messages for consolidation live in `held_messages`, separate from scheduled messages, until the digest window ends.
+Held messages for consolidation live in `held_messages`, separate from scheduled messages, until the digest window ends. `held_messages` stores the target, the case, the held notice, and when the consolidation window ends.
 
 ### Resolution notices
 
@@ -137,7 +143,7 @@ The basic unit is a topic and severity level. Each level has a level value 0-255
 
 `escalation_levels`: one row is one level of that topic and severity. Columns: `topic`, `severity`, `level` (0-255), `duration_seconds`, `skip_cross_topic`. `duration_seconds` is blank when there is no further escalation. `skip_cross_topic` is the flag that opts that level out of cross-topic consolidation.
 
-`level_targets`: one row is one target on that level. Columns: `topic`, `severity`, `level`, `adapter`, `target`, `repeat_seconds`, `ack_timeout_seconds`, `resolution_notice`, `consolidation_quantity`, `consolidation_period_seconds`. The consolidation columns are that target's own density limit on that level.
+`level_targets`: one row is one target on that level. Columns: `topic`, `severity`, `level`, `adapter`, `target`, `repeat_seconds`, `ack_timeout_seconds`, `resolution_notice`, `consolidation_quantity`, `consolidation_period_seconds`. The consolidation columns are that target's own density limit on that level. One-time routes use this same SQL data structure as repeat messages. Do not require or consult `repeat_seconds` for one-time flagged schedules.
 
 `mute_rules`: one row is one mute rule for that target on that level. Columns: `topic`, `severity`, `level`, `adapter`, `target`, `position`, `days`, `start_time`, `end_time`, `date`, `from_at`, `until_at`.
 
@@ -147,15 +153,17 @@ The basic unit is a topic and severity level. Each level has a level value 0-255
 
 `case_acks`: live acks, one row per case and target, with the ack-received time. An ack still covers only the targets it names.
 
-`held_messages`: a held-messages table for consolidation, separate from scheduled messages, holds messages until the digest window ends.
+`held_messages`: a held-messages table for consolidation, separate from scheduled messages. It stores the target, the case, the held notice, and when the consolidation window ends.
 
-The queues, logs, adapter config, and settings tables stay as they are.
+Scheduled messages stay the durable queue of later sends. Add the adapter and target to each scheduled message, so each target on a level gets its own scheduled-message row.
+
+The queues, logs, adapter config, and settings tables stay as they are, with those scheduled-message columns added.
 
 Fold the old `topic_configuration` columns `configuration`, `escalations`, and `ack_limits`, and the old `mute_schedules` table, into this relational layout.
 
 ### How core uses the layout
 
-When a notice arrives, core looks up the routing rule for that topic and severity. If there is no row, the message is dropped as missing config and `klaxoffCore.missingTopic` is reported. Otherwise core reads that rule's levels in order, adds up the durations, and picks the level for the time since the case opened. Then it reads that level's targets and their mute rules. If a target is missing while attempting to use an adapter, core writes `klaxoffCore.missingTarget`.
+When a notice arrives, core looks up the routing rule for that topic and severity. If there is no row, the message is dropped as missing config and `klaxoffCore.missingTopic` is reported. Otherwise core reads that rule's levels in order, adds up the durations, and picks the level for the time since the case opened. Then it reads that level's targets and their mute rules. Each target on a level gets its own scheduled-message row, with the adapter and target stored on that row. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. For one-time flagged schedules, do not require or consult the repeat intervals on targets.
 
 ## Open questions
 

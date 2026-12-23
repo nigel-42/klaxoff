@@ -28,7 +28,7 @@ A nil error from Submit means it is safe to acknowledge. Distinct error types te
 
 ### Save before acknowledge
 
-A single storage method performs all writes for an incoming notice in one database transaction. Those writes are the input log entry, the case open, update, or close as applicable, and a scheduled message due now. All of those writes succeed, or none of them do.
+A single storage method performs all writes for an incoming notice in one database transaction. Those writes are the input log entry, the case open, update, or close as applicable, and a scheduled message due now for each target on the matching level. Each scheduled message stores the adapter and target. All of those writes succeed, or none of them do.
 
 The adapter acknowledges only after that method returns without error.
 
@@ -38,15 +38,15 @@ There is no new table, and no separate inbox table. Routing and sending later wo
 
 One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. A routing rule is a topic + severity combination. Incoming notices carry no one-time flag or field. Klaxoff, as router and scheduler, owns that decision.
 
-The only difference is that a one-time notice is not written to the cases table, because there is nothing to resolve. It still gets the input log entry and a scheduled message.
+The only difference is that a one-time notice is not written to the cases table, because there is nothing to resolve. It still gets the input log entry and a scheduled message for each target on level 0. One-time routes use the same SQL data structure as repeat messages. Do not require or consult the repeat intervals on targets for one-time flagged schedules.
 
 ### What the save writes
 
 What the save writes depends on the notice:
 
-- A `klaxoff.notify` with no open case gets the log entry, a new case, and a scheduled message due now. #6 stores the severity on that case.
+- A `klaxoff.notify` with no open case gets the log entry, a new case, and a scheduled message due now for each target on the matching level. #6 stores the severity on that case.
 - A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
-- A one-time notice has no case. It is not written to the cases table. It gets the log entry and a scheduled message.
+- A one-time notice has no case. It is not written to the cases table. It gets the log entry and a scheduled message for each target on level 0.
 - A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries, per the existing design.
 - A resolve with no matching case is recorded and ignored.
 
