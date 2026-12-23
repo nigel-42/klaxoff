@@ -353,5 +353,4 @@ A same-version database is validated before launch. An older database is migrate
 These items are still undecided, or are left for later.
 
 - Full schemas for the tables will be handled later.
-- Topic configuration table layout is recorded in #11 and implemented in #12. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - How later effluent adapter configuration from SQLite, Compose environment variables, a non-core config file, and runtime flags would combine. Deferred to the later effluent discussion.

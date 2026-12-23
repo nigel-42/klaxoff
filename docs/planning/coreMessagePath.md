@@ -70,5 +70,4 @@ Each step is one commit and one sub-issue.
 These items are still undecided, or are left for later.
 
 - User resolved and ack message types, and their architecture, are TBD and covered in #19.
-- HTTP adapter details and authentication were planned in #7 and implemented in #8.
 - Full table schemas will be handled later.

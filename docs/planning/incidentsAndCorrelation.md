@@ -140,4 +140,3 @@ These items are still undecided, or are left for later.
 
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
 - Full table schemas will be handled later.
-- Topic configuration and routing were planned in #11 and implemented in #12. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).

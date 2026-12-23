@@ -56,17 +56,13 @@ When a notice arrives, core looks up the routing rule for that topic and severit
 
 If an open case receives a higher severity whose config is missing, drop that notify, report `klaxoffCore.missingTopic`, and leave the open case on its current severity.
 
-An unconfigured topic/severity combination is dropped, does not open a case, and reports `klaxoffCore.missingTopic`.
-
 ### Internal topics
 
 Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`.
 
-`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
+`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. Later outbound-queueing decisions also write to `klaxoffCore.deliveryFailed` and `klaxoffCore.targetUnreachable`. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
 If an internal `klaxoffCore` topic has no matching route, just write to slog.
-
-Internal topics use the capitalization `klaxoffCore`, including `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`. Later outbound-queueing decisions also write to `klaxoffCore.deliveryFailed` and `klaxoffCore.targetUnreachable`. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
 ### Resolve after topic config is gone
 
@@ -118,8 +114,6 @@ Held messages for consolidation live in `held_messages`, separate from scheduled
 The resolution-notice opt-in is set for each target on each level, not on the target itself.
 
 A mute still blocks a resolution notice. An ack does not. Resolution notices still go through consolidation. When a case closes, resolution notices still use the opt-in flags on the case's current escalation level.
-
-The resolution-notice opt-in is stored on each target of each level.
 
 ### Time zone
 
