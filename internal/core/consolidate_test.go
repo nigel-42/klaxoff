@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -118,15 +117,14 @@ func TestConsolidationDigestWhenTwoHeldRemain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var digest digestPayload
 	found := false
 	for _, msg := range due {
-		if err := json.Unmarshal([]byte(msg.Payload), &digest); err == nil && digest.Digest {
+		if msg.Kind == storage.KindDigest {
 			found = true
-			if len(digest.Messages) != 2 {
-				t.Fatalf("digest messages = %#v", digest.Messages)
+			if len(msg.Digest) != 2 {
+				t.Fatalf("digest messages = %#v", msg.Digest)
 			}
-			for _, item := range digest.Messages {
+			for _, item := range msg.Digest {
 				if len(item.Times) != 1 {
 					t.Fatalf("digest times = %#v", item.Times)
 				}
@@ -150,7 +148,7 @@ func TestDigestWritesDuplicateOnceWithOriginalTimes(t *testing.T) {
 		if _, err := store.AddHeldMessage(storage.HeldMessage{
 			Adapter:      "slog",
 			Target:       "ops",
-			Payload:      `{"id":"same"}`,
+			NoticeID:     "same",
 			WindowEndsAt: windowEnd,
 			HeldAt:       heldAt,
 		}); err != nil {
@@ -167,15 +165,14 @@ func TestDigestWritesDuplicateOnceWithOriginalTimes(t *testing.T) {
 	if len(due) != 1 {
 		t.Fatalf("digest scheduled = %#v", due)
 	}
-	var digest digestPayload
-	if err := json.Unmarshal([]byte(due[0].Payload), &digest); err != nil {
-		t.Fatal(err)
+	if due[0].Kind != storage.KindDigest {
+		t.Fatalf("scheduled kind = %q, want digest", due[0].Kind)
 	}
-	if len(digest.Messages) != 1 || len(digest.Messages[0].Times) != 2 {
-		t.Fatalf("duplicate digest = %#v", digest.Messages)
+	if len(due[0].Digest) != 1 || len(due[0].Digest[0].Times) != 2 {
+		t.Fatalf("duplicate digest = %#v", due[0].Digest)
 	}
-	if !digest.Messages[0].Times[0].Equal(first) || !digest.Messages[0].Times[1].Equal(second) {
-		t.Fatalf("duplicate times = %#v, want %v and %v", digest.Messages[0].Times, first, second)
+	if !due[0].Digest[0].Times[0].Equal(first) || !due[0].Digest[0].Times[1].Equal(second) {
+		t.Fatalf("duplicate times = %#v, want %v and %v", due[0].Digest[0].Times, first, second)
 	}
 }
 

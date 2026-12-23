@@ -21,13 +21,18 @@ var currentSchema = []tableSchema{
 	{name: "cases", columns: []string{
 		"id", "source", "subject", "topic", "severity",
 		"escalation_level", "next_escalation_at", "started_at",
+		"notice_id", "time", "received_at", "title", "body",
 	}},
 	{name: "scheduled_messages", columns: []string{
-		"id", "case_id", "due_at", "payload", "resolution_notice", "adapter", "target",
+		"id", "case_id", "due_at", "resolution_notice", "adapter", "target",
+		"notice_id", "source", "subject", "topic", "severity",
+		"time", "received_at", "title", "body", "kind", "digest",
 	}},
 	{name: "outbox", columns: []string{
-		"id", "case_id", "next_attempt_at", "payload", "resolution_notice", "adapter", "target",
+		"id", "case_id", "next_attempt_at", "resolution_notice", "adapter", "target",
 		"first_attempt_at", "attempt_count",
+		"notice_id", "source", "subject", "topic", "severity",
+		"time", "received_at", "title", "body", "kind", "digest",
 	}},
 	{name: "routing_rules", columns: []string{
 		"topic", "severity", "one_time",
@@ -51,7 +56,12 @@ var currentSchema = []tableSchema{
 		"case_id", "adapter", "target", "acked_at",
 	}},
 	{name: "held_messages", columns: []string{
-		"id", "case_id", "adapter", "target", "payload", "window_ends_at", "held_at", "resolution_notice",
+		"id", "case_id", "adapter", "target", "window_ends_at", "held_at", "resolution_notice",
+		"notice_id", "source", "subject", "topic", "severity",
+		"time", "received_at", "title", "body", "kind", "digest",
+	}},
+	{name: "sources", columns: []string{
+		"adapter", "name",
 	}},
 	{name: "influent_adapter_config", columns: []string{
 		"name", "settings", "blob_version",

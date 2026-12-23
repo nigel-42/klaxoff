@@ -33,9 +33,9 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 			c.StartedAt = time.Now().UTC()
 		}
 		res, err := tx.Exec(`
-			INSERT INTO cases (source, subject, topic, severity, escalation_level, next_escalation_at, started_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-		`, c.Source, c.Subject, c.Topic, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), formatTime(c.StartedAt))
+			INSERT INTO cases (source, subject, topic, severity, escalation_level, next_escalation_at, started_at, notice_id, "time", received_at, title, body)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, c.Source, c.Subject, c.Topic, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), formatTime(c.StartedAt), c.NoticeID, formatTime(c.Time), formatTime(c.ReceivedAt), c.Title, c.Body)
 		if err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
@@ -51,8 +51,8 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 			return fmt.Errorf("save incoming notice: update case id is required")
 		}
 		res, err := tx.Exec(`
-			UPDATE cases SET topic = ?, severity = ?, escalation_level = ?, next_escalation_at = ? WHERE id = ?
-		`, c.Topic, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), c.ID)
+			UPDATE cases SET topic = ?, severity = ?, escalation_level = ?, next_escalation_at = ?, notice_id = ?, "time" = ?, received_at = ?, title = ?, body = ? WHERE id = ?
+		`, c.Topic, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), c.NoticeID, formatTime(c.Time), formatTime(c.ReceivedAt), c.Title, c.Body, c.ID)
 		if err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
@@ -92,6 +92,7 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 	}
 	for _, msg := range write.ResolutionNotices {
 		msg.ResolutionNotice = true
+		msg.Kind = KindResolutionNotice
 		msg.CaseID = nil
 		if err := insertScheduled(tx, msg); err != nil {
 			return fmt.Errorf("save incoming notice: %w", err)
@@ -117,10 +118,19 @@ func insertScheduled(tx execer, msg ScheduledMessage) error {
 	if msg.DueAt.IsZero() {
 		return fmt.Errorf("scheduled message due time is required")
 	}
-	_, err := tx.Exec(`
-		INSERT INTO scheduled_messages (case_id, due_at, payload, resolution_notice, adapter, target)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, nullableID(msg.CaseID), formatTime(msg.DueAt), msg.Payload, boolToInt(msg.ResolutionNotice), msg.Adapter, msg.Target)
+	normalizeDelivery(&msg.DeliveryContent, msg.ResolutionNotice)
+	if msg.Kind == KindResolutionNotice {
+		msg.ResolutionNotice = true
+	}
+	args, err := deliveryArgs(msg.DeliveryContent)
+	if err != nil {
+		return err
+	}
+	insertArgs := append([]any{nullableID(msg.CaseID), formatTime(msg.DueAt), boolToInt(msg.ResolutionNotice), msg.Adapter, msg.Target}, args...)
+	_, err = tx.Exec(`
+		INSERT INTO scheduled_messages (case_id, due_at, resolution_notice, adapter, target, notice_id, source, subject, topic, severity, "time", received_at, title, body, kind, digest)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, insertArgs...)
 	return err
 }
 
@@ -131,10 +141,19 @@ func insertHeld(tx execer, msg HeldMessage) error {
 	if msg.HeldAt.IsZero() {
 		return fmt.Errorf("held message original time is required")
 	}
-	_, err := tx.Exec(`
-		INSERT INTO held_messages (case_id, adapter, target, payload, window_ends_at, held_at, resolution_notice)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, nullableID(msg.CaseID), msg.Adapter, msg.Target, msg.Payload, formatTime(msg.WindowEndsAt), formatTime(msg.HeldAt), boolToInt(msg.ResolutionNotice))
+	normalizeDelivery(&msg.DeliveryContent, msg.ResolutionNotice)
+	if msg.Kind == KindResolutionNotice {
+		msg.ResolutionNotice = true
+	}
+	args, err := deliveryArgs(msg.DeliveryContent)
+	if err != nil {
+		return err
+	}
+	insertArgs := append([]any{nullableID(msg.CaseID), msg.Adapter, msg.Target, formatTime(msg.WindowEndsAt), formatTime(msg.HeldAt), boolToInt(msg.ResolutionNotice)}, args...)
+	_, err = tx.Exec(`
+		INSERT INTO held_messages (case_id, adapter, target, window_ends_at, held_at, resolution_notice, notice_id, source, subject, topic, severity, "time", received_at, title, body, kind, digest)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, insertArgs...)
 	return err
 }
 

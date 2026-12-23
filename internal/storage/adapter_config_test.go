@@ -57,6 +57,14 @@ func TestAdapterConfigBlobAndVersion(t *testing.T) {
 	if len(listed) != 1 || listed[0].Name != "slog" {
 		t.Fatalf("ListEffluentAdapterConfig = %#v", listed)
 	}
+
+	influent, err := store.ListInfluentAdapterConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(influent) != 1 || influent[0].Name != "http" {
+		t.Fatalf("ListInfluentAdapterConfig = %#v", influent)
+	}
 }
 
 func TestAdapterConfigTablesUseRenamedSchemaNames(t *testing.T) {

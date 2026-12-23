@@ -130,11 +130,11 @@ func (h *Handler) RestartTarget(adapter, target string) error {
 				return Temporary(err)
 			}
 			if _, err := h.Store.RecordNextScheduledMessage(storage.ScheduledMessage{
-				CaseID:  &open.ID,
-				DueAt:   due,
-				Payload: string(payloadForCase(open, pending)),
-				Adapter: adapter,
-				Target:  target,
+				CaseID:          &open.ID,
+				DueAt:           due,
+				Adapter:         adapter,
+				Target:          target,
+				DeliveryContent: contentForCase(open, pending),
 			}); err != nil {
 				return Temporary(err)
 			}

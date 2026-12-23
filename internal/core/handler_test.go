@@ -28,6 +28,9 @@ func TestNewNotifyOpensCaseAndQueuesSend(t *testing.T) {
 	if opened.Severity != "critical" {
 		t.Fatalf("stored severity = %q, want critical", opened.Severity)
 	}
+	if opened.NoticeID != notice.ID || opened.Title != "Disk" || opened.Body != "low" {
+		t.Fatalf("stored case content = %#v", opened)
+	}
 
 	due, err := store.ListDueScheduledMessages(notice.Time.Add(time.Second))
 	if err != nil {
@@ -38,6 +41,9 @@ func TestNewNotifyOpensCaseAndQueuesSend(t *testing.T) {
 	}
 	if due[0].CaseID == nil || *due[0].CaseID != opened.ID {
 		t.Fatalf("scheduled case = %#v", due[0].CaseID)
+	}
+	if due[0].NoticeID != notice.ID || due[0].Title != "Disk" || due[0].Body != "low" {
+		t.Fatalf("scheduled content = %#v", due[0])
 	}
 
 	logs, err := store.ReadInputLog()
@@ -253,7 +259,7 @@ func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
 		CaseID:  &opened.ID,
 		DueAt:   first.Time.Add(time.Minute),
-		Payload: "pending-repeat",
+		Title: "pending-repeat",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +286,7 @@ func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) != 1 || pending[0].Payload == "pending-repeat" {
+	if len(pending) != 1 || pending[0].Title == "pending-repeat" {
 		t.Fatalf("scheduled after severity change = %#v, want the immediate new send", pending)
 	}
 	outbox, err := store.ListDueOutboxEntries(raise.ReceivedAt.Add(time.Second))
@@ -399,7 +405,7 @@ func TestOneTimeRouteClosesOpenCaseAfterEarlyExit(t *testing.T) {
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
 		CaseID:  &opened.ID,
 		DueAt:   first.Time,
-		Payload: "pending-repeat",
+		Title: "pending-repeat",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -744,6 +750,9 @@ func TestResolveQueuesResolutionNoticeForOptedInTargets(t *testing.T) {
 	}
 	if len(due) != 1 || !due[0].ResolutionNotice || due[0].CaseID != nil {
 		t.Fatalf("resolution notices = %#v, want one held flag for target %s/%s", due, opted.Adapter, opted.Target)
+	}
+	if due[0].Title != "Disk" || due[0].Body != "" {
+		t.Fatalf("resolution notice content = %#v, want title and empty body", due[0])
 	}
 }
 

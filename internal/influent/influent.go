@@ -18,13 +18,20 @@ type Sink interface {
 	Submit(ctx context.Context, notice core.Notice) error
 }
 
+// SourcePublisher replaces the adapter's published source list.
+type SourcePublisher interface {
+	PublishSources(ctx context.Context, sources []string) error
+}
+
 // Options are opaque launch inputs passed to an adapter. Core does not
 // interpret Config or Setup.
 type Options struct {
-	Config    json.RawMessage
-	Setup     json.RawMessage
-	LookupEnv func(string) (string, bool)
-	Store     storage.Storage
+	Config          json.RawMessage
+	Setup           json.RawMessage
+	LookupEnv       func(string) (string, bool)
+	Store           storage.Storage
+	Sink            Sink
+	SourcePublisher SourcePublisher
 }
 
 // Adapter is one compiled-in input plugin. Prepare runs before the run loop
@@ -33,8 +40,9 @@ type Options struct {
 type Adapter interface {
 	Name() string
 	Prepare(ctx context.Context, opts Options) error
-	Start(ctx context.Context, sink Sink) error
+	Start(ctx context.Context) error
 	Health(ctx context.Context) error
+	ValidateConfig(raw json.RawMessage) (json.RawMessage, error)
 }
 
 // Registry holds compiled-in adapters. Only enabled names are returned.
@@ -79,26 +87,6 @@ func (r *Registry) Enable(names []string) ([]Adapter, error) {
 		out = append(out, factory())
 	}
 	return out, nil
-}
-
-// Available returns adapters for enabled names that are registered. Unknown
-// names are left out so launch can succeed before a named adapter is compiled
-// in.
-func (r *Registry) Available(names []string) []Adapter {
-	out := make([]Adapter, 0, len(names))
-	seen := map[string]struct{}{}
-	for _, name := range names {
-		if _, dup := seen[name]; dup {
-			continue
-		}
-		seen[name] = struct{}{}
-		factory, ok := r.factories[name]
-		if !ok {
-			continue
-		}
-		out = append(out, factory())
-	}
-	return out
 }
 
 var (

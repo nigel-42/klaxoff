@@ -19,7 +19,7 @@ func TestSaveIncomingNoticeWritesSucceedTogether(t *testing.T) {
 		},
 		Scheduled: []ScheduledMessage{{
 			DueAt:   now,
-			Payload: "send-1",
+			Title: "send-1",
 		}},
 	})
 	if err != nil {
@@ -46,7 +46,7 @@ func TestSaveIncomingNoticeWritesSucceedTogether(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(due) != 1 || due[0].Payload != "send-1" {
+	if len(due) != 1 || due[0].Title != "send-1" {
 		t.Fatalf("scheduled = %#v", due)
 	}
 	if due[0].CaseID == nil || *due[0].CaseID != opened.ID {
@@ -77,7 +77,7 @@ func TestSaveIncomingNoticeMidwayFailureLeavesNothingBehind(t *testing.T) {
 		},
 		Scheduled: []ScheduledMessage{{
 			DueAt:   now,
-			Payload: "should-not-exist",
+			Title: "should-not-exist",
 		}},
 	})
 	if err == nil {
@@ -158,11 +158,11 @@ func TestSaveIncomingNoticeResolveClearsPendingInSameTransaction(t *testing.T) {
 	if _, err := store.AddScheduledMessage(ScheduledMessage{
 		CaseID:  &opened.ID,
 		DueAt:   now,
-		Payload: "pending-send",
+		Title: "pending-send",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO outbox (case_id, next_attempt_at, payload) VALUES (?, ?, ?)`, opened.ID, formatTime(now), "pending-receipt"); err != nil {
+	if _, err := store.db.Exec(`INSERT INTO outbox (case_id, next_attempt_at, title) VALUES (?, ?, ?)`, opened.ID, formatTime(now), "pending-receipt"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -219,7 +219,7 @@ func TestCloseKeepsHeldResolutionNotice(t *testing.T) {
 	if _, err := store.AddScheduledMessage(ScheduledMessage{
 		CaseID:           &held.ID,
 		DueAt:            now,
-		Payload:          "held-resolution",
+		Title:            "held-resolution",
 		ResolutionNotice: true,
 	}); err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestCloseKeepsHeldResolutionNotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(due) != 1 || !due[0].ResolutionNotice || due[0].CaseID != nil || due[0].Payload != "held-resolution" {
+	if len(due) != 1 || !due[0].ResolutionNotice || due[0].CaseID != nil || due[0].Title != "held-resolution" {
 		t.Fatalf("held resolution after close = %#v", due)
 	}
 }

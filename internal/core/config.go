@@ -91,7 +91,7 @@ func (h *Handler) rebuildCaseForConfig(open storage.Case, rule storage.RoutingRu
 		return Temporary(err)
 	}
 
-	payload := payloadForCase(open, pending)
+	content := contentForCase(open, pending)
 	level := levelByNumber(rule, place.Level)
 	for _, target := range level.Targets {
 		dead, err := h.targetIsDead(target.Adapter, target.Target)
@@ -126,11 +126,11 @@ func (h *Handler) rebuildCaseForConfig(open storage.Case, rule storage.RoutingRu
 			return Temporary(err)
 		}
 		msg := storage.ScheduledMessage{
-			CaseID:  &open.ID,
-			DueAt:   due,
-			Payload: string(payload),
-			Adapter: target.Adapter,
-			Target:  target.Target,
+			CaseID:          &open.ID,
+			DueAt:           due,
+			Adapter:         target.Adapter,
+			Target:          target.Target,
+			DeliveryContent: content,
 		}
 		kept, hold, err := h.applyConsolidation(msg, consolidationRule(level, target, published), due)
 		if err != nil {

@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/storage"
@@ -97,9 +96,9 @@ func (h *Handler) advanceDueCase(open storage.Case, now time.Time) error {
 		}); err != nil {
 			return Temporary(err)
 		}
-		payload := payloadForCase(open, pending)
+		content := contentForCase(open, pending)
 		write := storage.IncomingNoticeWrite{}
-		if _, err := h.scheduleLevel(&write, *rule, place.Level, &open.ID, now, payload, false); err != nil {
+		if _, err := h.scheduleLevel(&write, *rule, place.Level, &open.ID, now, content, false); err != nil {
 			return err
 		}
 		for _, msg := range write.Scheduled {
@@ -131,7 +130,7 @@ func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.Routing
 	for _, msg := range pending {
 		have[msg.Adapter+"/"+msg.Target] = struct{}{}
 	}
-	payload := payloadForCase(open, pending)
+	content := contentForCase(open, pending)
 	for _, target := range levelTargets(rule, open.EscalationLevel) {
 		dead, err := h.targetIsDead(target.Adapter, target.Target)
 		if err != nil {
@@ -161,11 +160,11 @@ func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.Routing
 		}
 		level := levelByNumber(rule, open.EscalationLevel)
 		msg := storage.ScheduledMessage{
-			CaseID:  &open.ID,
-			DueAt:   due,
-			Payload: string(payload),
-			Adapter: target.Adapter,
-			Target:  target.Target,
+			CaseID:          &open.ID,
+			DueAt:           due,
+			Adapter:         target.Adapter,
+			Target:          target.Target,
+			DeliveryContent: content,
 		}
 		kept, held, err := h.applyConsolidation(msg, consolidationRule(level, target, published), due)
 		if err != nil {
@@ -186,7 +185,7 @@ func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.Routing
 
 // RecordTargetRepeat schedules the next repeat for one target after a send.
 // Delivery itself stays in a later issue; this keeps the durable queue ready.
-func (h *Handler) RecordTargetRepeat(open storage.Case, adapter, target string, sentAt time.Time, payload string) error {
+func (h *Handler) RecordTargetRepeat(open storage.Case, adapter, target string, sentAt time.Time, content storage.DeliveryContent) error {
 	rule, err := h.lookupRule(open.Topic, open.Severity)
 	if err != nil {
 		return err
@@ -202,11 +201,11 @@ func (h *Handler) RecordTargetRepeat(open storage.Case, adapter, target string, 
 			return nil
 		}
 		_, err := h.Store.RecordNextScheduledMessage(storage.ScheduledMessage{
-			CaseID:  &open.ID,
-			DueAt:   sentAt.Add(time.Duration(*item.RepeatSeconds) * time.Second),
-			Payload: payload,
-			Adapter: adapter,
-			Target:  target,
+			CaseID:          &open.ID,
+			DueAt:           sentAt.Add(time.Duration(*item.RepeatSeconds) * time.Second),
+			Adapter:         adapter,
+			Target:          target,
+			DeliveryContent: content,
 		})
 		if err != nil {
 			return Temporary(err)
@@ -216,20 +215,6 @@ func (h *Handler) RecordTargetRepeat(open storage.Case, adapter, target string, 
 	return nil
 }
 
-func payloadForCase(open storage.Case, pending []storage.ScheduledMessage) []byte {
-	for _, msg := range pending {
-		if msg.Payload != "" {
-			return []byte(msg.Payload)
-		}
-	}
-	data, _ := json.Marshal(map[string]any{
-		"source":   open.Source,
-		"subject":  open.Subject,
-		"topic":    open.Topic,
-		"severity": open.Severity,
-	})
-	return data
-}
 
 // RunEscalationLoop advances due cases until ctx is cancelled. Due messages
 // use the scheduled-message timer in RunDueMessageLoop.

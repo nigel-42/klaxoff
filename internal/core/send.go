@@ -2,7 +2,7 @@ package core
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/effluent"
@@ -63,15 +63,11 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 		}
 	}
 
-	err = adapter.Send(ctx, effluent.Delivery{
-		OutboxID:         entry.ID,
-		Adapter:          entry.Adapter,
-		Target:           entry.Target,
-		Payload:          entry.Payload,
-		CaseID:           entry.CaseID,
-		ResolutionNotice: entry.ResolutionNotice,
-	})
+	err = adapter.Send(ctx, deliveryFromOutbox(entry))
 	if err != nil {
+		if shutdownInterrupted(ctx, err) {
+			return nil
+		}
 		h.log().Error("effluent send failed", "adapter", entry.Adapter, "target", entry.Target, "outbox", entry.ID, "err", err)
 		if logErr := h.writeOutputLog(entry, now, "failed", ""); logErr != nil {
 			return logErr
@@ -88,13 +84,13 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 		}
 		return h.scheduleRetryOrGiveUp(ctx, entry, now, adapter)
 	}
-	h.noteSendSuccess(entry.Adapter, entry.Target)
 	if logErr := h.writeOutputLog(entry, now, "sent", ""); logErr != nil {
 		return logErr
 	}
 	if adapter.SupportsDeliveryReceipts() {
 		return h.scheduleReceiptWait(entry, now, adapter)
 	}
+	h.noteSendSuccess(entry.Adapter, entry.Target)
 	if err := h.Store.AcknowledgeReceipt(entry.ID); err != nil {
 		return Temporary(err)
 	}
@@ -114,6 +110,27 @@ func (h *Handler) DeliveryReceipt(ctx context.Context, receipt effluent.Receipt)
 	if entry == nil {
 		return nil
 	}
+	adapter := h.effluentAdapter(entry.Adapter)
+	if adapter == nil || !adapter.SupportsDeliveryReceipts() {
+		return nil
+	}
+	if receipt.Failed {
+		if err := h.writeOutputLog(*entry, h.now(), "failed", receipt.Value); err != nil {
+			return err
+		}
+		if failErr := h.noteSendFailure(ctx, entry.Adapter, entry.Target, h.now()); failErr != nil {
+			return failErr
+		}
+		dead, deadErr := h.targetIsDead(entry.Adapter, entry.Target)
+		if deadErr != nil {
+			return deadErr
+		}
+		if dead {
+			return nil
+		}
+		return h.scheduleRetryOrGiveUp(ctx, *entry, h.now(), adapter)
+	}
+	h.noteSendSuccess(entry.Adapter, entry.Target)
 	if err := h.writeOutputLog(*entry, h.now(), "sent", receipt.Value); err != nil {
 		return err
 	}
@@ -121,6 +138,13 @@ func (h *Handler) DeliveryReceipt(ctx context.Context, receipt effluent.Receipt)
 		return Temporary(err)
 	}
 	return h.afterSuccessfulSend(*entry, h.now())
+}
+
+func shutdownInterrupted(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	return errors.Is(err, context.Canceled)
 }
 
 func (h *Handler) recoverOutbox(ctx context.Context) error {
@@ -246,7 +270,7 @@ func (h *Handler) afterSuccessfulSend(entry storage.OutboxEntry, sentAt time.Tim
 		h.NotifyDueWork()
 		return nil
 	}
-	if err := h.RecordTargetRepeat(*open, entry.Adapter, entry.Target, sentAt, entry.Payload); err != nil {
+	if err := h.RecordTargetRepeat(*open, entry.Adapter, entry.Target, sentAt, entry.DeliveryContent); err != nil {
 		return err
 	}
 	h.NotifyDueWork()
@@ -267,16 +291,36 @@ func (h *Handler) caseByID(id int64) (*storage.Case, error) {
 }
 
 func (h *Handler) effluentAdapter(name string) effluent.Adapter {
+	h.adapterMu.RLock()
+	defer h.adapterMu.RUnlock()
 	if h.Adapters == nil {
 		return nil
 	}
 	return h.Adapters[name]
 }
 
+// SetEffluentAdapter records the live effluent adapter used for sends.
+func (h *Handler) SetEffluentAdapter(name string, adapter effluent.Adapter) {
+	h.adapterMu.Lock()
+	defer h.adapterMu.Unlock()
+	if h.Adapters == nil {
+		h.Adapters = map[string]effluent.Adapter{}
+	}
+	if adapter == nil {
+		delete(h.Adapters, name)
+		return
+	}
+	h.Adapters[name] = adapter
+}
+
 func (h *Handler) writeOutputLog(entry storage.OutboxEntry, now time.Time, result, receipt string) error {
 	level := 0
-	if entry.CaseID != nil {
-		if open, err := h.caseByID(*entry.CaseID); err != nil {
+	caseID := entry.CaseID
+	if entry.Kind == storage.KindDigest {
+		caseID = nil
+	}
+	if caseID != nil {
+		if open, err := h.caseByID(*caseID); err != nil {
 			return err
 		} else if open != nil {
 			level = open.EscalationLevel
@@ -284,7 +328,7 @@ func (h *Handler) writeOutputLog(entry storage.OutboxEntry, now time.Time, resul
 	}
 	_, err := h.Store.AppendOutputLog(storage.OutputLogEntry{
 		RecordedAt:      now,
-		CaseID:          entry.CaseID,
+		CaseID:          caseID,
 		Target:          entry.Adapter + "/" + entry.Target,
 		EscalationLevel: level,
 		Result:          result,
@@ -308,11 +352,7 @@ func (h *Handler) outboxMuted(entry storage.OutboxEntry, now time.Time) (bool, e
 		}
 		topic, severity, level = open.Topic, open.Severity, open.EscalationLevel
 	} else {
-		var notice Notice
-		if err := json.Unmarshal([]byte(entry.Payload), &notice); err != nil {
-			return false, nil
-		}
-		topic, severity = notice.Topic, notice.Severity
+		topic, severity = entry.Topic, entry.Severity
 	}
 	if topic == "" || severity == "" {
 		return false, nil

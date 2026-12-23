@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -20,6 +21,19 @@ type testEffluent struct {
 }
 
 func (a *testEffluent) Name() string { return a.name }
+
+func (a *testEffluent) Prepare(ctx context.Context, opts effluent.Options) error { return nil }
+
+func (a *testEffluent) Start(ctx context.Context) error {
+	<-ctx.Done()
+	return nil
+}
+
+func (a *testEffluent) Health(ctx context.Context) error { return nil }
+
+func (a *testEffluent) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
+	return raw, nil
+}
 
 func (a *testEffluent) SupportsDeliveryReceipts() bool { return a.receipts }
 
@@ -183,6 +197,167 @@ func TestRestartResendsUnconfirmedOutboxEntries(t *testing.T) {
 	}
 	if len(outbox) != 1 {
 		t.Fatalf("restart cleared unconfirmed outbox: %#v", outbox)
+	}
+}
+
+func TestShutdownInterruptedSendLeavesOutboxUntouched(t *testing.T) {
+	h, store := newTestHandler(t)
+	started := make(chan struct{})
+	adapter := &blockEffluent{
+		testEffluent: testEffluent{name: "slog"},
+		started:      make(chan string, 1),
+		release:      make(chan struct{}),
+	}
+	_ = started
+	h.Adapters = map[string]effluent.Adapter{"slog": adapter}
+	seedCaseRoute(t, store, "infra.storage", "critical")
+
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- h.ProcessDueScheduledMessages(ctx, notice.Time)
+	}()
+	select {
+	case <-adapter.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("send did not start")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	outbox, err := store.ListOutboxEntries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox) != 1 {
+		t.Fatalf("shutdown left outbox = %#v, want the interrupted send", outbox)
+	}
+	logs, err := store.ReadOutputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 0 {
+		t.Fatalf("shutdown wrote output log rows: %#v", logs)
+	}
+}
+
+func TestFailedDeliveryReceiptCountsTowardTargetDeath(t *testing.T) {
+	h, store := newTestHandler(t)
+	adapter := &deadAfterEffluent{testEffluent: testEffluent{name: "slog", receipts: true}, deadAfter: 2}
+	h.Adapters = map[string]effluent.Adapter{"slog": adapter}
+	seedCaseRoute(t, store, "infra.storage", "critical")
+
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ProcessDueScheduledMessages(context.Background(), notice.Time); err != nil {
+		t.Fatal(err)
+	}
+	outbox, err := store.ListOutboxEntries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox) != 1 {
+		t.Fatalf("outbox = %#v", outbox)
+	}
+	if err := h.DeliveryReceipt(context.Background(), effluent.Receipt{OutboxID: outbox[0].ID, Failed: true, Value: "bounce"}); err != nil {
+		t.Fatal(err)
+	}
+	dead, err := store.TargetDead("slog", "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dead {
+		t.Fatal("target died after one failed receipt")
+	}
+
+	later := notice.Time.Add(time.Minute)
+	h.Now = func() time.Time { return later }
+	if err := h.ProcessDueOutboxEntries(context.Background(), later); err != nil {
+		t.Fatal(err)
+	}
+	outbox, err = store.ListOutboxEntries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox) != 1 {
+		t.Fatalf("retry outbox = %#v", outbox)
+	}
+	if err := h.DeliveryReceipt(context.Background(), effluent.Receipt{OutboxID: outbox[0].ID, Failed: true, Value: "bounce"}); err != nil {
+		t.Fatal(err)
+	}
+	dead, err = store.TargetDead("slog", "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dead {
+		t.Fatal("failed receipts did not mark the target dead")
+	}
+}
+
+func TestDigestOutputLogLeavesCaseIDEmpty(t *testing.T) {
+	h, store := newTestHandler(t)
+	adapter := &testEffluent{name: "slog"}
+	h.Adapters = map[string]effluent.Adapter{"slog": adapter}
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	if _, err := store.CreateTarget(storage.Target{Adapter: "slog", Name: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
+		DueAt:   now,
+		Adapter: "slog",
+		Target:  "ops",
+		DeliveryContent: storage.DeliveryContent{
+			Kind: storage.KindDigest,
+			Digest: []storage.DigestItem{
+				{NoticeID: "a", Title: "one", Times: []time.Time{now}},
+				{NoticeID: "b", Title: "two", Times: []time.Time{now}},
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ProcessDueScheduledMessages(context.Background(), now); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := store.ReadOutputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 1 || logs[0].CaseID != nil {
+		t.Fatalf("digest output log = %#v, want empty case_id", logs)
+	}
+}
+
+func TestPublishHandlersReplaceLists(t *testing.T) {
+	h, store := newTestHandler(t)
+	if err := h.PublishSources(context.Background(), "http", []string{"src-a"}); err != nil {
+		t.Fatal(err)
+	}
+	sources, err := store.ListSources("http")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 1 || sources[0] != "src-a" {
+		t.Fatalf("sources = %#v", sources)
+	}
+	if err := h.PublishTargets(context.Background(), "slog", []string{"ops"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetTarget("slog", "ops")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
+		t.Fatal("published target missing")
 	}
 }
 

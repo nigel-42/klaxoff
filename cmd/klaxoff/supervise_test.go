@@ -198,10 +198,10 @@ func TestCoreNoticeFailureDoesNotStopSupervisor(t *testing.T) {
 		factory: func() influent.Adapter { return adapter },
 		adapter: adapter,
 	}
-	supervised := supervisor.add(item)
+	supervised := supervisor.Add(influentItem(item, failingSink{}))
 	done := make(chan struct{})
 	go func() {
-		supervisor.run(ctx, supervised)
+		supervisor.Run(ctx, supervised)
 		close(done)
 	}()
 	defer func() {

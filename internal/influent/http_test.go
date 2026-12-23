@@ -42,19 +42,20 @@ func TestHTTPAdapterHealthzAndNoticeResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	sink := &stubSink{}
 	adapter := &httpAdapter{}
 	if err := adapter.Prepare(context.Background(), Options{
 		Config: json.RawMessage(`{"listen":"127.0.0.1:0"}`),
 		Setup:  setup,
 		Store:  store,
+		Sink:   sink,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	sink := &stubSink{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- adapter.Start(ctx, sink) }()
+	go func() { done <- adapter.Start(ctx) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -135,6 +136,35 @@ func TestHTTPAdapterHealthzAndNoticeResponses(t *testing.T) {
 	unknown["severity"] = "fatal"
 	if status := postNotice(t, base, plaintext, unknown); status != http.StatusBadRequest {
 		t.Fatalf("unknown severity status = %d, want 400", status)
+	}
+
+	extra := cloneMap(notice)
+	extra["id"] = "n-5"
+	extra["extra"] = map[string]any{"host": "hypervisor1"}
+	if status := postNotice(t, base, plaintext, extra); status != http.StatusBadRequest {
+		t.Fatalf("extra field status = %d, want 400", status)
+	}
+
+	sources, err := store.ListSources("http")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 1 || sources[0] != "src-a" {
+		t.Fatalf("published sources = %#v, want src-a", sources)
+	}
+}
+
+func TestHTTPValidateConfigRejectsInvalidRuntimeBlob(t *testing.T) {
+	adapter := &httpAdapter{}
+	if _, err := adapter.ValidateConfig(json.RawMessage(`{"keys":[{"salt":"zz","hash":"aa","sources":["src"]}]}`)); err == nil {
+		t.Fatal("expected invalid runtime config to fail")
+	}
+	normalized, err := adapter.ValidateConfig(json.RawMessage(`{"keys":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(normalized) != `{"keys":[]}` {
+		t.Fatalf("normalized config = %s", normalized)
 	}
 }
 

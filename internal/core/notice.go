@@ -54,11 +54,10 @@ type Notice struct {
 	ReceivedAt       time.Time  `json:"received_at,omitempty"`
 }
 
-// NoticeData holds title, body, and optional extra fields for output channels.
+// NoticeData holds title and body for a notice.
 type NoticeData struct {
-	Title string         `json:"title,omitempty"`
-	Body  string         `json:"body,omitempty"`
-	Extra map[string]any `json:"extra,omitempty"`
+	Title string `json:"title,omitempty"`
+	Body  string `json:"body,omitempty"`
 }
 
 // Validate rejects a notice that is missing a required field.

@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/storage"
@@ -11,18 +10,6 @@ import (
 type densityRule struct {
 	Quantity int
 	Period   time.Duration
-}
-
-type digestPayload struct {
-	Digest   bool            `json:"digest"`
-	Adapter  string          `json:"adapter"`
-	Target   string          `json:"target"`
-	Messages []digestMessage `json:"messages"`
-}
-
-type digestMessage struct {
-	Payload string      `json:"payload"`
-	Times   []time.Time `json:"times"`
 }
 
 func consolidationRule(level storage.EscalationLevel, target storage.LevelTarget, published *storage.Target) *densityRule {
@@ -67,10 +54,10 @@ func (h *Handler) applyConsolidation(msg storage.ScheduledMessage, rule *density
 		CaseID:           msg.CaseID,
 		Adapter:          msg.Adapter,
 		Target:           msg.Target,
-		Payload:          msg.Payload,
 		WindowEndsAt:     windowEnd,
 		HeldAt:           now,
 		ResolutionNotice: msg.ResolutionNotice,
+		DeliveryContent:  msg.DeliveryContent,
 	}
 	return storage.ScheduledMessage{}, &held, nil
 }
@@ -189,25 +176,25 @@ func (h *Handler) flushGroup(group []storage.HeldMessage, now time.Time) error {
 		if _, err := h.Store.AddScheduledMessage(storage.ScheduledMessage{
 			CaseID:           msg.CaseID,
 			DueAt:            now,
-			Payload:          msg.Payload,
 			ResolutionNotice: msg.ResolutionNotice,
 			Adapter:          msg.Adapter,
 			Target:           msg.Target,
+			DeliveryContent:  msg.DeliveryContent,
 		}); err != nil {
 			return Temporary(err)
 		}
 		return h.Store.RemoveHeldMessage(msg.ID)
 	}
 
-	payload, err := buildDigest(kept)
-	if err != nil {
-		return Temporary(err)
-	}
+	digest := buildDigest(kept)
 	if _, err := h.Store.AddScheduledMessage(storage.ScheduledMessage{
 		DueAt:   now,
-		Payload: payload,
 		Adapter: kept[0].Adapter,
 		Target:  kept[0].Target,
+		DeliveryContent: storage.DeliveryContent{
+			Kind:   storage.KindDigest,
+			Digest: digest,
+		},
 	}); err != nil {
 		return Temporary(err)
 	}
@@ -264,28 +251,33 @@ func caseByID(h *Handler, id int64) (*storage.Case, error) {
 	return nil, nil
 }
 
-func buildDigest(held []storage.HeldMessage) (string, error) {
+func digestKey(msg storage.HeldMessage) string {
+	return msg.Source + "\x00" + msg.Subject + "\x00" + msg.Title + "\x00" + msg.Body
+}
+
+func buildDigest(held []storage.HeldMessage) []storage.DigestItem {
 	index := map[string]int{}
-	var messages []digestMessage
+	var messages []storage.DigestItem
 	for _, msg := range held {
-		if i, ok := index[msg.Payload]; ok {
+		key := digestKey(msg)
+		if i, ok := index[key]; ok {
 			messages[i].Times = append(messages[i].Times, msg.HeldAt)
 			continue
 		}
-		index[msg.Payload] = len(messages)
-		messages = append(messages, digestMessage{
-			Payload: msg.Payload,
-			Times:   []time.Time{msg.HeldAt},
+		index[key] = len(messages)
+		messages = append(messages, storage.DigestItem{
+			NoticeID:         msg.NoticeID,
+			Source:           msg.Source,
+			Subject:          msg.Subject,
+			Topic:            msg.Topic,
+			Severity:         msg.Severity,
+			Time:             msg.Time,
+			ReceivedAt:       msg.ReceivedAt,
+			Title:            msg.Title,
+			Body:             msg.Body,
+			ResolutionNotice: msg.ResolutionNotice,
+			Times:            []time.Time{msg.HeldAt},
 		})
 	}
-	data, err := json.Marshal(digestPayload{
-		Digest:   true,
-		Adapter:  held[0].Adapter,
-		Target:   held[0].Target,
-		Messages: messages,
-	})
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
+	return messages
 }
