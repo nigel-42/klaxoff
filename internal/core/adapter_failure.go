@@ -8,7 +8,7 @@ import (
 
 const (
 	// CoreFailureSource is the source used for Klaxoff's own adapter notices.
-	CoreFailureSource = "klaxoffcore"
+	CoreFailureSource = "klaxoffCore"
 	// DirectionInfluent is the influent half of a core failure topic.
 	DirectionInfluent = "influent"
 	// DirectionEffluent is the effluent half of a core failure topic.
@@ -21,7 +21,7 @@ const (
 
 var coreNoticeSeq atomic.Uint64
 
-// AdapterFailureTopic is klaxoffcore.<direction>.<adapterName>.
+// AdapterFailureTopic is klaxoffCore.<direction>.<adapterName>.
 func AdapterFailureTopic(direction, adapterName string) string {
 	return CoreFailureSource + "." + direction + "." + adapterName
 }

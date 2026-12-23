@@ -11,6 +11,7 @@ import (
 
 func TestNewNotifyOpensCaseAndQueuesSend(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "critical")
 	notice := testNotify("n-1", "critical")
 
 	if err := h.Submit(context.Background(), notice); err != nil {
@@ -106,6 +107,7 @@ func TestUnflaggedLowerOrEqualRepeatStopsAfterInputLog(t *testing.T) {
 
 func TestHigherSeverityRaisesOpenCase(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "warning", "critical")
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
 		t.Fatal(err)
@@ -135,6 +137,7 @@ func TestHigherSeverityRaisesOpenCase(t *testing.T) {
 
 func TestSeverityDecreaseLowersOnlyWhenLower(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "error", "warning")
 	first := testNotify("n-1", "error")
 	if err := h.Submit(context.Background(), first); err != nil {
 		t.Fatal(err)
@@ -177,6 +180,7 @@ func TestSeverityDecreaseLowersOnlyWhenLower(t *testing.T) {
 
 func TestFlaggedNotifyOpensCaseWhenNoneOpen(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "info")
 	notice := testNotify("n-1", "info")
 	notice.SeverityDecrease = true
 	if err := h.Submit(context.Background(), notice); err != nil {
@@ -193,6 +197,7 @@ func TestFlaggedNotifyOpensCaseWhenNoneOpen(t *testing.T) {
 
 func TestOpenCaseWithoutScheduleStaysOnLevelZero(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "critical")
 	notice := testNotify("n-1", "critical")
 	if err := h.Submit(context.Background(), notice); err != nil {
 		t.Fatal(err)
@@ -289,6 +294,7 @@ func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
 
 func TestDeadAdapterCriticalRaisesOpenWarningCase(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, AdapterFailureTopic(DirectionInfluent, "http"), "warning", "critical")
 	warning := AdapterFailureNotice(DirectionInfluent, "http", SeverityWarning, "failed", "panic")
 	if err := h.Submit(context.Background(), warning); err != nil {
 		t.Fatal(err)
@@ -450,11 +456,15 @@ func TestOneTimeRouteClosesOpenCaseAfterEarlyExit(t *testing.T) {
 
 func TestFlaggedEqualOneTimeRouteClosesOpenCase(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "warning")
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
 		t.Fatal(err)
 	}
 
+	if err := store.DeleteTopic("infra.storage"); err != nil {
+		t.Fatal(err)
+	}
 	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
 		Severity: "warning",
 		OneTime:  true,
@@ -475,7 +485,7 @@ func TestFlaggedEqualOneTimeRouteClosesOpenCase(t *testing.T) {
 	}
 }
 
-func TestUnconfiguredTopicSeverityIsTreatedAsCase(t *testing.T) {
+func TestUnconfiguredTopicSeverityIsDroppedAndReported(t *testing.T) {
 	h, store := newTestHandler(t)
 	notice := testNotify("n-1", "info")
 	notice.Topic = "unknown.topic"
@@ -486,8 +496,15 @@ func TestUnconfiguredTopicSeverityIsTreatedAsCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if found == nil {
-		t.Fatal("unconfigured topic/severity should open a case")
+	if found != nil {
+		t.Fatalf("unconfigured topic/severity opened a case: %#v", found)
+	}
+	due, err := store.ListDueScheduledMessages(notice.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 0 {
+		t.Fatalf("unconfigured notify scheduled %#v", due)
 	}
 
 	addTopicRoutes(t, store, "partial.topic", storage.RoutingRule{
@@ -505,13 +522,145 @@ func TestUnconfiguredTopicSeverityIsTreatedAsCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if found != nil {
+		t.Fatalf("unconfigured severity opened a case: %#v", found)
+	}
+
+	logs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) < 4 {
+		t.Fatalf("input log count = %d, want original notifies and missingTopic reports", len(logs))
+	}
+}
+
+func TestHigherSeverityMissingConfigLeavesOpenCase(t *testing.T) {
+	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "warning")
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	raise := testNotify("n-2", "critical")
+	if err := h.Submit(context.Background(), raise); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.Severity != "warning" {
+		t.Fatalf("case after missing higher severity = %#v, want warning", after)
+	}
+}
+
+func TestInternalTopicWithoutRouteWritesSlog(t *testing.T) {
+	h, store := newTestHandler(t)
+	notice := AdapterFailureNotice(DirectionInfluent, "http", SeverityWarning, "failed", "panic")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindOpenCase(notice.Source, notice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found != nil {
+		t.Fatalf("unconfigured internal topic opened a case: %#v", found)
+	}
+}
+
+func TestResolveAfterTopicConfigGoneIsIgnored(t *testing.T) {
+	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "critical")
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteTopic("infra.storage"); err != nil {
+		t.Fatal(err)
+	}
+	resolve := Notice{
+		ID:      "r-1",
+		Source:  notice.Source,
+		Type:    TypeResolve,
+		Subject: notice.Subject,
+		Time:    notice.Time.Add(time.Minute),
+	}
+	if err := h.Submit(context.Background(), resolve); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindOpenCase(notice.Source, notice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if found == nil {
-		t.Fatal("unconfigured severity on a known topic should open a case")
+		t.Fatal("resolve after missing topic config closed the case")
+	}
+}
+
+func TestMissingPublishedTargetKeepsConfigAndReports(t *testing.T) {
+	h, store := newTestHandler(t)
+	repeat := 60
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "critical",
+		Levels: []storage.EscalationLevel{{
+			Level: 0,
+			Targets: []storage.LevelTarget{{
+				Adapter:       "smtp",
+				Target:        "will",
+				RepeatSeconds: &repeat,
+			}},
+		}},
+	})
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := store.GetTopicConfig("infra.storage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg == nil {
+		t.Fatal("missing target dropped saved config")
+	}
+	due, err := store.ListDueScheduledMessages(notice.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || due[0].Adapter != "smtp" || due[0].Target != "will" {
+		t.Fatalf("scheduled = %#v", due)
+	}
+}
+
+func TestEachLevelTargetGetsItsOwnScheduledMessage(t *testing.T) {
+	h, store := newTestHandler(t)
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "critical",
+		Levels: []storage.EscalationLevel{{
+			Level: 0,
+			Targets: []storage.LevelTarget{
+				repeatTargetNamed("ops"),
+				repeatTargetNamed("dev"),
+			},
+		}},
+	})
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	due, err := store.ListDueScheduledMessages(notice.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 2 {
+		t.Fatalf("scheduled count = %d, want 2", len(due))
 	}
 }
 
 func TestResolveClosesCaseAndClearsPending(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "critical")
 	notice := testNotify("n-1", "critical")
 	if err := h.Submit(context.Background(), notice); err != nil {
 		t.Fatal(err)
@@ -600,8 +749,12 @@ func TestResolveQueuesResolutionNoticeForOptedInTargets(t *testing.T) {
 
 func TestOneTimeCloseQueuesResolutionNotice(t *testing.T) {
 	h, store := newTestHandler(t)
+	seedCaseRoute(t, store, "infra.storage", "warning")
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeleteTopic("infra.storage"); err != nil {
 		t.Fatal(err)
 	}
 	opted := repeatTarget()
@@ -742,6 +895,48 @@ func addTopicRoutes(t *testing.T, store *storage.Store, topic string, rules ...s
 	t.Helper()
 	if err := store.AddTopic(storage.TopicConfig{Topic: topic, Routes: rules}); err != nil {
 		t.Fatal(err)
+	}
+	publishRuleTargets(t, store, rules)
+}
+
+func seedCaseRoute(t *testing.T, store *storage.Store, topic string, severities ...string) {
+	t.Helper()
+	var rules []storage.RoutingRule
+	for _, severity := range severities {
+		rules = append(rules, storage.RoutingRule{
+			Severity: severity,
+			Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{repeatTarget()}}},
+		})
+	}
+	addTopicRoutes(t, store, topic, rules...)
+}
+
+func publishRuleTargets(t *testing.T, store *storage.Store, rules []storage.RoutingRule) {
+	t.Helper()
+	seen := map[string]struct{}{}
+	for _, rule := range rules {
+		for _, level := range rule.Levels {
+			for _, target := range level.Targets {
+				key := target.Adapter + "/" + target.Target
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				seen[key] = struct{}{}
+				if _, err := store.GetTarget(target.Adapter, target.Target); err != nil {
+					t.Fatal(err)
+				}
+				got, err := store.GetTarget(target.Adapter, target.Target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != nil {
+					continue
+				}
+				if _, err := store.CreateTarget(storage.Target{Adapter: target.Adapter, Name: target.Target}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 	}
 }
 

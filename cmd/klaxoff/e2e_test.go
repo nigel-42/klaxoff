@@ -172,14 +172,27 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	}
 	defer store.Close()
 
+	repeat := 60
 	if err := store.AddTopic(storage.TopicConfig{
 		Topic: "wife.chores",
 		Routes: []storage.RoutingRule{{
 			Severity: "info",
 			OneTime:  true,
-			Levels:   []storage.EscalationLevel{{Level: 0}},
+			Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops"}}}},
 		}},
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic: "infra.storage",
+		Routes: []storage.RoutingRule{{
+			Severity: "critical",
+			Levels:   []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops", RepeatSeconds: &repeat}}}},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateTarget(storage.Target{Adapter: "slog", Name: "ops"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -304,6 +317,19 @@ func startSupervisedServe(t *testing.T, adapter *testAdapter, cfg config.Config)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
+	repeat := 60
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic: core.AdapterFailureTopic(core.DirectionInfluent, testAdapterName),
+		Routes: []storage.RoutingRule{
+			{Severity: "warning", Levels: []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops", RepeatSeconds: &repeat}}}}},
+			{Severity: "critical", Levels: []storage.EscalationLevel{{Level: 0, Targets: []storage.LevelTarget{{Adapter: "slog", Target: "ops", RepeatSeconds: &repeat}}}}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateTarget(storage.Target{Adapter: "slog", Name: "ops"}); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

@@ -3,15 +3,32 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
+const (
+	internalTopicPrefix = "klaxoffCore."
+	missingTopic        = "klaxoffCore.missingTopic"
+	missingTarget       = "klaxoffCore.missingTarget"
+)
+
 // Handler is the core sink for notify and resolve notices.
 type Handler struct {
-	Store storage.Storage
-	Now   func() time.Time
+	Store  storage.Storage
+	Now    func() time.Time
+	Logger *slog.Logger
+}
+
+type pendingReport struct {
+	topic    string
+	severity string
+	subject  string
+	title    string
+	body     string
 }
 
 // Submit saves the notice durably, then returns. A nil error means the
@@ -39,9 +56,11 @@ func (h *Handler) Submit(ctx context.Context, notice Notice) error {
 		},
 	}
 
+	var reports []pendingReport
 	switch notice.Type {
 	case TypeNotify:
-		if err := h.planNotify(&write, notice, payload); err != nil {
+		reports, err = h.planNotify(&write, notice, payload)
+		if err != nil {
 			return err
 		}
 	case TypeResolve:
@@ -53,77 +72,97 @@ func (h *Handler) Submit(ctx context.Context, notice Notice) error {
 	if err := h.Store.SaveIncomingNotice(write); err != nil {
 		return Temporary(err)
 	}
+	for _, report := range reports {
+		h.reportInternal(ctx, notice, report)
+	}
 	return nil
 }
 
-func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, payload []byte) error {
+func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, payload []byte) ([]pendingReport, error) {
 	open, err := h.Store.FindOpenCase(notice.Source, notice.Subject)
 	if err != nil {
-		return Temporary(err)
+		return nil, Temporary(err)
 	}
 	if open != nil {
 		if !continuesPastSeverityExit(*open, notice) {
-			// Unflagged lower-or-equal repeats stop after the input log.
-			return nil
+			return nil, nil
 		}
-		oneTime, err := h.isOneTime(notice.Topic, notice.Severity)
+		rule, err := h.lookupRule(notice.Topic, notice.Severity)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if oneTime {
+		if rule == nil {
+			return h.missingRuleReports(notice, true), nil
+		}
+		if rule.OneTime {
 			id := open.ID
 			write.CloseCase = &id
-			write.Scheduled = []storage.ScheduledMessage{{
-				DueAt:   notice.ReceivedAt,
-				Payload: string(payload),
-			}}
+			scheduled, reports, err := h.scheduleLevel(*rule, 0, nil, notice.ReceivedAt, payload, false)
+			if err != nil {
+				return nil, err
+			}
+			write.Scheduled = scheduled
 			notices, err := h.resolutionNotices(*open, notice.ReceivedAt)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			write.ResolutionNotices = notices
-			return nil
+			return reports, nil
 		}
 
 		next := severityAfterRepeat(*open, notice)
 		if next != open.Severity {
+			nextRule := rule
+			if next != notice.Severity {
+				nextRule, err = h.lookupRule(notice.Topic, next)
+				if err != nil {
+					return nil, err
+				}
+				if nextRule == nil {
+					return h.missingRuleReports(notice, true), nil
+				}
+			}
 			place, err := h.placeOnSchedule(notice.Topic, next, open.StartedAt, notice.ReceivedAt)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			updated := *open
 			updated.Severity = next
+			updated.Topic = notice.Topic
 			applyPlacement(&updated, place)
 			write.UpdateCase = &updated
 			id := open.ID
 			write.ClearScheduledForCase = &id
-			write.Scheduled = []storage.ScheduledMessage{{
-				CaseID:  &id,
-				DueAt:   notice.ReceivedAt,
-				Payload: string(payload),
-			}}
+			scheduled, reports, err := h.scheduleLevel(*nextRule, place.Level, &id, notice.ReceivedAt, payload, false)
+			if err != nil {
+				return nil, err
+			}
+			write.Scheduled = scheduled
+			return reports, nil
 		}
-		return nil
+		return nil, nil
 	}
 
-	oneTime, err := h.isOneTime(notice.Topic, notice.Severity)
+	rule, err := h.lookupRule(notice.Topic, notice.Severity)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if rule == nil {
+		return h.missingRuleReports(notice, false), nil
 	}
 
-	due := storage.ScheduledMessage{
-		DueAt:   notice.ReceivedAt,
-		Payload: string(payload),
-	}
-	write.Scheduled = []storage.ScheduledMessage{due}
-
-	if oneTime {
-		return nil
+	if rule.OneTime {
+		scheduled, reports, err := h.scheduleLevel(*rule, 0, nil, notice.ReceivedAt, payload, true)
+		if err != nil {
+			return nil, err
+		}
+		write.Scheduled = scheduled
+		return reports, nil
 	}
 
 	place, err := h.placeOnSchedule(notice.Topic, notice.Severity, notice.ReceivedAt, notice.ReceivedAt)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	opened := &storage.Case{
 		Source:    notice.Source,
@@ -134,7 +173,12 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 	}
 	applyPlacement(opened, place)
 	write.OpenCase = opened
-	return nil
+	scheduled, reports, err := h.scheduleLevel(*rule, place.Level, nil, notice.ReceivedAt, payload, false)
+	if err != nil {
+		return nil, err
+	}
+	write.Scheduled = scheduled
+	return reports, nil
 }
 
 func (h *Handler) planResolve(write *storage.IncomingNoticeWrite, notice Notice) error {
@@ -143,6 +187,14 @@ func (h *Handler) planResolve(write *storage.IncomingNoticeWrite, notice Notice)
 		return Temporary(err)
 	}
 	if open == nil {
+		return nil
+	}
+	rule, err := h.lookupRule(open.Topic, open.Severity)
+	if err != nil {
+		return err
+	}
+	if rule == nil {
+		h.log().Info("ignoring resolve after topic config is gone", "source", notice.Source, "subject", notice.Subject, "topic", open.Topic, "severity", open.Severity)
 		return nil
 	}
 	id := open.ID
@@ -155,17 +207,100 @@ func (h *Handler) planResolve(write *storage.IncomingNoticeWrite, notice Notice)
 	return nil
 }
 
-// isOneTime reads the one-time flag from the relational routing rule.
-// Unconfigured topic/severity combinations stay cases until 12.2.
-func (h *Handler) isOneTime(topic, severity string) (bool, error) {
+func (h *Handler) lookupRule(topic, severity string) (*storage.RoutingRule, error) {
 	rule, err := h.Store.GetRoutingRule(topic, severity)
 	if err != nil {
-		return false, Temporary(err)
+		return nil, Temporary(err)
 	}
-	if rule == nil {
-		return false, nil
+	return rule, nil
+}
+
+func (h *Handler) missingRuleReports(notice Notice, keepOpenCase bool) []pendingReport {
+	if isInternalTopic(notice.Topic) {
+		h.log().Warn("internal topic has no matching route", "topic", notice.Topic, "severity", notice.Severity, "id", notice.ID)
+		return nil
 	}
-	return rule.OneTime, nil
+	h.log().Warn("missing topic or severity configuration", "topic", notice.Topic, "severity", notice.Severity, "id", notice.ID, "keep_open_case", keepOpenCase)
+	return []pendingReport{{
+		topic:    missingTopic,
+		severity: SeverityWarning,
+		subject:  notice.Topic + "/" + notice.Severity,
+		title:    "missing topic configuration",
+		body:     "no routing rule for " + notice.Topic + " " + notice.Severity,
+	}}
+}
+
+func (h *Handler) scheduleLevel(rule storage.RoutingRule, level int, caseID *int64, dueAt time.Time, payload []byte, oneTime bool) ([]storage.ScheduledMessage, []pendingReport, error) {
+	targets := levelTargets(rule, level)
+	var scheduled []storage.ScheduledMessage
+	var reports []pendingReport
+	for _, target := range targets {
+		published, err := h.Store.GetTarget(target.Adapter, target.Target)
+		if err != nil {
+			return nil, nil, Temporary(err)
+		}
+		if published == nil {
+			reports = append(reports, pendingReport{
+				topic:    missingTarget,
+				severity: SeverityWarning,
+				subject:  target.Adapter + "/" + target.Target,
+				title:    "missing effluent target",
+				body:     "adapter " + target.Adapter + " has not published target " + target.Target,
+			})
+		}
+		msg := storage.ScheduledMessage{
+			CaseID:  caseID,
+			DueAt:   dueAt,
+			Payload: string(payload),
+			Adapter: target.Adapter,
+			Target:  target.Target,
+		}
+		scheduled = append(scheduled, msg)
+		_ = oneTime // one-time routes share this structure and do not consult repeat intervals
+	}
+	return scheduled, reports, nil
+}
+
+func levelTargets(rule storage.RoutingRule, level int) []storage.LevelTarget {
+	for _, item := range rule.Levels {
+		if item.Level == level {
+			return item.Targets
+		}
+	}
+	if len(rule.Levels) > 0 {
+		return rule.Levels[0].Targets
+	}
+	return nil
+}
+
+func (h *Handler) reportInternal(ctx context.Context, original Notice, report pendingReport) {
+	notice := Notice{
+		ID:       original.ID + "-" + report.topic,
+		Source:   CoreFailureSource,
+		Type:     TypeNotify,
+		Subject:  report.subject,
+		Time:     h.now(),
+		Topic:    report.topic,
+		Severity: report.severity,
+		Data: NoticeData{
+			Title: report.title,
+			Body:  report.body,
+		},
+	}
+	if err := h.Submit(ctx, notice); err != nil {
+		h.log().Error("internal notice failed", "topic", report.topic, "err", err)
+	}
+}
+
+func isInternalTopic(topic string) bool {
+	return topic == "klaxoffCore" || strings.HasPrefix(topic, internalTopicPrefix)
+}
+
+func (h *Handler) log() *slog.Logger {
+	if h.Logger != nil {
+		return h.Logger
+	}
+	return slog.Default()
 }
 
 // continuesPastSeverityExit reports whether an open-case notify should keep
