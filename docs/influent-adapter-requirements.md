@@ -96,15 +96,15 @@ The current HTTP adapter still accepts the `severity_decrease` alias. Removing t
 
 ## Resolve
 
-`klaxoff.resolve` says the condition has cleared. It closes the open case with the same source and subject, and clears that case's pending messages, including scheduled messages and outbox entries. A resolve with no matching open case is recorded and ignored.
+`klaxoff.resolve` says the condition has cleared. It closes the open case with the same source and subject, and clears that case's pending messages, including scheduled messages and outbox entries. A resolve with no matching open case is recorded and ignored. If a resolve arrives after its topic config is gone, log and ignore it. The case should already have been removed.
 
 System status needs clearing from the source. A source resolve is how that happens.
 
 ## One-time notices
 
-A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. One-time remains a setting on the routing rule. An unconfigured topic and severity still defaults to a case.
+A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. One-time remains a setting on the routing rule. A one-time route declares that flag and defines its targets on level 0. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic and severity defaults to a case.
 
-A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
+A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message for each target on level 0. One-time routes use the same SQL data structure as repeat messages.
 
 If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes.
 
@@ -149,7 +149,7 @@ A successful healthcheck resets the consecutive-failure count and resets backoff
 
 `Supervisor.Restart` clears the failure counter and backoff, clears the dead state, and starts the adapter again, including a dead one. Restarting an adapter that is currently running stops it and starts it again.
 
-Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffcore`, the subject is `influent/<adapterName>`, and the topic is `klaxoffcore.influent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. Failure to write an internal notice is logged and supervision continues.
+Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffCore`, the subject is `influent/<adapterName>`, and the topic is `klaxoffCore.influent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. Failure to write an internal notice is logged and supervision continues. If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
 A dead adapter's `critical` notice does not yet raise an open `warning` case until repeat severity-change handling is implemented.
 
