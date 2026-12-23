@@ -1,0 +1,97 @@
+# HTTP influent adapter
+
+This document records decisions agreed so far for step 4, the HTTP influent adapter (issue #7). Agreed decisions are listed first. Open questions are listed separately. Nothing here should be read as a decision beyond what has been agreed.
+
+The owner uses **influent** for inputs and **effluent** for outputs. Those terms are used below.
+
+## Agreed decisions
+
+### Scope of this step
+
+Step 4 is planning the HTTP influent adapter, including API key authentication for sources. This is the first input and validates the influent plugin interface.
+
+This step, and the matching implementation in #8, also record how compiled-in adapters are loaded, supervised, and configured. Influent plugin config handling was left open in the project skeleton and is decided here.
+
+User resolved and ack message types, and their architecture, stay TBD and are covered in #19. TLS for the HTTP adapter is left to a reverse proxy for v1.
+
+### Single binary and drop-in adapters
+
+Klaxoff is a single Go executable. Enabled adapters run as in-process goroutines managed by core. There are no separate OS subprocesses, and no distributed IPC or gRPC plugin architecture.
+
+Each adapter lives in its own file under `internal/influent/` or `internal/effluent/` and self-registers into the compiled registry via `init()`. Adding an adapter file does not require editing core.
+
+Adapters still run only when listed in `influent_plugins` or `effluent_plugins`.
+
+Launch fails when an enabled influent plugin is unknown or unavailable. That restores the hard launch failure from #47, switching back from `registry.Available` to `registry.Enable`.
+
+### Core supervision and healthchecks
+
+Startup, config, and bind errors fail launch before the run loop starts.
+
+Once running, core wraps each adapter's `Start` in a supervisor loop with panic recovery and backoff. A runtime failure in one adapter restarts that adapter. It does not take down the whole binary.
+
+The `Adapter` interface gains `Health(ctx) error`. Core polls it periodically and cancels and restarts an adapter after N consecutive failures.
+
+### Opaque adapter config
+
+Core stays completely blind to adapter config schemas. Each adapter owns its own config parsing, defaults, and validation.
+
+Each adapter has two opaque config keys:
+
+- `influent_config.<name>` is static launch-only config, such as network or bind settings like `listen`. It is read on every launch and never written to SQLite. It is supported via YAML (`influent_config`), environment (`KLAXOFF_INFLUENT_CONFIG_<UPPER_NAME>`), and flag (`--influent-config <name>=...`).
+- `influent_setup.<name>` is runtime or mutable config setup. It is used only to seed an empty SQLite row on first launch, the same pattern as core's `setup_*` values. It is supported via YAML (`influent_setup`), environment (`KLAXOFF_INFLUENT_SETUP_<UPPER_NAME>`), and flag (`--influent-setup <name>=...`).
+
+For any enabled plugin `<name>`, core automatically derives the scoped prefix `KLAXOFF_INFLUENT_<UPPER_NAME>_` or `KLAXOFF_EFFLUENT_<UPPER_NAME>_` and passes a scoped lookup function to the adapter. Core does not name adapter-specific environment variables.
+
+### Runtime adapter config storage
+
+Mutable runtime adapter config stays as versioned JSON blobs in SQLite, owned and validated by each adapter. Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin.
+
+The tables `influent_channels` and `effluent_channels` are renamed to `influent_adapter_config` and `effluent_adapter_config`. The new names are clearer, and the rename is easy before v1.
+
+### HTTP influent adapter
+
+The first influent adapter is named `http`. It serves plain HTTP on a configurable `listen` address. The default is `:8080`. TLS is left to a reverse proxy for v1.
+
+Endpoints:
+
+- `POST /v1/notices` accepts a strict `core.Notice` JSON body.
+- `GET /healthz` is unauthenticated.
+
+The notice JSON is strict. Required fields are `id`, `source`, `type`, `subject`, and `time`. A `klaxoff.notify` also requires `topic` and `severity`. Optional fields are `severity_decrease`, `title`, `body`, and `extra`. `received_at` is set by Klaxoff and is not sent by the source.
+
+The request body size limit is 1 MiB.
+
+Responses:
+
+- `202 Accepted` with a small JSON body, only after `sink.Submit` returns nil, meaning the durable save has committed.
+- `400 Bad Request` on bad JSON or `core.IsInvalid`.
+- `401 Unauthorized` on a missing or invalid API key.
+- `403 Forbidden` on a source mismatch.
+- `503 Service Unavailable` on `core.IsTemporary`. That failure is retryable.
+
+### API keys
+
+Sources authenticate with `Authorization: Bearer <key>`.
+
+Keys are stored in `influent_adapter_config` as individually salted SHA-256 hashes. Each key has a random salt. Comparison is constant-time. Each key entry is bound to one or more allowed `source` values.
+
+The HTTP adapter package has a Go method that generates a high-entropy random API key and its salted hash entry. #8 also adds a CLI keygen command.
+
+`influent_setup.http` accepts either plaintext keys or pre-hashed entries. When a plaintext key is given, the adapter immediately salts and hashes it before writing to SQLite, so SQLite never stores plaintext.
+
+## Implementation steps for #8
+
+Implementation steps for #8 are not recorded yet. They will be written after review.
+
+## Open questions
+
+These items are still undecided, or are left for later.
+
+- Health poll interval, the consecutive-failure count N, and restart backoff values are not yet defined.
+- The exact small JSON body returned with `202 Accepted` is not yet defined.
+- How an opaque `influent_config` or `influent_setup` value is encoded in an environment variable or flag is not yet defined.
+- The CLI keygen command name and flags are left to #8.
+- User resolved and ack message types, and their architecture, are TBD and covered in #19.
+- Architectures for message polling, including timers versus a polling process, will be discussed later.
+- Full table schemas will be handled later.
