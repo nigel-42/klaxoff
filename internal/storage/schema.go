@@ -10,8 +10,9 @@ import (
 // Version 1 was the first consolidated schema. Version 2 replaces the JSON
 // topic_configuration and mute_schedules tables with relational rows.
 // Version 3 stores each held notice's original time. Version 4 indexes due
-// work and stores whether a target is dead.
-const CurrentSchemaVersion = 4
+// work and stores whether a target is dead. Version 5 stores outbox retry
+// timing.
+const CurrentSchemaVersion = 5
 
 type tableSchema struct {
 	name    string
@@ -30,6 +31,7 @@ var currentSchema = []tableSchema{
 	}},
 	{name: "outbox", columns: []string{
 		"id", "case_id", "next_attempt_at", "payload", "resolution_notice", "adapter", "target",
+		"first_attempt_at", "attempt_count",
 	}},
 	{name: "routing_rules", columns: []string{
 		"topic", "severity", "one_time",

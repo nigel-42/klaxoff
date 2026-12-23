@@ -58,6 +58,9 @@ func (h *Handler) RunDueMessageLoop(ctx context.Context) {
 		if err := h.ProcessDueScheduledMessages(ctx, now); err != nil {
 			h.log().Error("due scheduled messages failed", "err", err)
 		}
+		if err := h.ProcessDueOutboxEntries(ctx, now); err != nil {
+			h.log().Error("due outbox entries failed", "err", err)
+		}
 		wait := h.nextDueWait(now)
 		timer := time.NewTimer(wait)
 		select {
@@ -81,6 +84,11 @@ func (h *Handler) nextDueWait(now time.Time) time.Duration {
 	}
 	if due, err := h.Store.NextEscalationDueAt(); err != nil {
 		h.log().Error("next escalation due time failed", "err", err)
+	} else {
+		next = earlierTime(next, due)
+	}
+	if due, err := h.Store.NextOutboxDueAt(); err != nil {
+		h.log().Error("next outbox due time failed", "err", err)
 	} else {
 		next = earlierTime(next, due)
 	}

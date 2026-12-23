@@ -37,6 +37,8 @@ type Storage interface {
 	ListDueOutboxEntries(now time.Time) ([]OutboxEntry, error)
 	ListOutboxEntries() ([]OutboxEntry, error)
 	GetOutboxEntry(id int64) (*OutboxEntry, error)
+	NextOutboxDueAt() (*time.Time, error)
+	RecordOutboxAttempt(outboxID int64, attempt int, firstAttemptAt, nextAttemptAt time.Time) error
 
 	GetTopicConfig(topic string) (*TopicConfig, error)
 	SaveTopicConfig(cfg TopicConfig) error
@@ -137,6 +139,8 @@ type OutboxEntry struct {
 	ResolutionNotice bool
 	Adapter          string
 	Target           string
+	FirstAttemptAt   time.Time
+	AttemptCount     int
 }
 
 // TopicConfig is the full stored definition for one dotted topic name.

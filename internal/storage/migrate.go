@@ -22,14 +22,25 @@ func currentETL(db *sql.DB, sourceVersion int) error {
 		if err := migrateV2ToV3(db); err != nil {
 			return err
 		}
-		return migrateV3ToV4(db)
+		if err := migrateV3ToV4(db); err != nil {
+			return err
+		}
+		return migrateV4ToV5(db)
 	case 2:
 		if err := migrateV2ToV3(db); err != nil {
 			return err
 		}
-		return migrateV3ToV4(db)
+		if err := migrateV3ToV4(db); err != nil {
+			return err
+		}
+		return migrateV4ToV5(db)
 	case 3:
-		return migrateV3ToV4(db)
+		if err := migrateV3ToV4(db); err != nil {
+			return err
+		}
+		return migrateV4ToV5(db)
+	case 4:
+		return migrateV4ToV5(db)
 	default:
 		return fmt.Errorf("no ETL path from schema version %d to current version %d", sourceVersion, CurrentSchemaVersion)
 	}
@@ -116,7 +127,9 @@ func currentSchemaStatements() []string {
 			payload TEXT NOT NULL,
 			resolution_notice INTEGER NOT NULL DEFAULT 0,
 			adapter TEXT NOT NULL DEFAULT '',
-			target TEXT NOT NULL DEFAULT ''
+			target TEXT NOT NULL DEFAULT '',
+			first_attempt_at TEXT,
+			attempt_count INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE routing_rules (
 			topic TEXT NOT NULL,

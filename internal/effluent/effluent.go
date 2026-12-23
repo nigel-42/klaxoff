@@ -1,7 +1,10 @@
 // Package effluent holds output channel interfaces and implementations.
 package effluent
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Delivery is one outbound send. Core fills this after the scheduled message
 // has been moved to the outbox.
@@ -27,9 +30,12 @@ type ReceiptSink interface {
 }
 
 // Adapter is one compiled-in output plugin. Send returns an error when the
-// send fails. SupportsDeliveryReceipts is declared by the adapter.
+// send fails. SupportsDeliveryReceipts is declared by the adapter. Backoff
+// and GiveUpAfter are owned by the adapter. GiveUpAfter is one duration.
 type Adapter interface {
 	Name() string
 	Send(ctx context.Context, delivery Delivery) error
 	SupportsDeliveryReceipts() bool
+	Backoff(attempt int) time.Duration
+	GiveUpAfter() time.Duration
 }

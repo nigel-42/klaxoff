@@ -152,9 +152,9 @@ func (s *Store) MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt ti
 	msg.ResolutionNotice = resolutionNotice != 0
 
 	res, err := tx.Exec(`
-		INSERT INTO outbox (case_id, next_attempt_at, payload, resolution_notice, adapter, target)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, nullableID(msg.CaseID), formatTime(nextAttemptAt), msg.Payload, boolToInt(msg.ResolutionNotice), msg.Adapter, msg.Target)
+		INSERT INTO outbox (case_id, next_attempt_at, payload, resolution_notice, adapter, target, first_attempt_at, attempt_count)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 0)
+	`, nullableID(msg.CaseID), formatTime(nextAttemptAt), msg.Payload, boolToInt(msg.ResolutionNotice), msg.Adapter, msg.Target, formatTime(nextAttemptAt))
 	if err != nil {
 		return nil, fmt.Errorf("move scheduled message to outbox: %w", err)
 	}
@@ -180,6 +180,7 @@ func (s *Store) MoveScheduledMessageToOutbox(scheduledID int64, nextAttemptAt ti
 		ResolutionNotice: msg.ResolutionNotice,
 		Adapter:          msg.Adapter,
 		Target:           msg.Target,
+		FirstAttemptAt:   nextAttemptAt.UTC(),
 	}, nil
 }
 
@@ -195,7 +196,7 @@ func (s *Store) AcknowledgeReceipt(outboxID int64) error {
 // GetOutboxEntry returns one outbox entry. A missing entry returns (nil, nil).
 func (s *Store) GetOutboxEntry(id int64) (*OutboxEntry, error) {
 	row := s.db.QueryRow(`
-		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target
+		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target, first_attempt_at, attempt_count
 		FROM outbox WHERE id = ?
 	`, id)
 	entry, err := scanOutbox(row)
@@ -211,7 +212,7 @@ func (s *Store) GetOutboxEntry(id int64) (*OutboxEntry, error) {
 // ListOutboxEntries returns every unconfirmed outbox entry.
 func (s *Store) ListOutboxEntries() ([]OutboxEntry, error) {
 	rows, err := s.db.Query(`
-		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target
+		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target, first_attempt_at, attempt_count
 		FROM outbox
 		ORDER BY id
 	`)
@@ -257,7 +258,7 @@ func (s *Store) RemoveOutboxEntriesForCase(caseID int64) error {
 // ListDueOutboxEntries returns outbox entries whose next attempt time is at or before now.
 func (s *Store) ListDueOutboxEntries(now time.Time) ([]OutboxEntry, error) {
 	rows, err := s.db.Query(`
-		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target
+		SELECT id, case_id, next_attempt_at, payload, resolution_notice, adapter, target, first_attempt_at, attempt_count
 		FROM outbox
 		WHERE next_attempt_at <= ?
 		ORDER BY next_attempt_at, id
@@ -328,7 +329,8 @@ func scanOutbox(row caseScanner) (*OutboxEntry, error) {
 	var caseID sql.NullInt64
 	var next string
 	var resolutionNotice int
-	if err := row.Scan(&entry.ID, &caseID, &next, &entry.Payload, &resolutionNotice, &entry.Adapter, &entry.Target); err != nil {
+	var first sql.NullString
+	if err := row.Scan(&entry.ID, &caseID, &next, &entry.Payload, &resolutionNotice, &entry.Adapter, &entry.Target, &first, &entry.AttemptCount); err != nil {
 		return nil, err
 	}
 	entry.ResolutionNotice = resolutionNotice != 0
@@ -341,7 +343,45 @@ func scanOutbox(row caseScanner) (*OutboxEntry, error) {
 		return nil, err
 	}
 	entry.NextAttemptAt = t
+	if first.Valid && first.String != "" {
+		firstAt, err := parseTime(first.String)
+		if err != nil {
+			return nil, err
+		}
+		entry.FirstAttemptAt = firstAt
+	}
 	return &entry, nil
+}
+
+// NextOutboxDueAt returns the earliest outbox next-attempt time.
+func (s *Store) NextOutboxDueAt() (*time.Time, error) {
+	var due sql.NullString
+	err := s.db.QueryRow(`SELECT next_attempt_at FROM outbox ORDER BY next_attempt_at, id LIMIT 1`).Scan(&due)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("next outbox due time: %w", err)
+	}
+	if !due.Valid || due.String == "" {
+		return nil, nil
+	}
+	t, err := parseTime(due.String)
+	if err != nil {
+		return nil, fmt.Errorf("next outbox due time: %w", err)
+	}
+	return &t, nil
+}
+
+// RecordOutboxAttempt stores the retry count and next attempt time.
+func (s *Store) RecordOutboxAttempt(outboxID int64, attempt int, firstAttemptAt, nextAttemptAt time.Time) error {
+	res, err := s.db.Exec(`
+		UPDATE outbox SET attempt_count = ?, first_attempt_at = ?, next_attempt_at = ? WHERE id = ?
+	`, attempt, formatTime(firstAttemptAt), formatTime(nextAttemptAt), outboxID)
+	if err != nil {
+		return fmt.Errorf("record outbox attempt: %w", err)
+	}
+	return requireAffectedOp(res, "record outbox attempt", "outbox entry", outboxID)
 }
 
 func boolToInt(v bool) int {
