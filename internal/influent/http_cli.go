@@ -1,4 +1,4 @@
-package main
+package influent
 
 import (
 	"encoding/json"
@@ -7,8 +7,12 @@ import (
 	"io"
 	"strings"
 
-	"github.com/nigel-42/klaxoff/internal/influent"
+	"github.com/nigel-42/klaxoff/internal/adaptercli"
 )
+
+func init() {
+	adaptercli.Register(adaptercli.DirectionInfluent, httpAdapterName, "keygen", runHTTPKeygen)
+}
 
 type sourceFlags []string
 
@@ -28,8 +32,8 @@ func (s *sourceFlags) Set(value string) error {
 	return nil
 }
 
-func runKeygen(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("klaxoff keygen", flag.ContinueOnError)
+func runHTTPKeygen(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("klaxoff influent http keygen", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var sources sourceFlags
 	fs.Var(&sources, "source", "allowed notice source for the generated API key")
@@ -41,7 +45,7 @@ func runKeygen(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	plaintext, entry, err := influent.GenerateAPIKey(sources)
+	plaintext, entry, err := GenerateAPIKey(sources)
 	if err != nil {
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		return 1

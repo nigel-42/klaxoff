@@ -10,6 +10,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/nigel-42/klaxoff/internal/adaptercli"
 	"github.com/nigel-42/klaxoff/internal/config"
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/influent"
@@ -23,8 +24,8 @@ func main() {
 }
 
 func run(args []string, lookupEnv func(string) (string, bool), environ []string, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "keygen" {
-		return runKeygen(args[1:], stdout, stderr)
+	if code, handled := dispatchAdapterCLI(args, stdout, stderr); handled {
+		return code
 	}
 
 	cfg, _, err := config.LoadEnviron(args, lookupEnv, environ)
@@ -76,6 +77,18 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 
 	logger.Info("klaxoff shutting down")
 	return 0
+}
+
+func dispatchAdapterCLI(args []string, stdout, stderr io.Writer) (int, bool) {
+	if len(args) < 3 || !adaptercli.IsDirection(args[0]) {
+		return 0, false
+	}
+	fn, ok := adaptercli.Lookup(args[0], args[1], args[2])
+	if !ok {
+		fmt.Fprintf(stderr, "klaxoff: unknown %s adapter command %s %s\n", args[0], args[1], args[2])
+		return 1, true
+	}
+	return fn(args[3:], stdout, stderr), true
 }
 
 type preparedAdapter struct {

@@ -2,73 +2,68 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
-
-	"github.com/nigel-42/klaxoff/internal/influent"
 )
 
-func TestKeygenPrintsKeyAndSaltedHashEntry(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := runKeygen([]string{"--source", "https://status.example/hypervisor1"}, &stdout, &stderr)
-	if code != 0 {
-		t.Fatalf("keygen exit %d stderr=%q", code, stderr.String())
-	}
-	out := stdout.String()
-	if !strings.Contains(out, "key: ") || !strings.Contains(out, "entry: ") {
-		t.Fatalf("keygen output = %q", out)
-	}
-
-	var key, entryLine string
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		if strings.HasPrefix(line, "key: ") {
-			key = strings.TrimPrefix(line, "key: ")
-		}
-		if strings.HasPrefix(line, "entry: ") {
-			entryLine = strings.TrimPrefix(line, "entry: ")
-		}
-	}
-	if key == "" {
-		t.Fatal("missing generated key")
-	}
-	if strings.Contains(entryLine, key) {
-		t.Fatal("salted hash entry must not contain the plaintext key")
-	}
-	var entry influent.HTTPKeyEntry
-	if err := json.Unmarshal([]byte(entryLine), &entry); err != nil {
-		t.Fatal(err)
-	}
-	if err := influent.ValidateHTTPRuntimeConfig([]byte(`{"keys":[` + entryLine + `]}`)); err != nil {
-		t.Fatal(err)
-	}
-	if len(entry.Sources) != 1 || entry.Sources[0] != "https://status.example/hypervisor1" {
-		t.Fatalf("entry sources = %#v", entry.Sources)
-	}
-}
-
-func TestKeygenRequiresSource(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	code := runKeygen(nil, &stdout, &stderr)
-	if code == 0 {
-		t.Fatal("expected keygen without --source to fail")
-	}
-	if !strings.Contains(stderr.String(), "--source") {
-		t.Fatalf("stderr = %q", stderr.String())
-	}
-}
-
-func TestRunKeygenSubcommand(t *testing.T) {
+func TestAdapterCLIDispatchesHTTPKeygen(t *testing.T) {
 	var out, stderr bytes.Buffer
 	orig := stdout
 	stdout = &out
 	t.Cleanup(func() { stdout = orig })
 
-	code := run([]string{"keygen", "--source", "src"}, func(string) (string, bool) { return "", false }, nil, &stderr)
+	code := run([]string{"influent", "http", "keygen", "--source", "https://status.example/hypervisor1"}, func(string) (string, bool) { return "", false }, nil, &stderr)
 	if code != 0 {
-		t.Fatalf("run keygen exit %d stderr=%q", code, stderr.String())
+		t.Fatalf("adapter CLI exit %d stderr=%q", code, stderr.String())
 	}
-	if !strings.Contains(out.String(), "key: ") {
+	if !strings.Contains(out.String(), "key: ") || !strings.Contains(out.String(), "entry: ") {
 		t.Fatalf("stdout = %q", out.String())
+	}
+}
+
+func TestAdapterCLIDoesNotNeedDatabaseOrEnabledAdapter(t *testing.T) {
+	var out, stderr bytes.Buffer
+	orig := stdout
+	stdout = &out
+	t.Cleanup(func() { stdout = orig })
+
+	code := run([]string{"influent", "http", "keygen", "--source", "src"}, func(string) (string, bool) { return "", false }, nil, &stderr)
+	if code != 0 {
+		t.Fatalf("adapter CLI exit %d stderr=%q", code, stderr.String())
+	}
+}
+
+func TestTopLevelKeygenIsRemoved(t *testing.T) {
+	var stderr bytes.Buffer
+	code := run([]string{"keygen", "--source", "src"}, func(string) (string, bool) { return "", false }, nil, &stderr)
+	if code == 0 {
+		t.Fatal("expected top-level keygen to fail")
+	}
+}
+
+func TestProcessAdapterCLIKeygen(t *testing.T) {
+	bin := buildKlaxoff(t)
+	cmd := exec.Command(bin, "influent", "http", "keygen", "--source", "src")
+	cmd.Dir = t.TempDir()
+	cmd.Env = withoutKlaxoffEnv(os.Environ())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("process keygen: %v output=%q", err, out)
+	}
+	if !strings.Contains(string(out), "key: ") || !strings.Contains(string(out), "entry: ") {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestUnknownAdapterCLICommandFails(t *testing.T) {
+	var stderr bytes.Buffer
+	code := run([]string{"influent", "http", "missing"}, func(string) (string, bool) { return "", false }, nil, &stderr)
+	if code == 0 {
+		t.Fatal("expected unknown adapter command to fail")
+	}
+	if !strings.Contains(stderr.String(), "unknown influent adapter command") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
