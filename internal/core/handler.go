@@ -248,6 +248,22 @@ func (h *Handler) scheduleLevel(rule storage.RoutingRule, level int, caseID *int
 				body:     "adapter " + target.Adapter + " has not published target " + target.Target,
 			})
 		}
+		muted, err := h.targetMuted(target, dueAt)
+		if err != nil {
+			return nil, nil, err
+		}
+		if muted {
+			if !oneTime && target.RepeatSeconds != nil && *target.RepeatSeconds > 0 {
+				scheduled = append(scheduled, storage.ScheduledMessage{
+					CaseID:  caseID,
+					DueAt:   dueAt.Add(time.Duration(*target.RepeatSeconds) * time.Second),
+					Payload: string(payload),
+					Adapter: target.Adapter,
+					Target:  target.Target,
+				})
+			}
+			continue
+		}
 		msg := storage.ScheduledMessage{
 			CaseID:  caseID,
 			DueAt:   dueAt,

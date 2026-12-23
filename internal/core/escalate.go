@@ -98,6 +98,13 @@ func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.Routing
 			continue
 		}
 		due := now.Add(time.Duration(*target.RepeatSeconds) * time.Second)
+		muted, err := h.targetMuted(target, due)
+		if err != nil {
+			return err
+		}
+		if muted {
+			continue
+		}
 		if _, err := h.Store.AddScheduledMessage(storage.ScheduledMessage{
 			CaseID:  &open.ID,
 			DueAt:   due,

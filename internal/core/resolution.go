@@ -42,6 +42,13 @@ func (h *Handler) resolutionNotices(open storage.Case, dueAt time.Time) ([]stora
 		if !target.ResolutionNotice {
 			continue
 		}
+		muted, err := h.targetMuted(target, dueAt)
+		if err != nil {
+			return nil, err
+		}
+		if muted {
+			continue
+		}
 		payload, err := json.Marshal(resolutionNoticePayload{
 			ResolutionNotice: true,
 			Source:           open.Source,
