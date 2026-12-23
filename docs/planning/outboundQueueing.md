@@ -22,17 +22,17 @@ Optimize the escalation loop. Only look up a case's pending messages if that cas
 
 ### Outbox before the send
 
-Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter.
+Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A `Send` returns no error only if the entire message passed to it was sent. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. Messages aimed at an adapter that is not running are dropped.
 
 This is the same for one-time notices and for cases. This replaces the earlier decision that the outbox holds only messages whose delivery receipt has not been confirmed, and that channels without delivery receipt acknowledgement do not go to the outbox.
 
 ### Delivery receipts
 
-The adapter reports a delivery receipt back to core, and core then clears the outbox entry. A late receipt after core has given up is ignored. On restart, unconfirmed outbox entries are resent.
+The receipt callback is passed into `Prepare`. The adapter reports a delivery receipt back to core, and core then clears the outbox entry. Core ignores a receipt from an adapter that does not support delivery receipts. A late receipt after core has given up is ignored. On restart, unconfirmed outbox entries are resent. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 ### Backoff and give-up
 
-All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. A give-up writes to `klaxoffCore.deliveryFailed`. Core waits for up to the give-up time for the adapter, then moves on. That give-up time is one number, owned by the adapter.
+All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. A give-up writes to `klaxoffCore.deliveryFailed`. The give-up time defined by an adapter serves as both the outbox timeout and the send-call timeout. Core waits for up to the give-up time for the adapter, then moves on. That give-up time is one number, owned by the adapter.
 
 Backoff shape stays adapter-owned. Core asks the adapter for the backoff and the give-up time. The give-up clock starts from the first attempt. A give-up clears the outbox entry. `klaxoffCore.deliveryFailed` uses warning severity. If that internal topic has no matching route, write to slog.
 
@@ -44,7 +44,7 @@ Check mutes before reattempting outbox entries. If a mute is in effect, the outb
 
 ### Output log
 
-Every send attempt, including failures and retries, is written to the output log.
+Every send attempt, including failures and retries, is written to the output log. How the output log records a digest that covers several cases is still open.
 
 ### Dead targets
 
@@ -64,7 +64,7 @@ The current schema version is 1. `scheduled_messages` is indexed on `due_at`, `c
 
 ## Implementation steps for #14
 
-Each step is one commit and one sub-issue. Ack behavior stays in #19/#20. The slog effluent adapter stays in #16. Until a real effluent adapter exists, the send path is proved with a test adapter.
+Each step is one commit and one sub-issue. Ack behavior stays in #19/#20. The slog effluent adapter stays in #16. Until a real effluent adapter exists, the send path is proved with a test adapter. Later slog effluent decisions are recorded in [docs/planning/slogEffluent.md](slogEffluent.md).
 
 - 14.1 Storage (#72): Index `scheduled_messages` on `due_at` and `cases` on `next_escalation_at`. Store whether a target is dead so that state survives a restart. Run a full test of the storage package before counting this step done, covering fresh databases. The schema stays version 1 until Klaxoff 1.0.
 - 14.2 Due-message timer (#73): Core uses one timer for the earliest due scheduled message. When that timer wakes, check that the row is still live before sending, then set the timer for the next due message. The database entry remains the source of truth. Find cases whose level is due to change from the `next_escalation_at` index. Only look up a case's pending messages if that case escalated.
@@ -79,3 +79,6 @@ These items are still undecided, or are left for later.
 
 - Full table schemas will be handled later.
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
+- Whether an interrupted send during shutdown counts as a send failure.
+- Whether a receipt-capable adapter can report a failed delivery.
+- How the output log records a digest that covers several cases.

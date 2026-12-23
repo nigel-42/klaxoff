@@ -22,7 +22,7 @@ Each adapter lives in its own file under `internal/influent/` or `internal/efflu
 
 Adapters still run only when listed in `influent_plugins` or `effluent_plugins`.
 
-Launch fails when an enabled influent plugin is unknown or unavailable. That restores the hard launch failure from #47, switching back from `registry.Available` to `registry.Enable`.
+Launch fails when an enabled influent plugin is unknown or unavailable. That restores the hard launch failure from #47, switching back from `registry.Available` to `registry.Enable`. Launch fails when an enabled effluent plugin is unknown, matching influent.
 
 ### Core supervision and healthchecks
 
@@ -48,7 +48,7 @@ A successful healthcheck resets the consecutive-failure count and resets backoff
 
 `Supervisor.Restart` clears the failure counter and backoff, clears the dead state, and starts the adapter again, including a dead one. Restarting an adapter that is currently running stops it and starts it again. There is no UI or HTTP admin endpoint for this yet.
 
-Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffCore`, the subject is `influent/<adapterName>`, and the topic is `klaxoffCore.influent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. The helpers take a direction so effluent can later use `klaxoffCore.effluent.<adapterName>`. Failure to write an internal notice is logged and supervision continues. If an internal `klaxoffCore` topic has no matching route, just write to slog.
+Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffCore`, the subject is `influent/<adapterName>` or `effluent/<adapterName>`, and the topic is `klaxoffCore.influent.<adapterName>` or `klaxoffCore.effluent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. Effluent adapters are supervised like influent adapters. Effluent adapter failures go to `klaxoffCore.effluent.<adapterName>`. Failure to write an internal notice is logged and supervision continues. If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
 ### Opaque adapter config
 
@@ -62,6 +62,8 @@ Each adapter has two opaque config keys:
 YAML `influent_config` and `influent_setup` values are nested maps. Core converts each adapter subtree to JSON bytes and does not parse the adapter schema. Environment and flag values accept JSON or `@/path`. The `@/path` form reads that file, and the file contents must be valid JSON. A flag value is `<name>=<json|@file>`. `<UPPER_NAME>` is the plugin name in uppercase, with hyphens replaced by underscores.
 
 For any enabled plugin `<name>`, core automatically derives the scoped prefix `KLAXOFF_INFLUENT_<UPPER_NAME>_` or `KLAXOFF_EFFLUENT_<UPPER_NAME>_` and passes a scoped lookup function to the adapter. Core does not name adapter-specific environment variables.
+
+Effluent config reuses this influent pattern. `effluent_config.<name>` is static launch-only config. `effluent_setup.<name>` seeds `effluent_adapter_config` only when that adapter has no stored row. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 ### Runtime adapter config storage
 

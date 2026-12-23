@@ -28,6 +28,8 @@ An effluent target is still one person on one channel. A level target points at 
 
 If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
 
+An adapter, influent or effluent, can publish a new target list on its own. Both adapter types can trigger a target list publish on their own. Targets no longer enumerated have all pending outbox and scheduled messages removed. The routing schedule that names that target stays, so if a target is re-added later with the same name, that schedule still refers to it. Whether held consolidation messages are also removed when a target is no longer enumerated is still open. Target definitions live in the stored SQLite blob in `effluent_adapter_config`. See [docs/planning/slogEffluent.md](slogEffluent.md).
+
 ### Level duration and repeat interval
 
 A level duration is the number of seconds that the current level's routing rules are used, counted from case open or from when the previous level ended. If the duration is blank, there is no further escalation. Store it as whole seconds.
@@ -60,7 +62,7 @@ If an open case receives a higher severity whose config is missing, drop that no
 
 Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`.
 
-`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. Later outbound-queueing decisions also write to `klaxoffCore.deliveryFailed` at warning severity and `klaxoffCore.targetUnreachable` at critical severity. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
+`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. Later outbound-queueing decisions also write to `klaxoffCore.deliveryFailed` at warning severity and `klaxoffCore.targetUnreachable` at critical severity. See [docs/planning/outboundQueueing.md](outboundQueueing.md). A failed effluent target config save writes to `klaxoffCore.effluentAdapterTargetUpdateFailure`, with a subject matching the adapter and target name. The severity of that topic is still open. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
@@ -107,7 +109,7 @@ Opting out of cross-topic consolidation is a flag in the level's definition. A o
 
 Keep the existing consolidation precedence: if the routing rule or schedule declares that it does not want cross-topic consolidation, use that schedule's own consolidation rule. If that schedule has no consolidation rule, there is no consolidation. Otherwise, if the target has a cross-topic consolidation rule, that rule overrides the schedule rule. Otherwise use the schedule's own consolidation rule if one is set.
 
-Held messages for consolidation live in `held_messages`, separate from scheduled messages, until the digest window ends. `held_messages` stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Digests keep each held notice's original held time via `held_at`.
+Held messages for consolidation live in `held_messages`, separate from scheduled messages, until the digest window ends. `held_messages` stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Digests keep each held notice's original held time via `held_at`. Effluent adapters format the digest. A digest indicates the individual message breaks so an adapter can split between those messages if it chooses. Splitting is based on channel-specific limitations, not on whether a message is a digest. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 ### Resolution notices
 
@@ -176,3 +178,6 @@ These items are still undecided, or are left for later.
 
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
 - Full table schemas will be handled later.
+- Whether held consolidation messages are removed when a target is no longer enumerated.
+- The severity of `klaxoffCore.effluentAdapterTargetUpdateFailure`.
+- Whether a failed target-list save rejects the whole list.

@@ -25,7 +25,7 @@ Dockerization (container image and Docker Compose) is not part of this step. It 
 
 - Format: YAML.
 - YAML library: `go.yaml.in/yaml/v4`.
-- The config file holds core settings, plus opaque per-adapter `influent_config` and `influent_setup` maps. Core does not parse adapter schemas.
+- The config file holds core settings, plus opaque per-adapter `influent_config`, `influent_setup`, `effluent_config`, and `effluent_setup` maps. Core does not parse adapter schemas.
 
 Core config fields used at this time:
 
@@ -66,6 +66,7 @@ Core config fields used at this time:
 Defaults for `influent_plugins` and `effluent_plugins` may be added later, once there are basic proof-of-concept influent and effluent modules.
 
 - The HTTP `listen` address is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. Influent plugin config handling is decided in #7: core stays blind to adapter schemas, `influent_config.<name>` is static launch-only config, and `influent_setup.<name>` seeds an empty SQLite row on first launch. YAML adapter maps are converted to JSON bytes. Environment and flag values accept JSON or `@/path`. See [docs/planning/httpInfluent.md](httpInfluent.md).
+- Effluent plugin config reuses that influent pattern. `effluent_config.<name>` is static launch-only config. `effluent_setup.<name>` seeds `effluent_adapter_config` only when that adapter has no stored row. Target definitions live in the stored SQLite blob. See [docs/planning/slogEffluent.md](slogEffluent.md).
 - Supervision settings are core launch-only settings and are not stored in SQLite. Duration values use Go duration strings such as `1s` and `200ms`. Zero or negative values fail launch. See [docs/planning/httpInfluent.md](httpInfluent.md).
 - The send concurrency cap `send_concurrency_cap` is a core launch-only setting and is not stored in SQLite. The default is 10. Zero or negative values fail launch. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - YAML keys use underscores, for example `log_level`.
