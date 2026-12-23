@@ -109,6 +109,38 @@ func TestSaveIncomingNoticeMidwayFailureLeavesNothingBehind(t *testing.T) {
 	}
 }
 
+func TestSaveIncomingNoticeUpdatesOpenCaseSeverity(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 22, 15, 30, 0, 0, time.UTC)
+
+	opened, err := store.OpenCase(Case{
+		Source:    "src",
+		Subject:   "subj",
+		Severity:  "warning",
+		StartedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updated := *opened
+	updated.Severity = "critical"
+	if err := store.SaveIncomingNotice(IncomingNoticeWrite{
+		Log:        InputLogEntry{ReceivedAt: now, Payload: "raise-1"},
+		UpdateCase: &updated,
+	}); err != nil {
+		t.Fatalf("SaveIncomingNotice update: %v", err)
+	}
+
+	found, err := store.FindOpenCase("src", "subj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found == nil || found.Severity != "critical" || !found.StartedAt.Equal(now) {
+		t.Fatalf("updated case = %#v", found)
+	}
+}
+
 func TestSaveIncomingNoticeResolveClearsPendingInSameTransaction(t *testing.T) {
 	store := openTestStore(t)
 	now := time.Date(2026, 12, 22, 16, 0, 0, 0, time.UTC)

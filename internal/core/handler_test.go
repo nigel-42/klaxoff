@@ -48,7 +48,65 @@ func TestNewNotifyOpensCaseAndQueuesSend(t *testing.T) {
 	}
 }
 
-func TestRepeatLeavesOpenCaseUnchanged(t *testing.T) {
+func TestUnflaggedLowerOrEqualRepeatStopsAfterInputLog(t *testing.T) {
+	h, store := newTestHandler(t)
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations: map[string]string{
+			"info": `{"one_time":true}`,
+		},
+		AckLimits: "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, severity := range []string{"warning", "info"} {
+		repeat := testNotify("n-"+severity, severity)
+		repeat.Time = first.Time.Add(time.Minute)
+		if err := h.Submit(context.Background(), repeat); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	after, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.ID != opened.ID || after.Severity != "warning" {
+		t.Fatalf("case after unflagged repeat = %#v, want unchanged warning case", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed: %v -> %v", opened.StartedAt, after.StartedAt)
+	}
+
+	due, err := store.ListDueScheduledMessages(first.Time.Add(2 * time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 {
+		t.Fatalf("unflagged repeat queued another send: %#v", due)
+	}
+
+	logs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 3 {
+		t.Fatalf("input log count = %d, want 3", len(logs))
+	}
+}
+
+func TestHigherSeverityRaisesOpenCase(t *testing.T) {
 	h, store := newTestHandler(t)
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
@@ -59,9 +117,9 @@ func TestRepeatLeavesOpenCaseUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repeat := testNotify("n-2", "critical")
-	repeat.Time = first.Time.Add(time.Minute)
-	if err := h.Submit(context.Background(), repeat); err != nil {
+	raise := testNotify("n-2", "critical")
+	raise.Time = first.Time.Add(-time.Hour) // notify time must not decide the change
+	if err := h.Submit(context.Background(), raise); err != nil {
 		t.Fatal(err)
 	}
 
@@ -69,24 +127,99 @@ func TestRepeatLeavesOpenCaseUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if after == nil || after.ID != opened.ID || after.Severity != "critical" {
+		t.Fatalf("case after raise = %#v, want critical", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed on raise: %v -> %v", opened.StartedAt, after.StartedAt)
+	}
+}
+
+func TestSeverityDecreaseLowersOnlyWhenLower(t *testing.T) {
+	h, store := newTestHandler(t)
+	first := testNotify("n-1", "error")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	same := testNotify("n-2", "error")
+	same.SeverityDecrease = true
+	if err := h.Submit(context.Background(), same); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.Severity != "error" {
+		t.Fatalf("flagged equal severity changed case: %#v", after)
+	}
+
+	lower := testNotify("n-3", "warning")
+	lower.SeverityDecrease = true
+	lower.Time = first.Time.Add(-time.Hour)
+	if err := h.Submit(context.Background(), lower); err != nil {
+		t.Fatal(err)
+	}
+	after, err = store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if after == nil || after.ID != opened.ID || after.Severity != "warning" {
-		t.Fatalf("case after repeat = %#v, want unchanged warning case", after)
+		t.Fatalf("case after flagged lower = %#v, want warning", after)
 	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed on lower: %v -> %v", opened.StartedAt, after.StartedAt)
+	}
+}
 
-	due, err := store.ListDueScheduledMessages(repeat.Time.Add(time.Second))
+func TestFlaggedNotifyOpensCaseWhenNoneOpen(t *testing.T) {
+	h, store := newTestHandler(t)
+	notice := testNotify("n-1", "info")
+	notice.SeverityDecrease = true
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(notice.Source, notice.Subject)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(due) != 1 {
-		t.Fatalf("repeat queued another send: %#v", due)
+	if opened == nil || opened.Severity != "info" {
+		t.Fatalf("flagged notify with no case = %#v, want info case", opened)
 	}
+}
 
-	logs, err := store.ReadInputLog()
+func TestDeadAdapterCriticalRaisesOpenWarningCase(t *testing.T) {
+	h, store := newTestHandler(t)
+	warning := AdapterFailureNotice(DirectionInfluent, "http", SeverityWarning, "failed", "panic")
+	if err := h.Submit(context.Background(), warning); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(warning.Source, warning.Subject)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(logs) != 2 {
-		t.Fatalf("input log count = %d, want 2", len(logs))
+	if opened == nil || opened.Severity != "warning" {
+		t.Fatalf("failure case = %#v", opened)
+	}
+
+	dead := AdapterFailureNotice(DirectionInfluent, "http", SeverityCritical, "dead", "stopped")
+	if err := h.Submit(context.Background(), dead); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.FindOpenCase(warning.Source, warning.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.ID != opened.ID || after.Severity != "critical" {
+		t.Fatalf("dead adapter case = %#v, want raised critical", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed on adapter raise: %v -> %v", opened.StartedAt, after.StartedAt)
 	}
 }
 

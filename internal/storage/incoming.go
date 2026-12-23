@@ -45,6 +45,20 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 		}
 	}
 
+	if write.UpdateCase != nil {
+		c := *write.UpdateCase
+		if c.ID == 0 {
+			return fmt.Errorf("save incoming notice: update case id is required")
+		}
+		res, err := tx.Exec(`UPDATE cases SET severity = ? WHERE id = ?`, c.Severity, c.ID)
+		if err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+		if err := requireAffected(res, "save incoming notice", c.ID); err != nil {
+			return err
+		}
+	}
+
 	if write.CloseCase != nil {
 		id := *write.CloseCase
 		if _, err := tx.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, id); err != nil {

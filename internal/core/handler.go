@@ -66,7 +66,17 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 		return Temporary(err)
 	}
 	if open != nil {
-		// A repeat leaves the open case unchanged. Severity raise and lower is #9.
+		if !continuesPastSeverityExit(*open, notice) {
+			// Unflagged lower-or-equal repeats stop after the input log.
+			return nil
+		}
+		next := severityAfterRepeat(*open, notice)
+		if next != open.Severity {
+			updated := *open
+			updated.Severity = next
+			write.UpdateCase = &updated
+		}
+		// One-time close of an open case is 10.3. Schedule placement is 10.4.
 		return nil
 	}
 
@@ -126,6 +136,30 @@ func (h *Handler) isOneTime(topic, severity string) (bool, error) {
 		return false, nil
 	}
 	return setting.OneTime, nil
+}
+
+// continuesPastSeverityExit reports whether an open-case notify should keep
+// going after the unflagged lower-or-equal early exit. Notify time is not used.
+func continuesPastSeverityExit(open storage.Case, notice Notice) bool {
+	if SeverityRank(notice.Severity) > SeverityRank(open.Severity) {
+		return true
+	}
+	return notice.SeverityDecrease
+}
+
+// severityAfterRepeat returns the case severity after a repeat that continued
+// past the early exit. A higher severity always raises. A flagged notify
+// lowers only when its severity is actually lower.
+func severityAfterRepeat(open storage.Case, notice Notice) string {
+	in := SeverityRank(notice.Severity)
+	cur := SeverityRank(open.Severity)
+	if in > cur {
+		return notice.Severity
+	}
+	if notice.SeverityDecrease && in < cur {
+		return notice.Severity
+	}
+	return open.Severity
 }
 
 func (h *Handler) now() time.Time {
