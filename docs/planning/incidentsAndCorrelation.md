@@ -10,7 +10,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 5 is planning incidents and correlation: opening an incident, repeats, severity changes including the `severitydecrease` flag, source resolves, and user resolves. Matching uses source + subject.
 
-This step records the already-agreed correlation and severity-change decisions from [docs/design.md](../design.md), plus the first new decision: the fixed severity order.
+This step records the already-agreed correlation and severity-change decisions from [docs/design.md](../design.md), plus the fixed severity order and later #9 decisions for the `severitydecrease` field name, one-time routes that close an open case, and the unflagged lower-or-equal early exit.
 
 User resolved and ack message types, and their architecture, stay TBD and are covered in #19.
 
@@ -32,6 +32,12 @@ The correlation key only identifies the case. Routing does not depend on it.
 
 A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. Incoming notices carry no one-time flag or field. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
 
+If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes.
+
+When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log. The one-time close above happens only when processing continues past this early exit.
+
+The current code treats any notify with an open case as a repeat and does not close that case for a one-time route. That handling belongs to the #9 implementation.
+
 `klaxoff.resolve` is a source resolve. It closes the open case with the same source and subject, and clears that case's pending messages, including outbox entries. A resolve with no matching open case is recorded and ignored.
 
 User ack and user resolve are actions on a case. A user resolve closes the case. Their architecture is TBD and is covered in #19.
@@ -48,7 +54,11 @@ The core message path stores the severity. A repeat only changes the underlying 
 
 An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
 
-Incoming messages have a boolean `severitydecrease` flag, which defaults to false. A source sets it when it believes an open case has improved. A flagged message lowers the severity only if its severity is actually lower than the case's current severity. If no case is open for that subject, the message opens one at its own severity.
+Incoming messages have a boolean `severitydecrease` flag, which defaults to false. The only field name is `severitydecrease`. A source sets it when it believes an open case has improved. A flagged message lowers the severity only if its severity is actually lower than the case's current severity. If no case is open for that subject, the message opens one at its own severity. The notify `time` is not used to decide severity changes. Adapters that care about improvement, such as system status, are responsible for setting this flag.
+
+When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log.
+
+The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation.
 
 When severity changes, the case's start timestamp stays the same. The case moves to the curve for the new severity and is positioned by the time elapsed since the start, so it is the same distance along the new curve.
 
@@ -62,7 +72,7 @@ Core adapter-failure notices use this same path. A failure is `warning` and a de
 
 These items are still undecided, or are left for later.
 
-- Repeat severity-change handling, including raise, `severitydecrease` lower, curve repositioning, and the final-level notify, is not yet implemented.
+- Repeat severity-change handling, including raise, `severitydecrease` lower, the unflagged lower-or-equal early exit, one-time close of an open case, curve repositioning, and the final-level notify, is not yet implemented.
 - User resolved and ack message types, and their architecture, are TBD and covered in #19.
 - Architectures for message polling, including timers versus a polling process, will be discussed later.
 - Full table schemas will be handled later.

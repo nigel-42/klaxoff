@@ -43,6 +43,8 @@ Adapters can run side by side, each with its own handling for its source.
 
 The HTTP adapter is named `http`. It serves plain HTTP on a configurable `listen` address, default `:8080`. TLS is left to a reverse proxy for v1. It accepts notices at `POST /v1/notices` as strict `core.Notice` JSON, and exposes unauthenticated `GET /healthz`, which returns `{"status":"ok"}`. The request body size limit is 1 MiB. A successful durable save returns `202 Accepted` with body `{"status":"accepted"}`. Bad JSON or an invalid notice returns `400 Bad Request`. A missing or invalid API key returns `401 Unauthorized`. A source mismatch returns `403 Forbidden`. A temporary failure returns `503 Service Unavailable`.
 
+Standing requirements for influent adapters are collected in [docs/influent-adapter-requirements.md](influent-adapter-requirements.md).
+
 ### Internal message
 
 The internal schema aligns with CloudEvents naming where reasonable. CloudEvents is not used in the first version, but a later CloudEvents input adapter should mostly pass fields through.
@@ -60,7 +62,7 @@ A notice has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve. R
 - `time`: when the source says it happened (`occurred_at`).
 - `topic`: extension attribute, a dotted path such as `wife.chores`.
 - `severity`: extension attribute, required for notify. Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `warning`, `error`, `critical`. A notify whose severity is not one of these is invalid.
-- `severitydecrease`: extension attribute, boolean, defaults to false.
+- `severitydecrease`: extension attribute, boolean, defaults to false. This is the only field name.
 - `data`: holds `title`, `body`, and an optional map of extra fields that output channels can use.
 - `received_at`: set by Klaxoff when the message arrives, not sent by the source.
 
@@ -87,13 +89,17 @@ The outgoing channel structure will likely depend on the channel.
 
 `klaxoff.notify` is a normal alert or reminder. If no case is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
+When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log.
+
 A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. One-time versus case is set per routing rule, not per topic alone, so for example info on a topic can be one-time while critical on the same topic is a case. Incoming notices carry no one-time flag or field. Klaxoff, as router and scheduler, owns that decision. The only difference is that a one-time notice is not written to the cases table, because there is nothing to resolve. It still gets the input log entry and a scheduled message.
+
+If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes. This close happens only when processing continues past the early exit above.
 
 An unconfigured topic/severity combination defaults to a case. Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration.
 
 `klaxoff.resolve` is a source resolve. It says the condition has cleared, which matters for system status. It closes the open case with the same source and subject, and clears that case's pending messages, including outbox entries. A resolve with no matching open case is recorded and ignored.
 
-What the durable save writes depends on the notice. A `klaxoff.notify` with no open case gets the input log entry, a new case, and a scheduled message due now. The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send. A one-time notice is not written to the cases table, and gets the log entry and a scheduled message. A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries. A resolve with no matching case is recorded and ignored.
+What the durable save writes depends on the notice. A `klaxoff.notify` with no open case gets the input log entry, a new case, and a scheduled message due now. The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send. An unflagged repeat whose severity is less than or equal to the current case severity stops after the input log and does not reach the routing-rule or one-time decision. A one-time notice is not written to the cases table, and gets the log entry and a scheduled message. If a case is already open and the matching routing rule is one-time, that open case is closed, including its pending scheduled messages and outbox entries. A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries. A resolve with no matching case is recorded and ignored.
 
 User ack and user resolve are actions on a case. A user resolve closes the case. For example, a user may resolve a critical case that has since dropped to warning, and a later report opens a new case. Their architecture is TBD and is covered in #19.
 
@@ -141,7 +147,11 @@ The core message path stores the severity. A repeat only changes the underlying 
 
 An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
 
-Incoming messages have a boolean `severitydecrease` flag, which defaults to false. A source sets it when it believes an open case has improved. A flagged message lowers the severity only if its severity is actually lower than the case's current severity. If no case is open for that subject, the message opens one at its own severity.
+Incoming messages have a boolean `severitydecrease` flag, which defaults to false. This is the only field name. A source sets it when it believes an open case has improved. A flagged message lowers the severity only if its severity is actually lower than the case's current severity. If no case is open for that subject, the message opens one at its own severity. The notify `time` is not used to decide severity changes. Adapters that care about improvement, such as system status, are responsible for setting this flag.
+
+When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log.
+
+The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation.
 
 When severity changes, the case's start timestamp stays the same. The case moves to the curve for the new severity and is positioned by the time elapsed since the start, so it is the same distance along the new curve.
 
