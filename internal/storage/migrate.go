@@ -16,7 +16,12 @@ type etlFunc func(db *sql.DB, sourceVersion int) error
 func currentETL(db *sql.DB, sourceVersion int) error {
 	switch sourceVersion {
 	case 1:
-		return migrateV1ToV2(db)
+		if err := migrateV1ToV2(db); err != nil {
+			return err
+		}
+		return migrateV2ToV3(db)
+	case 2:
+		return migrateV2ToV3(db)
 	default:
 		return fmt.Errorf("no ETL path from schema version %d to current version %d", sourceVersion, CurrentSchemaVersion)
 	}
@@ -163,6 +168,7 @@ func currentSchemaStatements() []string {
 			target TEXT NOT NULL,
 			payload TEXT NOT NULL,
 			window_ends_at TEXT NOT NULL,
+			held_at TEXT NOT NULL,
 			resolution_notice INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE influent_adapter_config (

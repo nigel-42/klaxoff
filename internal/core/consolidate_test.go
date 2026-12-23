@@ -92,14 +92,16 @@ func TestConsolidationDigestWhenTwoHeldRemain(t *testing.T) {
 			}},
 		}},
 	})
+	base := testNotify("n-a", "info").Time
 	for i, subject := range []string{"a", "b", "c"} {
 		notice := testNotify("n-"+subject, "info")
 		notice.Subject = subject
 		notice.ID = "n-" + subject
+		notice.Time = base.Add(time.Duration(i) * time.Minute)
+		notice.ReceivedAt = notice.Time
 		if err := h.Submit(context.Background(), notice); err != nil {
 			t.Fatal(err)
 		}
-		_ = i
 	}
 	held, err := store.ListHeldMessages()
 	if err != nil {
@@ -124,10 +126,56 @@ func TestConsolidationDigestWhenTwoHeldRemain(t *testing.T) {
 			if len(digest.Messages) != 2 {
 				t.Fatalf("digest messages = %#v", digest.Messages)
 			}
+			for _, item := range digest.Messages {
+				if len(item.Times) != 1 {
+					t.Fatalf("digest times = %#v", item.Times)
+				}
+				if item.Times[0].Equal(held[0].WindowEndsAt) {
+					t.Fatalf("digest recorded window end %v instead of original time", item.Times[0])
+				}
+			}
 		}
 	}
 	if !found {
 		t.Fatalf("digest missing from %#v", due)
+	}
+}
+
+func TestDigestWritesDuplicateOnceWithOriginalTimes(t *testing.T) {
+	h, store := newTestHandler(t)
+	first := time.Date(2026, 12, 22, 12, 1, 0, 0, time.UTC)
+	second := first.Add(2 * time.Minute)
+	windowEnd := first.Add(time.Hour)
+	for _, heldAt := range []time.Time{first, second} {
+		if _, err := store.AddHeldMessage(storage.HeldMessage{
+			Adapter:      "slog",
+			Target:       "ops",
+			Payload:      `{"id":"same"}`,
+			WindowEndsAt: windowEnd,
+			HeldAt:       heldAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.FlushHeldMessages(context.Background(), windowEnd.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	due, err := store.ListDueScheduledMessages(windowEnd.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 {
+		t.Fatalf("digest scheduled = %#v", due)
+	}
+	var digest digestPayload
+	if err := json.Unmarshal([]byte(due[0].Payload), &digest); err != nil {
+		t.Fatal(err)
+	}
+	if len(digest.Messages) != 1 || len(digest.Messages[0].Times) != 2 {
+		t.Fatalf("duplicate digest = %#v", digest.Messages)
+	}
+	if !digest.Messages[0].Times[0].Equal(first) || !digest.Messages[0].Times[1].Equal(second) {
+		t.Fatalf("duplicate times = %#v, want %v and %v", digest.Messages[0].Times, first, second)
 	}
 }
 

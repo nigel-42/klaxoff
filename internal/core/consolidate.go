@@ -62,6 +62,7 @@ func (h *Handler) applyConsolidation(msg storage.ScheduledMessage, rule *density
 		Target:           msg.Target,
 		Payload:          msg.Payload,
 		WindowEndsAt:     windowEnd,
+		HeldAt:           now,
 		ResolutionNotice: msg.ResolutionNotice,
 	}
 	return storage.ScheduledMessage{}, &held, nil
@@ -249,13 +250,13 @@ func buildDigest(held []storage.HeldMessage) (string, error) {
 	var messages []digestMessage
 	for _, msg := range held {
 		if i, ok := index[msg.Payload]; ok {
-			messages[i].Times = append(messages[i].Times, msg.WindowEndsAt)
+			messages[i].Times = append(messages[i].Times, msg.HeldAt)
 			continue
 		}
 		index[msg.Payload] = len(messages)
 		messages = append(messages, digestMessage{
 			Payload: msg.Payload,
-			Times:   []time.Time{msg.WindowEndsAt},
+			Times:   []time.Time{msg.HeldAt},
 		})
 	}
 	data, err := json.Marshal(digestPayload{

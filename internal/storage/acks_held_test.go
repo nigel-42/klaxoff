@@ -41,6 +41,7 @@ func TestCaseAcksAndHeldMessages(t *testing.T) {
 		Target:       "will",
 		Payload:      "held-1",
 		WindowEndsAt: now.Add(time.Hour),
+		HeldAt:       now,
 	})
 	if err != nil {
 		t.Fatal(err)

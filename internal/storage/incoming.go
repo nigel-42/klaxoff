@@ -128,10 +128,13 @@ func insertHeld(tx execer, msg HeldMessage) error {
 	if msg.WindowEndsAt.IsZero() {
 		return fmt.Errorf("held message window end is required")
 	}
+	if msg.HeldAt.IsZero() {
+		return fmt.Errorf("held message original time is required")
+	}
 	_, err := tx.Exec(`
-		INSERT INTO held_messages (case_id, adapter, target, payload, window_ends_at, resolution_notice)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, nullableID(msg.CaseID), msg.Adapter, msg.Target, msg.Payload, formatTime(msg.WindowEndsAt), boolToInt(msg.ResolutionNotice))
+		INSERT INTO held_messages (case_id, adapter, target, payload, window_ends_at, held_at, resolution_notice)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, nullableID(msg.CaseID), msg.Adapter, msg.Target, msg.Payload, formatTime(msg.WindowEndsAt), formatTime(msg.HeldAt), boolToInt(msg.ResolutionNotice))
 	return err
 }
 

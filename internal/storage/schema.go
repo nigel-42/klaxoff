@@ -9,7 +9,8 @@ import (
 // CurrentSchemaVersion is the relational topic-configuration schema.
 // Version 1 was the first consolidated schema. Version 2 replaces the JSON
 // topic_configuration and mute_schedules tables with relational rows.
-const CurrentSchemaVersion = 2
+// Version 3 stores each held notice's original time.
+const CurrentSchemaVersion = 3
 
 type tableSchema struct {
 	name    string
@@ -51,7 +52,7 @@ var currentSchema = []tableSchema{
 		"case_id", "adapter", "target", "acked_at",
 	}},
 	{name: "held_messages", columns: []string{
-		"id", "case_id", "adapter", "target", "payload", "window_ends_at", "resolution_notice",
+		"id", "case_id", "adapter", "target", "payload", "window_ends_at", "held_at", "resolution_notice",
 	}},
 	{name: "influent_adapter_config", columns: []string{
 		"name", "settings", "blob_version",

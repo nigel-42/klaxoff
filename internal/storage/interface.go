@@ -201,6 +201,7 @@ type HeldMessage struct {
 	Target           string
 	Payload          string
 	WindowEndsAt     time.Time
+	HeldAt           time.Time
 	ResolutionNotice bool
 }
 

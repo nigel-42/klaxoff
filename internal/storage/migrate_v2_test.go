@@ -146,4 +146,65 @@ func TestFreshDatabaseHasRelationalTopicTables(t *testing.T) {
 	if err := store.db.QueryRow(`SELECT name FROM pragma_table_info('scheduled_messages') WHERE name = 'adapter'`).Scan(&adapterCol); err != nil {
 		t.Fatalf("scheduled_messages.adapter missing: %v", err)
 	}
+	var heldAtCol string
+	if err := store.db.QueryRow(`SELECT name FROM pragma_table_info('held_messages') WHERE name = 'held_at'`).Scan(&heldAtCol); err != nil {
+		t.Fatalf("held_messages.held_at missing: %v", err)
+	}
+}
+
+func TestMigrateFromSchemaV2AddsHeldAt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "klaxoff.db")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DROP TABLE held_messages`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`
+		CREATE TABLE held_messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			case_id INTEGER REFERENCES cases(id),
+			adapter TEXT NOT NULL,
+			target TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			window_ends_at TEXT NOT NULL,
+			resolution_notice INTEGER NOT NULL DEFAULT 0
+		)
+	`); err != nil {
+		t.Fatal(err)
+	}
+	ends := time.Date(2026, 12, 22, 13, 0, 0, 0, time.UTC).Format(timeLayout)
+	if _, err := store.db.Exec(`
+		INSERT INTO held_messages (adapter, target, payload, window_ends_at, resolution_notice)
+		VALUES ('slog', 'ops', 'held-v2', ?, 0)
+	`, ends); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordSchemaVersion(2); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatalf("migrate v2: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	version, err := store.SchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != CurrentSchemaVersion {
+		t.Fatalf("schema version = %d, want %d", version, CurrentSchemaVersion)
+	}
+	held, err := store.ListHeldMessages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 1 || held[0].Payload != "held-v2" || held[0].HeldAt.IsZero() {
+		t.Fatalf("migrated held message = %#v", held)
+	}
 }
