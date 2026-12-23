@@ -571,6 +571,89 @@ func TestResolveClosesCaseAndClearsPending(t *testing.T) {
 	}
 }
 
+func TestResolveQueuesResolutionNoticeForOptedInTargets(t *testing.T) {
+	h, store := newTestHandler(t)
+	opted, err := store.CreateTarget(storage.Target{Definition: `{"channel":"slog","recipient":"ops","resolution_notice":true}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateTarget(storage.Target{Definition: `{"channel":"slog","recipient":"dev"}`}); err != nil {
+		t.Fatal(err)
+	}
+
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+
+	resolve := Notice{
+		ID:      "r-1",
+		Source:  notice.Source,
+		Type:    TypeResolve,
+		Subject: notice.Subject,
+		Time:    notice.Time.Add(time.Minute),
+	}
+	if err := h.Submit(context.Background(), resolve); err != nil {
+		t.Fatal(err)
+	}
+
+	due, err := store.ListDueScheduledMessages(resolve.Time.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || !due[0].ResolutionNotice || due[0].CaseID != nil {
+		t.Fatalf("resolution notices = %#v, want one held flag for target %d", due, opted.ID)
+	}
+}
+
+func TestOneTimeCloseQueuesResolutionNotice(t *testing.T) {
+	h, store := newTestHandler(t)
+	if _, err := store.CreateTarget(storage.Target{Definition: `{"resolution_notice":true}`}); err != nil {
+		t.Fatal(err)
+	}
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations:   map[string]string{"critical": `{"one_time":true}`},
+		AckLimits:     "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	closeNotice := testNotify("n-2", "critical")
+	if err := h.Submit(context.Background(), closeNotice); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found != nil {
+		t.Fatalf("one-time close left case open: %#v", found)
+	}
+	due, err := store.ListDueScheduledMessages(closeNotice.Time.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawOneTime, sawResolution bool
+	for _, msg := range due {
+		if msg.ResolutionNotice {
+			sawResolution = true
+			continue
+		}
+		if msg.CaseID == nil {
+			sawOneTime = true
+		}
+	}
+	if !sawOneTime || !sawResolution {
+		t.Fatalf("one-time close scheduled = %#v, want one-time send and resolution notice", due)
+	}
+}
+
 func TestResolveWithNoCaseIsRecordedAndIgnored(t *testing.T) {
 	h, store := newTestHandler(t)
 	resolve := Notice{

@@ -98,18 +98,20 @@ type EscalationState struct {
 // ScheduledMessage is a durable later send. CaseID is empty for work that is
 // not tied to a case.
 type ScheduledMessage struct {
-	ID      int64
-	CaseID  *int64
-	DueAt   time.Time
-	Payload string
+	ID               int64
+	CaseID           *int64
+	DueAt            time.Time
+	Payload          string
+	ResolutionNotice bool
 }
 
 // OutboxEntry is a send whose delivery receipt has not been confirmed.
 type OutboxEntry struct {
-	ID            int64
-	CaseID        *int64
-	NextAttemptAt time.Time
-	Payload       string
+	ID               int64
+	CaseID           *int64
+	NextAttemptAt    time.Time
+	Payload          string
+	ResolutionNotice bool
 }
 
 // TopicConfig is the full stored definition for one dotted topic name.
@@ -190,6 +192,7 @@ type IncomingNoticeWrite struct {
 	CloseCase             *int64
 	ClearScheduledForCase *int64
 	Scheduled             *ScheduledMessage
+	ResolutionNotices     []ScheduledMessage
 }
 
 // OutputLogEntry is one delivery record.

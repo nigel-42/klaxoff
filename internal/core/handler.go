@@ -81,6 +81,11 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 				DueAt:   notice.ReceivedAt,
 				Payload: string(payload),
 			}
+			notices, err := h.resolutionNotices(*open, notice.ReceivedAt)
+			if err != nil {
+				return err
+			}
+			write.ResolutionNotices = notices
 			return nil
 		}
 
@@ -145,6 +150,11 @@ func (h *Handler) planResolve(write *storage.IncomingNoticeWrite, notice Notice)
 	}
 	id := open.ID
 	write.CloseCase = &id
+	notices, err := h.resolutionNotices(*open, notice.ReceivedAt)
+	if err != nil {
+		return err
+	}
+	write.ResolutionNotices = notices
 	return nil
 }
 

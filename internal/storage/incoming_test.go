@@ -202,3 +202,39 @@ func TestSaveIncomingNoticeResolveClearsPendingInSameTransaction(t *testing.T) {
 		t.Fatalf("input log = %#v", logs)
 	}
 }
+
+func TestCloseKeepsHeldResolutionNotice(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 22, 16, 0, 0, 0, time.UTC)
+
+	held, err := store.OpenCase(Case{
+		Source:    "src",
+		Subject:   "held",
+		Severity:  "warning",
+		StartedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddScheduledMessage(ScheduledMessage{
+		CaseID:           &held.ID,
+		DueAt:            now,
+		Payload:          "held-resolution",
+		ResolutionNotice: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveIncomingNotice(IncomingNoticeWrite{
+		Log:       InputLogEntry{ReceivedAt: now, Payload: "resolve-held"},
+		CloseCase: &held.ID,
+	}); err != nil {
+		t.Fatalf("SaveIncomingNotice held resolution: %v", err)
+	}
+	due, err := store.ListDueScheduledMessages(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || !due[0].ResolutionNotice || due[0].CaseID != nil || due[0].Payload != "held-resolution" {
+		t.Fatalf("held resolution after close = %#v", due)
+	}
+}

@@ -78,10 +78,7 @@ func (s *Store) RemoveCase(id int64) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, id); err != nil {
-		return fmt.Errorf("remove case: %w", err)
-	}
-	if _, err := tx.Exec(`DELETE FROM outbox WHERE case_id = ?`, id); err != nil {
+	if err := closeCasePending(tx, id); err != nil {
 		return fmt.Errorf("remove case: %w", err)
 	}
 	res, err := tx.Exec(`DELETE FROM cases WHERE id = ?`, id)

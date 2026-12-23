@@ -24,10 +24,10 @@ var currentSchema = []tableSchema{
 		"escalation_level", "next_escalation_at", "started_at",
 	}},
 	{name: "scheduled_messages", columns: []string{
-		"id", "case_id", "due_at", "payload",
+		"id", "case_id", "due_at", "payload", "resolution_notice",
 	}},
 	{name: "outbox", columns: []string{
-		"id", "case_id", "next_attempt_at", "payload",
+		"id", "case_id", "next_attempt_at", "payload", "resolution_notice",
 	}},
 	{name: "topic_configuration", columns: []string{
 		"topic", "configuration", "escalations", "ack_limits",
