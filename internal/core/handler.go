@@ -70,13 +70,27 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 			// Unflagged lower-or-equal repeats stop after the input log.
 			return nil
 		}
+		oneTime, err := h.isOneTime(notice.Topic, notice.Severity)
+		if err != nil {
+			return err
+		}
+		if oneTime {
+			id := open.ID
+			write.CloseCase = &id
+			write.Scheduled = &storage.ScheduledMessage{
+				DueAt:   notice.ReceivedAt,
+				Payload: string(payload),
+			}
+			return nil
+		}
+
 		next := severityAfterRepeat(*open, notice)
 		if next != open.Severity {
 			updated := *open
 			updated.Severity = next
 			write.UpdateCase = &updated
 		}
-		// One-time close of an open case is 10.3. Schedule placement is 10.4.
+		// Schedule placement is 10.4.
 		return nil
 	}
 

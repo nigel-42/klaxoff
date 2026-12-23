@@ -273,6 +273,122 @@ func TestOneTimeNoticeQueuesSendAndWritesNoCase(t *testing.T) {
 	}
 }
 
+func TestOneTimeRouteClosesOpenCaseAfterEarlyExit(t *testing.T) {
+	h, store := newTestHandler(t)
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations: map[string]string{
+			"info":     `{"one_time":true}`,
+			"warning":  `{"one_time":false}`,
+			"critical": `{"one_time":true}`,
+		},
+		AckLimits: "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened == nil {
+		t.Fatal("expected an open warning case")
+	}
+	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
+		CaseID:  &opened.ID,
+		DueAt:   first.Time,
+		Payload: "pending-repeat",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dueBefore, err := store.ListDueScheduledMessages(first.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dueBefore) != 2 {
+		t.Fatalf("scheduled before one-time close = %#v", dueBefore)
+	}
+	if _, err := store.MoveScheduledMessageToOutbox(dueBefore[0].ID, first.Time); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unflagged lower one-time notify must stop at the early exit and leave the case.
+	early := testNotify("n-early", "info")
+	if err := h.Submit(context.Background(), early); err != nil {
+		t.Fatal(err)
+	}
+	still, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if still == nil || still.ID != opened.ID {
+		t.Fatalf("early-exit one-time notify closed the case: %#v", still)
+	}
+
+	closeNotice := testNotify("n-close", "critical")
+	if err := h.Submit(context.Background(), closeNotice); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found != nil {
+		t.Fatalf("one-time route left the case open: %#v", found)
+	}
+	due, err := store.ListDueScheduledMessages(closeNotice.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || due[0].CaseID != nil {
+		t.Fatalf("one-time close scheduled = %#v, want one send with no case", due)
+	}
+	outbox, err := store.ListDueOutboxEntries(closeNotice.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox) != 0 {
+		t.Fatalf("one-time close left outbox entries: %#v", outbox)
+	}
+}
+
+func TestFlaggedEqualOneTimeRouteClosesOpenCase(t *testing.T) {
+	h, store := newTestHandler(t)
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations: map[string]string{
+			"warning": `{"one_time":true}`,
+		},
+		AckLimits: "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	flagged := testNotify("n-2", "warning")
+	flagged.SeverityDecrease = true
+	if err := h.Submit(context.Background(), flagged); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found != nil {
+		t.Fatalf("flagged equal one-time route left the case open: %#v", found)
+	}
+}
+
 func TestUnconfiguredTopicSeverityIsTreatedAsCase(t *testing.T) {
 	h, store := newTestHandler(t)
 	notice := testNotify("n-1", "info")
