@@ -60,10 +60,10 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 
 - Each topic and subtopic stores its own full configuration definition.
 - Topics are stored by full dotted name and do not nest in storage.
-- Topic configuration holds escalation definitions and ack limits. The layout of topic configuration across tables is left open in #11.
+- Topic configuration is stored in relational tables, not as a JSON document. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - Escalation definitions are per topic and per severity.
 - Each escalation level of each severity curve stores its own full definition, including targets and notification frequency.
-- Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level. The layout of mute configuration across tables is left open in #11.
+- Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level, in `mute_rules`.
 - Inheritance and overrides are convenience features for other projects that edit configuration for people. Klaxoff reads the full definitions.
 
 ### Other data stored in SQLite
@@ -72,8 +72,8 @@ Also stored in SQLite:
 
 - routing rules
 - recipient and channel targets
-- mute schedules
-- topic configuration, including escalation definitions and ack limits
+- mute rules
+- topic configuration, including escalation levels, level targets, and per-target ack timeouts
 - scheduled messages
 - outbox entries
 - log retention
@@ -142,8 +142,8 @@ Obvious from the existing design:
 - Each topic and subtopic stores its own full configuration.
 - Topics are stored by full dotted name and do not nest.
 - Escalation definitions are per topic and per severity.
-- Ack limits are part of topic configuration.
-- The layout of topic configuration across tables is left open in #11.
+- Ack timeouts are stored on each target of each level.
+- Topic configuration is stored in `routing_rules`, `escalation_levels`, `level_targets`, `mute_rules`, and `targets`. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 
 The rest of the schema is work in progress.
 
@@ -152,7 +152,7 @@ The rest of the schema is work in progress.
 Obvious from the existing design:
 
 - Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level.
-- The layout of mute configuration across tables is left open in #11.
+- Mute rules are stored in `mute_rules`. The old `mute_schedules` table folds into that layout.
 
 The rest of the schema is work in progress.
 
@@ -210,7 +210,7 @@ The outbox table is adopted. It is different from scheduled messages.
 
 ### Topic configuration
 
-Topic configuration holds escalation definitions and ack limits. Adding or removing an escalation path is an edit of that topic's configuration. The layout of topic configuration across tables is left open in #11.
+Topic configuration is stored in relational tables: `routing_rules`, `escalation_levels`, `level_targets`, `mute_rules`, and `targets`. Adding or removing an escalation path is an edit of that topic's configuration. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 
 - get the full configuration for a topic
 - save the full configuration for a topic
@@ -218,7 +218,7 @@ Topic configuration holds escalation definitions and ack limits. Adding or remov
 - add a topic
 - delete a topic
 - edit the escalation definition for one topic and severity
-- edit the ack configuration for one topic
+- edit the ack timeout for one target on one level
 
 Topic hierarchies are handled at a higher level, so stored topics do not nest. Each topic is stored under its full dotted name, for example `wife.chores.financiallyImpactful`.
 
@@ -242,7 +242,7 @@ Delivery records.
 
 ### Routing rules
 
-A routing rule is a topic + severity combination. The stored shape of the routing_rules table is left to #11.
+A routing rule is a topic + severity combination. One `routing_rules` row is a topic and severity, with columns `topic`, `severity`, and `one_time`.
 
 List and save were reviewed as good.
 
@@ -263,7 +263,7 @@ Existing methods were reviewed as good.
 
 ### Mute schedules
 
-Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level. The layout of mute configuration across tables is left open in #11.
+Mute settings are per effluent target at each schedule and escalation level. The mute sits on the target inside the level, in `mute_rules`.
 
 Existing methods were reviewed as good.
 
@@ -341,5 +341,5 @@ These items are still undecided, or are left for later.
 
 - Architectures for message polling, including timers versus a polling process, will be discussed later. The database queue is decided. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database entry is the source of truth.
 - Full schemas for the tables will be handled later.
-- Layout of topic configuration across tables is left open in #11. Will wants to review all tables after the other format items. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- Topic configuration table layout is recorded in #11. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - How later effluent adapter configuration from SQLite, Compose environment variables, a non-core config file, and runtime flags would combine. Deferred to the later effluent discussion.

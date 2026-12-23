@@ -96,7 +96,7 @@ Users will be able to send acks to Klaxoff. The ack transport is still TBD in #1
 
 An ack covers only the case that was acked, on the effluent targets it names. It can name specific effluent targets or all effluent targets for that case. A topic can have many open cases. A case is still identified by source + subject.
 
-Store an ack-received timestamp with the case for each acked target. An ack for a target that already has a live ack is ignored. The ack timeout is configured per escalation level. When the ack is older than that timeout, the ack is ignored and cleared. A timeout of 0 means acks are ignored on that level.
+Store an ack-received timestamp with the case for each acked target. An ack for a target that already has a live ack is ignored. The ack timeout is configured on each target of each level. There is no shared level ack timeout. A future UI can fill in a default. When the ack is older than that timeout, the ack is ignored and cleared. A timeout of 0 means acks are ignored for that target on that level. This replaces the earlier decision that the ack timeout is one value for the whole escalation level. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 
 When an ack expires, Klaxoff waits for the next scheduled repeat. It does not notify immediately. Messages that would have been sent during a live ack are dropped and are not placed in a digest.
 

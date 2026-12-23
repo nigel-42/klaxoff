@@ -70,7 +70,7 @@ These items are still undecided, or are left for later.
 
 - Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `warning`, `error`, `critical`. A notify whose severity is not one of these is invalid. The current code still accepts any non-empty severity string. Enforcing the fixed set belongs to the #9 implementation.
 - Severity change handling is in #9.
-- Topic configuration and routing are planned in #11. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md). The layout of topic configuration across tables is still open.
+- Topic configuration and routing are planned in #11. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - User resolved and ack message types, and their architecture, are TBD and covered in #19.
 - HTTP adapter details and authentication were planned in #7 and implemented in #8.
 - Architectures for message polling, including timers versus a polling process, will be discussed later. Routing and sending later work from the scheduled messages table. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
