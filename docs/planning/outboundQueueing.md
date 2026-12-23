@@ -52,6 +52,17 @@ A target that gets a declared number of consecutive send failures is marked dead
 
 Different targets can be sent concurrently. One target's messages stay in order. A server-level configurable cap limits sending concurrency and defaults to 10. Only running sends count against that cap.
 
+## Implementation steps for #14
+
+Each step is one commit and one sub-issue. Ack behavior stays in #19/#20. The slog effluent adapter stays in #16. Until a real effluent adapter exists, the send path is proved with a test adapter.
+
+- 14.1 Storage (#72): Index `scheduled_messages` on `due_at` and `cases` on `next_escalation_at`. Store whether a target is dead so that state survives a restart. Keep existing migration behavior. Run a full test of the storage package before counting this step done, covering fresh databases and migrations from the previous schema.
+- 14.2 Due-message timer (#73): Core uses one timer for the earliest due scheduled message. When that timer wakes, check that the row is still live before sending, then set the timer for the next due message. The database entry remains the source of truth. Find cases whose level is due to change from the `next_escalation_at` index. Only look up a case's pending messages if that case escalated.
+- 14.3 Outbox (#74): Give effluent adapters a send interface. Move every due message into the outbox before the send, for all effluent adapters, in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. Whether an effluent adapter supports delivery confirmation is declared by that adapter. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. The adapter reports a delivery receipt back to core, and core then clears the outbox entry. A late receipt after core has given up is ignored. On restart, unconfirmed outbox entries are resent. Until a real effluent adapter exists, prove the send path with a test adapter. The slog effluent adapter stays in #16.
+- 14.4 Retries (#75): All effluent adapters define backoff and give-up settings for send failures, and for delivery receipts on confirming adapters. Core waits for up to the give-up time for the adapter, then moves on. That give-up time is one number, owned by the adapter. A give-up writes to `klaxoffCore.deliveryFailed`. If that internal topic has no matching route, write to slog. Check mutes before reattempting outbox entries. Every send attempt, including failures and retries, is written to the output log.
+- 14.5 Dead targets (#76): A target that gets the adapter-declared number of consecutive send failures is marked dead, much like a dead adapter, and can be restarted like a dead adapter. Marking a target dead writes to `klaxoffCore.targetUnreachable`. A dead target stays dead across a Klaxoff restart until someone restarts that target. When a target dies, later messages for it are dropped and its scheduled messages are deleted. Only live targets are sent and consolidated. When a dead target is restarted, it waits for the next scheduled repeat.
+- 14.6 Concurrent sends (#77): Different targets can be sent concurrently. One target's messages stay in order. A server-level configurable cap limits sending concurrency and defaults to 10. Only running sends count against that cap.
+
 ## Open questions
 
 These items are still undecided, or are left for later.
