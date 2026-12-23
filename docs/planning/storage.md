@@ -24,6 +24,7 @@ Full table schemas are not defined in this step. Tables are named, only the obvi
 - Both influent and effluent plugins validate this way.
 - Mutable runtime adapter config stays as versioned JSON blobs, owned and validated by each adapter.
 - Static launch-only adapter config, such as `listen`, is not stored in SQLite.
+- Supervision settings are core launch-only settings and are not stored in SQLite.
 
 Blobs will be versioned, so that a plugin can migrate a stored blob, similar to a database schema migration, when the plugin has a newer version than the config blob.
 
@@ -82,7 +83,7 @@ Also stored in SQLite:
 
 Effluent adapter configuration belongs in SQLite so it can be changed while Klaxoff is running.
 
-Core stays blind to adapter config schemas. Static launch-only adapter config is `influent_config.<name>` and is not written to SQLite. Runtime setup values in `influent_setup.<name>` seed an empty SQLite row on first launch only. How later effluent-specific sources combine can still be discussed with the slog effluent channel (#15) and dockerization (#23).
+Core stays blind to adapter config schemas. Static launch-only adapter config is `influent_config.<name>` and is not written to SQLite. Runtime setup values in `influent_setup.<name>` seed an empty SQLite row on first launch only. Supervision settings are also launch-only and are not written to SQLite. How later effluent-specific sources combine can still be discussed with the slog effluent channel (#15) and dockerization (#23).
 
 ### Schema changes
 

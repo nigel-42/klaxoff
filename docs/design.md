@@ -35,13 +35,13 @@ Separate projects for collecting status and for configuring reminders are out of
 
 ### Influent (inputs)
 
-The core exposes no input of its own. Each input adapter implements one Go interface with `Start(ctx, sink)` and `Health(ctx) error`. An adapter receives messages in its own way, translates them into the internal format, and calls `sink.Submit(ctx, notice)`. A nil error from Submit means it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary, for example for HTTP responses.
+The core exposes no input of its own. Each input adapter implements one Go interface with `Prepare`, `Start(ctx, sink)`, and `Health(ctx) error`. `Prepare` runs before the run loop so startup, config, and bind errors fail launch. An adapter receives messages in its own way, translates them into the internal format, and calls `sink.Submit(ctx, notice)`. A nil error from Submit means it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary, for example for HTTP responses.
 
 The first version has only the HTTP input adapter, built against the plugin interface so pluggability is validated early. CloudEvents and SQS input adapters come later. Custom message sources will likely use CloudEvents.
 
 Adapters can run side by side, each with its own handling for its source.
 
-The HTTP adapter is named `http`. It serves plain HTTP on a configurable `listen` address, default `:8080`. TLS is left to a reverse proxy for v1. It accepts notices at `POST /v1/notices` as strict `core.Notice` JSON, and exposes unauthenticated `GET /healthz`. The request body size limit is 1 MiB. A successful durable save returns `202 Accepted` with a small JSON body. Bad JSON or an invalid notice returns `400 Bad Request`. A missing or invalid API key returns `401 Unauthorized`. A source mismatch returns `403 Forbidden`. A temporary failure returns `503 Service Unavailable`.
+The HTTP adapter is named `http`. It serves plain HTTP on a configurable `listen` address, default `:8080`. TLS is left to a reverse proxy for v1. It accepts notices at `POST /v1/notices` as strict `core.Notice` JSON, and exposes unauthenticated `GET /healthz`, which returns `{"status":"ok"}`. The request body size limit is 1 MiB. A successful durable save returns `202 Accepted` with body `{"status":"accepted"}`. Bad JSON or an invalid notice returns `400 Bad Request`. A missing or invalid API key returns `401 Unauthorized`. A source mismatch returns `403 Forbidden`. A temporary failure returns `503 Service Unavailable`.
 
 ### Internal message
 
@@ -59,7 +59,7 @@ A notice has type `klaxoff.notify`, or `klaxoff.resolve` for a source resolve. R
 - `subject`: the correlation key, a stable string chosen by the source. Matching uses source + subject.
 - `time`: when the source says it happened (`occurred_at`).
 - `topic`: extension attribute, a dotted path such as `wife.chores`.
-- `severity`: extension attribute, required for notify.
+- `severity`: extension attribute, required for notify. Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `warning`, `error`, `critical`. A notify whose severity is not one of these is invalid.
 - `severitydecrease`: extension attribute, boolean, defaults to false.
 - `data`: holds `title`, `body`, and an optional map of extra fields that output channels can use.
 - `received_at`: set by Klaxoff when the message arrives, not sent by the source.
@@ -105,7 +105,7 @@ Both influent messages and user acks and resolves must be authenticated. Sources
 
 The HTTP adapter reads the source API key from `Authorization: Bearer <key>`. Keys are stored in `influent_adapter_config` as individually salted SHA-256 hashes, with a random salt per key and a constant-time compare. Each key entry is bound to one or more allowed `source` values. A missing or invalid key is unauthorized. A valid key used with a source it is not bound to is forbidden.
 
-The HTTP adapter package can generate a high-entropy random API key and its salted hash entry. #8 adds a CLI keygen command. `influent_setup.http` accepts either plaintext keys or pre-hashed entries. A plaintext key is salted and hashed before it is written, so SQLite never stores plaintext.
+The HTTP adapter package can generate a high-entropy random API key and its salted hash entry. Adapter CLI commands live in the adapter and register through a generic facility. Core only dispatches. Invocation is `klaxoff <influent|effluent> <adapter> <command>`. Keygen is `klaxoff influent http keygen --source <source>`. Adapter CLI commands work even if the adapter is not enabled and do not need the database. `influent_setup.http` accepts either plaintext keys or pre-hashed entries. A plaintext key is salted and hashed before it is written, so SQLite never stores plaintext.
 
 ### Correlation keys
 
@@ -130,6 +130,10 @@ Future UIs will offer inheritance and overrides as a convenience: settings on `w
 Topic configuration includes routing targets, escalation policies, and ack limits. One topic configuration table holds topic configuration, escalation definitions, and ack limits. Escalation definitions are per topic and per severity. Mute schedules stay in their own table, because mute settings are per topic and target.
 
 A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone. An unconfigured topic/severity combination defaults to a case. Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration.
+
+### Severity
+
+Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `warning`, `error`, `critical`. A notify whose severity is not one of these is invalid.
 
 ### Severity changes
 
@@ -177,7 +181,13 @@ Plugins are compiled into the binary and registered behind small Go interfaces. 
 
 Each adapter lives in its own file under `internal/influent/` or `internal/effluent/` and self-registers into the compiled registry via `init()`. Adding an adapter file does not require editing core. Adapters still run only when listed in `influent_plugins` or `effluent_plugins`. Launch fails when an enabled influent plugin is unknown or unavailable.
 
-Startup, config, and bind errors fail launch before the run loop starts. Once running, core wraps each adapter's `Start` in a supervisor loop with panic recovery and backoff, so a runtime failure in one adapter restarts that adapter instead of taking down the whole binary. Core polls `Health(ctx)` periodically and cancels and restarts an adapter after N consecutive failures.
+Startup, config, and bind errors fail launch before the run loop starts. Once running, core wraps each adapter's `Start` in a supervisor loop with panic recovery and backoff, so a runtime failure in one adapter restarts that adapter instead of taking down the whole binary. Core polls `Health(ctx)` every `supervision_health_poll_interval` and cancels and restarts an adapter after `supervision_health_failure_threshold` consecutive failures.
+
+Supervision values are core launch-only settings and are not stored in SQLite: `supervision_health_poll_interval` (default 1s), `supervision_health_failure_threshold` (default 3), `supervision_restart_backoff_initial` (default 200ms), `supervision_restart_backoff_max` (default 5s), and `supervision_dead_after_failures` (default 10). They are set through YAML, environment variables named `KLAXOFF_` plus the uppercase key, and hyphenated flags. Zero or negative values fail launch.
+
+After `supervision_dead_after_failures` consecutive failed runs, the adapter is declared dead and is not restarted. A successful healthcheck resets the consecutive-failure count and resets backoff to `supervision_restart_backoff_initial`. `Supervisor.Restart` clears the failure counter and backoff, clears the dead state, and starts the adapter again, including a dead one.
+
+Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffcore`, the subject is `influent/<adapterName>`, and the topic is `klaxoffcore.influent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve`. The helpers take a direction so effluent can later use `klaxoffcore.effluent.<adapterName>`. Failure to write an internal notice is logged and supervision continues.
 
 Klaxoff stays a single Go executable with in-process adapters. Distributed plugin processes, IPC, and gRPC are not part of this design.
 
@@ -206,12 +216,15 @@ Static settings live in a config file. These include:
 
 - enabled plugins
 - opaque per-adapter launch config and setup values
+- supervision settings
 
 Core stays completely blind to adapter config schemas. Each adapter owns its own config parsing, defaults, and validation.
 
 `influent_config.<name>` is static launch-only config, such as the HTTP adapter's `listen` address. It is read on every launch and never written to SQLite. It is supported via YAML (`influent_config`), environment (`KLAXOFF_INFLUENT_CONFIG_<UPPER_NAME>`), and flag (`--influent-config <name>=...`).
 
 `influent_setup.<name>` holds runtime or mutable config setup values. It is used only to seed an empty SQLite row on first launch, the same pattern as core's `setup_*` values. It is supported via YAML (`influent_setup`), environment (`KLAXOFF_INFLUENT_SETUP_<UPPER_NAME>`), and flag (`--influent-setup <name>=...`).
+
+YAML `influent_config` and `influent_setup` values are nested maps that core converts to JSON bytes. Environment and flag values accept JSON or `@/path`. The `@/path` form reads that file, and the file contents must be valid JSON. A flag value is `<name>=<json|@file>`.
 
 For any enabled plugin `<name>`, core automatically derives `KLAXOFF_INFLUENT_<UPPER_NAME>_` or `KLAXOFF_EFFLUENT_<UPPER_NAME>_` and passes a scoped lookup function to the adapter. Core does not name adapter-specific environment variables.
 
@@ -238,7 +251,7 @@ The core saves each message durably, then tells the adapter it is safe to acknow
 
 A single storage method performs all writes for an incoming notice in one database transaction: the input log entry, the case open, update, or close as applicable, and a scheduled message due now. All of those writes succeed, or none of them do. The adapter acknowledges only after that method returns without error. There is no new table for this, and no separate inbox table. Routing and sending later work from the scheduled messages table.
 
-- An HTTP adapter responds after the save. A committed save returns `202 Accepted`. A temporary failure returns `503 Service Unavailable`.
+- An HTTP adapter responds after the save. A committed save returns `202 Accepted` with body `{"status":"accepted"}`. A temporary failure returns `503 Service Unavailable`.
 - An SQS adapter deletes the queue message after the save.
 
 If an acknowledgement is lost and the source retries, a one-time notice may be sent twice. That is accepted for v1.
@@ -309,4 +322,3 @@ These items are still undecided, or are left for later.
 
 - Architectures for message polling, including timers versus a polling process, will be discussed later. The scheduled messages table is the durable queue. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 - Full table schemas will be handled later.
-- Severity levels and their order are not yet defined.

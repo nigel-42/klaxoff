@@ -10,7 +10,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 3 is planning the core message path: internal message types, the influent plugin interface, and the durable save that happens before the adapter is told it may acknowledge.
 
-This step, and the matching implementation in #6, cover only the required influent adapter message types: `klaxoff.notify` (notice) and `klaxoff.resolve` (resolved). Users will also need a resolved message type and an ack message type. Their architecture is TBD and is covered in #19. HTTP adapter details and authentication are left to #7.
+This step, and the matching implementation in #6, cover only the required influent adapter message types: `klaxoff.notify` (notice) and `klaxoff.resolve` (resolved). Users will also need a resolved message type and an ack message type. Their architecture is TBD and is covered in #19. HTTP adapter details and authentication were planned in #7 and implemented in #8.
 
 Resolve is its own message type. There is no resolved flag.
 
@@ -22,7 +22,7 @@ Until the topic configuration format is designed in #11, #6 reads only a one-tim
 
 ### Influent plugin interface
 
-Each input adapter implements one Go interface with `Start(ctx, sink)`. The adapter calls `sink.Submit(ctx, notice)`.
+Each input adapter implements one Go interface with `Prepare`, `Start(ctx, sink)`, and `Health(ctx) error`. The adapter calls `sink.Submit(ctx, notice)`. Core also writes adapter failure, dead, and recovery notices through this same sink.
 
 A nil error from Submit means it is safe to acknowledge. Distinct error types tell the adapter whether to reject the message as invalid, or ask for a retry because the failure is temporary, for example for HTTP responses.
 
@@ -68,10 +68,10 @@ Each step is one commit and one sub-issue.
 
 These items are still undecided, or are left for later.
 
-- Severity levels and their order are not yet defined.
+- Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `warning`, `error`, `critical`. A notify whose severity is not one of these is invalid. The current code still accepts any non-empty severity string. Enforcing the fixed set belongs to the #9 implementation.
 - Severity change handling is in #9.
 - The topic configuration format is designed in #11.
 - User resolved and ack message types, and their architecture, are TBD and covered in #19.
-- HTTP adapter details and authentication are left to #7.
+- HTTP adapter details and authentication were planned in #7 and implemented in #8.
 - Architectures for message polling, including timers versus a polling process, will be discussed later. Routing and sending later work from the scheduled messages table. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 - Full table schemas will be handled later.
