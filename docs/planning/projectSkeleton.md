@@ -36,6 +36,11 @@ Core config fields used at this time:
 - `setup_message_log_max_size`: database setup log retention size, used only to seed an empty database
 - `database_path`: SQLite file path
 - `log_level`: operational log level
+- `supervision_health_poll_interval`: adapter health poll interval
+- `supervision_health_failure_threshold`: consecutive healthcheck failures before a restart
+- `supervision_restart_backoff_initial`: initial adapter restart backoff
+- `supervision_restart_backoff_max`: maximum adapter restart backoff
+- `supervision_dead_after_failures`: consecutive adapter failures before the adapter is declared dead
 - Config file path: the path of the config file to load. This is not a field inside the config file.
 
 | Human name | Required | Default | Config file field | Environment variable | Launch flag |
@@ -47,11 +52,17 @@ Core config fields used at this time:
 | Setup log max size | no | 32 MiB | setup_message_log_max_size | KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE | --setup-message-log-max-size |
 | Database path | yes | ./klaxoff.db | database_path | KLAXOFF_DATABASE_PATH | --database-path |
 | Log level | yes | error | log_level | KLAXOFF_LOG_LEVEL | --log-level |
+| Health poll interval | no | 1s | supervision_health_poll_interval | KLAXOFF_SUPERVISION_HEALTH_POLL_INTERVAL | --supervision-health-poll-interval |
+| Health failure threshold | no | 3 | supervision_health_failure_threshold | KLAXOFF_SUPERVISION_HEALTH_FAILURE_THRESHOLD | --supervision-health-failure-threshold |
+| Initial restart backoff | no | 200ms | supervision_restart_backoff_initial | KLAXOFF_SUPERVISION_RESTART_BACKOFF_INITIAL | --supervision-restart-backoff-initial |
+| Max restart backoff | no | 5s | supervision_restart_backoff_max | KLAXOFF_SUPERVISION_RESTART_BACKOFF_MAX | --supervision-restart-backoff-max |
+| Dead after failures | no | 10 | supervision_dead_after_failures | KLAXOFF_SUPERVISION_DEAD_AFTER_FAILURES | --supervision-dead-after-failures |
 | Config file path | no | ./klaxoff.yaml | none | KLAXOFF_CONFIG | --config |
 
 Defaults for `influent_plugins` and `effluent_plugins` may be added later, once there are basic proof-of-concept influent and effluent modules.
 
-- The HTTP `listen` address is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. Influent plugin config handling is decided in #7: core stays blind to adapter schemas, `influent_config.<name>` is static launch-only config, and `influent_setup.<name>` seeds an empty SQLite row on first launch. See [docs/planning/httpInfluent.md](httpInfluent.md).
+- The HTTP `listen` address is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. Influent plugin config handling is decided in #7: core stays blind to adapter schemas, `influent_config.<name>` is static launch-only config, and `influent_setup.<name>` seeds an empty SQLite row on first launch. YAML adapter maps are converted to JSON bytes. Environment and flag values accept JSON or `@/path`. See [docs/planning/httpInfluent.md](httpInfluent.md).
+- Supervision settings are core launch-only settings and are not stored in SQLite. Duration values use Go duration strings such as `1s` and `200ms`. Zero or negative values fail launch. See [docs/planning/httpInfluent.md](httpInfluent.md).
 - YAML keys use underscores, for example `log_level`.
 - Detailed target, channel, schedule, and escalation configuration lives in SQLite, not in this file.
 - The ongoing time zone and log retention settings are stored in SQLite, not as ongoing core config. The retention setting names are `message_log_max_days` and `message_log_max_size`. Default prune thresholds are 30 days and 32 MiB per log.
@@ -71,7 +82,7 @@ Most or all YAML keys have a matching runtime flag. Flag names use the key with 
 
 ### Startup and shutdown
 
-`main` loads and validates config, sets up logging, and later wires up storage and the enabled plugins.
+`main` loads and validates config, sets up logging, and later wires up storage and the enabled plugins. Adapter CLI commands are dispatched first as `klaxoff <influent|effluent> <adapter> <command>` and do not open the database.
 
 A missing config file is not by itself a reason to exit. After resolving defaults, then file, then environment variables, then flags, Klaxoff checks that the required settings are present. If they are not, it writes an error and exits.
 
