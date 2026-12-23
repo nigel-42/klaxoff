@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -20,6 +21,19 @@ type testEffluent struct {
 }
 
 func (a *testEffluent) Name() string { return a.name }
+
+func (a *testEffluent) Prepare(ctx context.Context, opts effluent.Options) error { return nil }
+
+func (a *testEffluent) Start(ctx context.Context) error {
+	<-ctx.Done()
+	return nil
+}
+
+func (a *testEffluent) Health(ctx context.Context) error { return nil }
+
+func (a *testEffluent) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
+	return raw, nil
+}
 
 func (a *testEffluent) SupportsDeliveryReceipts() bool { return a.receipts }
 

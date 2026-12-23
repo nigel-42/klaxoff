@@ -148,7 +148,7 @@ type orderEffluent struct {
 
 func (a *orderEffluent) Send(ctx context.Context, delivery effluent.Delivery) error {
 	a.mu.Lock()
-	a.order = append(a.order, delivery.Payload)
+	a.order = append(a.order, delivery.Title)
 	a.mu.Unlock()
 	return a.testEffluent.Send(ctx, delivery)
 }

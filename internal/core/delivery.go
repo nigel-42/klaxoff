@@ -1,8 +1,7 @@
 package core
 
 import (
-	"encoding/json"
-
+	"github.com/nigel-42/klaxoff/internal/effluent"
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
@@ -59,31 +58,39 @@ func contentForCase(open storage.Case, pending []storage.ScheduledMessage) stora
 	return contentFromCase(open)
 }
 
-func payloadFromContent(content storage.DeliveryContent) string {
-	if content.Kind == storage.KindDigest {
-		data, err := json.Marshal(content.Digest)
-		if err != nil {
-			return ""
-		}
-		return string(data)
+func deliveryFromOutbox(entry storage.OutboxEntry) effluent.Delivery {
+	digest := make([]effluent.DigestItem, 0, len(entry.Digest))
+	for _, item := range entry.Digest {
+		digest = append(digest, effluent.DigestItem{
+			ID:               item.NoticeID,
+			Source:           item.Source,
+			Subject:          item.Subject,
+			Topic:            item.Topic,
+			Severity:         item.Severity,
+			Time:             item.Time,
+			ReceivedAt:       item.ReceivedAt,
+			Title:            item.Title,
+			Body:             item.Body,
+			ResolutionNotice: item.ResolutionNotice,
+			Times:            item.Times,
+		})
 	}
-	if content.Body == "" && content.NoticeID == "" {
-		return content.Title
+	return effluent.Delivery{
+		ID:               entry.NoticeID,
+		Source:           entry.Source,
+		Subject:          entry.Subject,
+		Topic:            entry.Topic,
+		Severity:         entry.Severity,
+		Time:             entry.Time,
+		ReceivedAt:       entry.ReceivedAt,
+		Title:            entry.Title,
+		Body:             entry.Body,
+		OutboxID:         entry.ID,
+		Adapter:          entry.Adapter,
+		Target:           entry.Target,
+		CaseID:           entry.CaseID,
+		ResolutionNotice: entry.ResolutionNotice,
+		Kind:             entry.Kind,
+		Digest:           digest,
 	}
-	data, err := json.Marshal(map[string]any{
-		"id":          content.NoticeID,
-		"source":      content.Source,
-		"subject":     content.Subject,
-		"topic":       content.Topic,
-		"severity":    content.Severity,
-		"time":        content.Time,
-		"received_at": content.ReceivedAt,
-		"title":       content.Title,
-		"body":        content.Body,
-		"kind":        content.Kind,
-	})
-	if err != nil {
-		return content.Title
-	}
-	return string(data)
 }

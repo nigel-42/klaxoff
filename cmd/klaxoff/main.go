@@ -15,6 +15,7 @@ import (
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/influent"
 	"github.com/nigel-42/klaxoff/internal/storage"
+	"github.com/nigel-42/klaxoff/internal/supervise"
 )
 
 var stdout io.Writer = os.Stdout
@@ -127,7 +128,7 @@ func startSupervisor(ctx context.Context, cfg config.Config, store storage.Stora
 		handler = &core.Handler{Store: store, Logger: logger}
 	}
 
-	prepared, err := prepareAdapters(ctx, cfg, store, registry, lookupEnv)
+	prepared, err := prepareAdapters(ctx, cfg, store, registry, lookupEnv, handler)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -138,13 +139,13 @@ func startSupervisor(ctx context.Context, cfg config.Config, store storage.Stora
 	var wg sync.WaitGroup
 	for _, item := range prepared {
 		logger.Info("starting influent adapter", "name", item.name)
-		supervised := supervisor.add(item)
+		supervised := supervisor.Add(influentItem(item, handler))
 		wg.Add(1)
-		go func(supervised *supervisedAdapter) {
+		go func(supervised *supervise.Handle, name string) {
 			defer wg.Done()
-			supervisor.run(runCtx, supervised)
-			logger.Info("stopped influent adapter", "name", supervised.item.name)
-		}(supervised)
+			supervisor.Run(runCtx, supervised)
+			logger.Info("stopped influent adapter", "name", name)
+		}(supervised, item.name)
 	}
 
 	stop := func() {
@@ -154,7 +155,7 @@ func startSupervisor(ctx context.Context, cfg config.Config, store storage.Stora
 	return supervisor, stop, nil
 }
 
-func prepareAdapters(ctx context.Context, cfg config.Config, store storage.Storage, registry *influent.Registry, lookupEnv func(string) (string, bool)) ([]preparedAdapter, error) {
+func prepareAdapters(ctx context.Context, cfg config.Config, store storage.Storage, registry *influent.Registry, lookupEnv func(string) (string, bool), sink influent.Sink) ([]preparedAdapter, error) {
 	seen := map[string]struct{}{}
 	out := make([]preparedAdapter, 0, len(cfg.InfluentPlugins))
 	for _, name := range cfg.InfluentPlugins {
@@ -171,6 +172,7 @@ func prepareAdapters(ctx context.Context, cfg config.Config, store storage.Stora
 			Setup:     cfg.InfluentSetup[name],
 			LookupEnv: config.ScopedInfluentLookup(name, lookupEnv),
 			Store:     store,
+			Sink:      sink,
 		}
 		adapter := factory()
 		if err := adapter.Prepare(ctx, opts); err != nil {

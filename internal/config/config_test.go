@@ -443,6 +443,61 @@ func TestLoadEnvironDiscoversAdapterConfigNames(t *testing.T) {
 	}
 }
 
+func TestLoadYAMLOpaqueEffluentConfigAndSetup(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\neffluent_config:\n  slog:\n    backoff: 1s\neffluent_setup:\n  slog:\n    targets:\n      stderr:\n        output: stderr\n        format: text\n")
+
+	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.EffluentConfig["slog"]) != `{"backoff":"1s"}` {
+		t.Fatalf("effluent_config.slog = %s", cfg.EffluentConfig["slog"])
+	}
+	if string(cfg.EffluentSetup["slog"]) != `{"targets":{"stderr":{"format":"text","output":"stderr"}}}` {
+		t.Fatalf("effluent_setup.slog = %s", cfg.EffluentSetup["slog"])
+	}
+}
+
+func TestOpaqueEffluentConfigEnvAndFlagPrecedence(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\neffluent_config:\n  slog:\n    backoff: 1s\neffluent_setup:\n  slog:\n    targets: {}\n")
+	setupFile := filepath.Join(t.TempDir(), "setup.json")
+	if err := os.WriteFile(setupFile, []byte(`{"targets":{"file":{"output":"/tmp/klaxoff.log","format":"json"}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
+		"KLAXOFF_EFFLUENT_CONFIG_SLOG": `{"backoff":"2s"}`,
+		"KLAXOFF_EFFLUENT_SETUP_SLOG":  `{"targets":{"stdout":{"output":"stdout","format":"text"}}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.EffluentConfig["slog"]) != `{"backoff":"2s"}` {
+		t.Fatalf("env effluent_config.slog = %s", cfg.EffluentConfig["slog"])
+	}
+	if string(cfg.EffluentSetup["slog"]) != `{"targets":{"stdout":{"output":"stdout","format":"text"}}}` {
+		t.Fatalf("env effluent_setup.slog = %s", cfg.EffluentSetup["slog"])
+	}
+
+	cfg, _, err = Load([]string{
+		"--config", path,
+		"--effluent-config", `slog={"backoff":"3s"}`,
+		"--effluent-setup", "slog=@" + setupFile,
+	}, envMap(map[string]string{
+		"KLAXOFF_EFFLUENT_CONFIG_SLOG": `{"backoff":"2s"}`,
+		"KLAXOFF_EFFLUENT_SETUP_SLOG":  `{"targets":{"stdout":{"output":"stdout","format":"text"}}}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.EffluentConfig["slog"]) != `{"backoff":"3s"}` {
+		t.Fatalf("flag effluent_config.slog = %s", cfg.EffluentConfig["slog"])
+	}
+	if string(cfg.EffluentSetup["slog"]) != `{"targets":{"file":{"output":"/tmp/klaxoff.log","format":"json"}}}` {
+		t.Fatalf("flag effluent_setup.slog = %s", cfg.EffluentSetup["slog"])
+	}
+}
+
 func TestScopedEnvLookupUsesPluginPrefix(t *testing.T) {
 	lookup := ScopedInfluentLookup("http", envMap(map[string]string{
 		"KLAXOFF_INFLUENT_HTTP_LISTEN": ":9191",

@@ -62,14 +62,7 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 		}
 	}
 
-	err = adapter.Send(ctx, effluent.Delivery{
-		OutboxID:         entry.ID,
-		Adapter:          entry.Adapter,
-		Target:           entry.Target,
-		Payload:          payloadFromContent(entry.DeliveryContent),
-		CaseID:           entry.CaseID,
-		ResolutionNotice: entry.ResolutionNotice,
-	})
+	err = adapter.Send(ctx, deliveryFromOutbox(entry))
 	if err != nil {
 		h.log().Error("effluent send failed", "adapter", entry.Adapter, "target", entry.Target, "outbox", entry.ID, "err", err)
 		if logErr := h.writeOutputLog(entry, now, "failed", ""); logErr != nil {

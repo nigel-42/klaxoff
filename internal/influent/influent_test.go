@@ -2,6 +2,7 @@ package influent
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -18,13 +19,17 @@ func (s stubAdapter) Prepare(ctx context.Context, opts Options) error {
 	return nil
 }
 
-func (s stubAdapter) Start(ctx context.Context, sink Sink) error {
+func (s stubAdapter) Start(ctx context.Context) error {
 	<-ctx.Done()
 	return nil
 }
 
 func (s stubAdapter) Health(ctx context.Context) error {
 	return nil
+}
+
+func (s stubAdapter) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
+	return raw, nil
 }
 
 type recordingSink struct {
@@ -54,11 +59,6 @@ func TestEnableRegistersOnlyEnabledAdapters(t *testing.T) {
 
 	if _, err := reg.Enable([]string{"missing"}); err == nil {
 		t.Fatal("expected error for unknown plugin")
-	}
-
-	available := reg.Available([]string{"beta", "missing"})
-	if len(available) != 1 || available[0].Name() != "beta" {
-		t.Fatalf("available = %#v, want only beta", available)
 	}
 }
 

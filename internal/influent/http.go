@@ -51,6 +51,14 @@ type httpAdapter struct {
 	keys     HTTPRuntimeConfig
 	listener net.Listener
 	server   *http.Server
+	sink     Sink
+}
+
+func (a *httpAdapter) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return json.RawMessage(`{}`), nil
+	}
+	return raw, nil
 }
 
 func (a *httpAdapter) Name() string { return httpAdapterName }
@@ -76,6 +84,7 @@ func (a *httpAdapter) Prepare(ctx context.Context, opts Options) error {
 	a.listen = listen
 	a.keys = keys
 	a.listener = ln
+	a.sink = opts.Sink
 	a.mu.Unlock()
 	return nil
 }
@@ -99,13 +108,17 @@ func resolveHTTPListen(opts Options) (string, error) {
 	return listen, nil
 }
 
-func (a *httpAdapter) Start(ctx context.Context, sink Sink) error {
+func (a *httpAdapter) Start(ctx context.Context) error {
 	a.mu.Lock()
 	ln := a.listener
 	keys := a.keys
+	sink := a.sink
 	a.mu.Unlock()
 	if ln == nil {
 		return fmt.Errorf("http adapter is not prepared")
+	}
+	if sink == nil {
+		return fmt.Errorf("http adapter sink is not prepared")
 	}
 
 	mux := http.NewServeMux()

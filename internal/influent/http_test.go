@@ -42,19 +42,20 @@ func TestHTTPAdapterHealthzAndNoticeResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	sink := &stubSink{}
 	adapter := &httpAdapter{}
 	if err := adapter.Prepare(context.Background(), Options{
 		Config: json.RawMessage(`{"listen":"127.0.0.1:0"}`),
 		Setup:  setup,
 		Store:  store,
+		Sink:   sink,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	sink := &stubSink{}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- adapter.Start(ctx, sink) }()
+	go func() { done <- adapter.Start(ctx) }()
 	t.Cleanup(func() {
 		cancel()
 		<-done
