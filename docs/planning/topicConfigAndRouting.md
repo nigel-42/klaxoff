@@ -10,7 +10,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 6 is planning topic configuration and routing: each topic stores its full config, and each escalation level of each severity curve has a full definition of targets and per-target frequency.
 
-This step records the already-agreed topic, routing-rule, escalation, mute, ack, consolidation, and resolution-notice decisions from [docs/design.md](../design.md), plus the #11 decisions for seeding, relational storage, target references, durations, one-time routes, missing topic/severity configuration, mute rule shape, per-target ack timeout, consolidation density, resolution-notice opt-in, time zone, config changes on open cases, and the table layout.
+This step records the already-agreed topic, routing-rule, escalation, mute, ack, consolidation, and resolution-notice decisions from [docs/design.md](../design.md), plus the #11 decisions for seeding, relational storage, target references, durations, one-time routes, missing topic/severity configuration, mute rule shape, per-target ack timeout, consolidation density, resolution-notice opt-in, time zone, config changes on open cases, the table layout, and internal `klaxoffCore` topics.
 
 ### Seeding and encoding
 
@@ -34,23 +34,37 @@ Escalation levels remain 0 through 255. A schedule remains the topic + severity 
 
 ### One-time routes
 
-One-time versus case stays a setting on the routing rule (topic + severity). Incoming notices carry no one-time flag. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
+One-time versus case stays a setting on the routing rule (topic + severity). The one-time flag is on the topic and severity routing rule in the relational table structure. Incoming notices carry no one-time flag. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
+
+A one-time route is a topic and severity that declares the one-time flag and defines its targets on level 0.
 
 If a case is already open and the matching routing rule is one-time, that open case is closed.
 
-The format of a one-time route is still open. See [Open questions](#open-questions).
-
 ### Missing topic/severity configuration
 
-If a notify's topic and severity has no configuration, log the missing config and write a message to an internal Klaxoff topic, like dead adapters. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic/severity defaults to a case.
+If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic/severity defaults to a case.
 
 The internal missing-config notice uses warning severity.
 
-When a notice arrives, core looks up the routing rule for that topic and severity. If there is no row, the message is dropped as missing config.
+When a notice arrives, core looks up the routing rule for that topic and severity. If there is no row, the message is dropped as missing config and `klaxoffCore.missingTopic` is reported.
 
-The exact internal topic name, and the related missing-config details that were not separately confirmed, are still open. See [Open questions](#open-questions).
+If an open case receives a higher severity whose config is missing, drop that notify, report `klaxoffCore.missingTopic`, and leave the open case on its current severity.
 
 The current code still treats an unconfigured topic/severity combination as a case. Changing that handling belongs to the later implementation of this planning.
+
+### Internal topics
+
+Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`.
+
+`klaxoffCore.missingTopic` reports missing topic/severity configuration. `klaxoffCore.missingTarget` is written when a target is missing while attempting to use an adapter.
+
+If an internal `klaxoffCore` topic has no matching route, just write to slog.
+
+The current code still uses the lowercase topic spelling `klaxoffcore.influent.<adapterName>` and `klaxoffcore.effluent.<adapterName>`. Changing that spelling belongs to the later implementation of this planning.
+
+### Resolve after topic config is gone
+
+If a resolve arrives after its topic config is gone, log and ignore it. The case should already have been removed. Removing a topic from a config removes its cases, so there should be no cases escalating without config.
 
 ### Mutes
 
@@ -87,7 +101,7 @@ The cross-topic consolidation definition is declared on the adapter-side target 
 
 Each target on a level has its own consolidation settings. Those are that target's own density limit on that level.
 
-Opting out of cross-topic consolidation is a flag in the level's definition. A one-time route carries that same flag on its single target list so a one-time route can opt out.
+Opting out of cross-topic consolidation is a flag in the level's definition. A one-time route defines its targets on level 0, so that level's flag lets a one-time route opt out.
 
 Keep the existing consolidation precedence: if the routing rule or schedule declares that it does not want cross-topic consolidation, use that schedule's own consolidation rule. If that schedule has no consolidation rule, there is no consolidation. Otherwise, if the target has a cross-topic consolidation rule, that rule overrides the schedule rule. Otherwise use the schedule's own consolidation rule if one is set.
 
@@ -113,7 +127,7 @@ The case's start time stays. Core recomputes the current escalation level from t
 
 The cases table does not store the topic today, so the topic should be stored on the case so core can find those open cases.
 
-If a topic or severity config no longer exists, close its open cases. Closing resolution notices use the flags from the config that was just removed.
+If a topic or severity config no longer exists, close its open cases. Removing a topic from a config removes its cases. Closing resolution notices use the flags from the config that was just removed.
 
 ### Table layout
 
@@ -141,17 +155,12 @@ Fold the old `topic_configuration` columns `configuration`, `escalations`, and `
 
 ### How core uses the layout
 
-When a notice arrives, core looks up the routing rule for that topic and severity. If there is no row, the message is dropped as missing config. Otherwise core reads that rule's levels in order, adds up the durations, and picks the level for the time since the case opened. Then it reads that level's targets and their mute rules.
+When a notice arrives, core looks up the routing rule for that topic and severity. If there is no row, the message is dropped as missing config and `klaxoffCore.missingTopic` is reported. Otherwise core reads that rule's levels in order, adds up the durations, and picks the level for the time since the case opened. Then it reads that level's targets and their mute rules. If a target is missing while attempting to use an adapter, core writes `klaxoffCore.missingTarget`.
 
 ## Open questions
 
 These items are still undecided, or are left for later.
 
-- Whether a one-time route uses a single target list shaped like level 0, without a level duration or a repeat interval. That format is a proposal. Will asked to be reminded how a one-time route is differentiated and did not separately confirm this format proposal. One-time versus case remains a setting on the routing rule.
-- The exact name of the internal missing-config topic. `klaxoffcore.missingconfig` is a proposal.
-- If that internal missing-config topic is itself unconfigured, whether to only log it so the report cannot loop. This is a proposal.
-- Whether a resolve should still close an open case even if that topic's config is gone. This is a proposal.
-- If an open case receives a higher severity whose config is missing, whether to drop that notify and leave the open case as it is. This is a proposal.
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
 - Architectures for message polling, including timers versus a polling process, will be discussed later.
 - Full table schemas will be handled later.

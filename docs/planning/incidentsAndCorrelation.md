@@ -34,7 +34,7 @@ A routing rule is a topic + severity combination. One-time versus case is decide
 
 If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
 
-One-time remains a setting on the routing rule. If a notify's topic and severity has no configuration, log the missing config and write a message to an internal Klaxoff topic, like dead adapters. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic and severity defaults to a case. One-time notices go through consolidation.
+One-time remains a setting on the routing rule. A one-time route is a topic and severity that declares the one-time flag and defines its targets on level 0. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. This replaces the earlier decision that an unconfigured topic and severity defaults to a case. One-time notices go through consolidation.
 
 When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log. The one-time close above happens only when processing continues past this early exit.
 
@@ -66,7 +66,7 @@ When severity changes, the case's start timestamp stays the same. The case is pl
 
 The current code stores severity on a new case and leaves a repeat's case row unchanged. Repeat severity-change handling is not implemented yet.
 
-Core adapter-failure notices use this same path. A failure is `warning` and a dead adapter is `critical`, both with source `klaxoffcore` and subject `influent/<adapterName>`. A dead adapter's `critical` notice does not yet raise an open `warning` case until repeat severity-change handling is implemented.
+Core adapter-failure notices use this same path. A failure is `warning` and a dead adapter is `critical`, both with source `klaxoffCore` and subject `influent/<adapterName>`. A dead adapter's `critical` notice does not yet raise an open `warning` case until repeat severity-change handling is implemented.
 
 ### Escalation levels and scheduling
 
@@ -118,7 +118,7 @@ A consolidation window is a fixed window that starts with the first message to t
 
 Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
 
-One-time notices go through consolidation. One-time remains a setting on the routing rule. If a notify's topic and severity has no configuration, log the missing config and write a message to an internal Klaxoff topic. Do not open a case. Drop the message.
+One-time notices go through consolidation. One-time remains a setting on the routing rule. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message.
 
 ### Resolution notices
 
