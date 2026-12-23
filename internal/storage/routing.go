@@ -130,10 +130,11 @@ func (s *Store) DeleteRoutingRule(topic, severity string) error {
 func (s *Store) GetTarget(adapter, name string) (*Target, error) {
 	var target Target
 	var quantity, period sql.NullInt64
+	var dead int
 	err := s.db.QueryRow(`
-		SELECT adapter, name, consolidation_quantity, consolidation_period_seconds
+		SELECT adapter, name, consolidation_quantity, consolidation_period_seconds, dead
 		FROM targets WHERE adapter = ? AND name = ?
-	`, adapter, name).Scan(&target.Adapter, &target.Name, &quantity, &period)
+	`, adapter, name).Scan(&target.Adapter, &target.Name, &quantity, &period, &dead)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -142,13 +143,14 @@ func (s *Store) GetTarget(adapter, name string) (*Target, error) {
 	}
 	target.ConsolidationQuantity = intPtr(quantity)
 	target.ConsolidationPeriodSeconds = intPtr(period)
+	target.Dead = dead != 0
 	return &target, nil
 }
 
 // ListTargets returns every published target.
 func (s *Store) ListTargets() ([]Target, error) {
 	rows, err := s.db.Query(`
-		SELECT adapter, name, consolidation_quantity, consolidation_period_seconds
+		SELECT adapter, name, consolidation_quantity, consolidation_period_seconds, dead
 		FROM targets ORDER BY adapter, name
 	`)
 	if err != nil {
@@ -160,11 +162,13 @@ func (s *Store) ListTargets() ([]Target, error) {
 	for rows.Next() {
 		var item Target
 		var quantity, period sql.NullInt64
-		if err := rows.Scan(&item.Adapter, &item.Name, &quantity, &period); err != nil {
+		var dead int
+		if err := rows.Scan(&item.Adapter, &item.Name, &quantity, &period, &dead); err != nil {
 			return nil, fmt.Errorf("list targets: %w", err)
 		}
 		item.ConsolidationQuantity = intPtr(quantity)
 		item.ConsolidationPeriodSeconds = intPtr(period)
+		item.Dead = dead != 0
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -202,9 +206,9 @@ func (s *Store) CreateTarget(target Target) (*Target, error) {
 		return nil, fmt.Errorf("create target: adapter and name are required")
 	}
 	if _, err := s.db.Exec(`
-		INSERT INTO targets (adapter, name, consolidation_quantity, consolidation_period_seconds)
-		VALUES (?, ?, ?, ?)
-	`, target.Adapter, target.Name, nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds)); err != nil {
+		INSERT INTO targets (adapter, name, consolidation_quantity, consolidation_period_seconds, dead)
+		VALUES (?, ?, ?, ?, ?)
+	`, target.Adapter, target.Name, nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds), boolToInt(target.Dead)); err != nil {
 		return nil, fmt.Errorf("create target: %w", err)
 	}
 	return &target, nil
@@ -224,4 +228,49 @@ func (s *Store) DeleteTarget(adapter, name string) error {
 		return fmt.Errorf("delete target: %s/%s not found", adapter, name)
 	}
 	return nil
+}
+
+// MarkTargetDead stores that a target is dead so the state survives a restart.
+func (s *Store) MarkTargetDead(adapter, name string) error {
+	res, err := s.db.Exec(`UPDATE targets SET dead = 1 WHERE adapter = ? AND name = ?`, adapter, name)
+	if err != nil {
+		return fmt.Errorf("mark target dead: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("mark target dead: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("mark target dead: %s/%s not found", adapter, name)
+	}
+	return nil
+}
+
+// RestartTarget clears a target's dead state.
+func (s *Store) RestartTarget(adapter, name string) error {
+	res, err := s.db.Exec(`UPDATE targets SET dead = 0 WHERE adapter = ? AND name = ?`, adapter, name)
+	if err != nil {
+		return fmt.Errorf("restart target: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("restart target: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("restart target: %s/%s not found", adapter, name)
+	}
+	return nil
+}
+
+// TargetDead reports whether a published target is stored as dead. A missing
+// target is not dead.
+func (s *Store) TargetDead(adapter, name string) (bool, error) {
+	got, err := s.GetTarget(adapter, name)
+	if err != nil {
+		return false, err
+	}
+	if got == nil {
+		return false, nil
+	}
+	return got.Dead, nil
 }

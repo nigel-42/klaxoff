@@ -123,6 +123,37 @@ func (s *Store) ListOpenCases() ([]Case, error) {
 	return out, nil
 }
 
+// ListCasesDueForEscalation returns open cases whose next escalation time is
+// at or before now. Cases with no next escalation time are left out.
+func (s *Store) ListCasesDueForEscalation(now time.Time) ([]Case, error) {
+	rows, err := s.db.Query(`
+		SELECT id, source, subject, topic, severity, escalation_level, next_escalation_at, started_at
+		FROM cases
+		WHERE next_escalation_at IS NOT NULL AND next_escalation_at != '' AND next_escalation_at <= ?
+		ORDER BY next_escalation_at, id
+	`, formatTime(now))
+	if err != nil {
+		return nil, fmt.Errorf("list cases due for escalation: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Case
+	for rows.Next() {
+		c, err := scanCase(rows)
+		if err != nil {
+			return nil, fmt.Errorf("list cases due for escalation: %w", err)
+		}
+		out = append(out, *c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list cases due for escalation: %w", err)
+	}
+	if out == nil {
+		out = []Case{}
+	}
+	return out, nil
+}
+
 // ListOpenCasesForTopic returns open cases stored for one topic.
 func (s *Store) ListOpenCasesForTopic(topic string) ([]Case, error) {
 	rows, err := s.db.Query(`

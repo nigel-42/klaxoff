@@ -18,8 +18,10 @@ type Storage interface {
 	RemoveCase(id int64) error
 	ListOpenCases() ([]Case, error)
 	ListOpenCasesForTopic(topic string) ([]Case, error)
+	ListCasesDueForEscalation(now time.Time) ([]Case, error)
 
 	AddScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
+	NextScheduledDueAt() (*time.Time, error)
 	ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, error)
 	ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, error)
 	ListScheduledMessagesForTarget(adapter, target string) ([]ScheduledMessage, error)
@@ -54,6 +56,9 @@ type Storage interface {
 	SaveTarget(target Target) error
 	CreateTarget(target Target) (*Target, error)
 	DeleteTarget(adapter, name string) error
+	MarkTargetDead(adapter, name string) error
+	RestartTarget(adapter, name string) error
+	TargetDead(adapter, name string) (bool, error)
 
 	GetCaseAck(caseID int64, adapter, target string) (*CaseAck, error)
 	SaveCaseAck(ack CaseAck) error
@@ -183,6 +188,7 @@ type Target struct {
 	Name                       string
 	ConsolidationQuantity      *int
 	ConsolidationPeriodSeconds *int
+	Dead                       bool
 }
 
 // CaseAck is a live ack for one case and target.

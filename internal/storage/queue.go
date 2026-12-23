@@ -31,6 +31,27 @@ func (s *Store) RecordNextScheduledMessage(msg ScheduledMessage) (*ScheduledMess
 	return s.AddScheduledMessage(msg)
 }
 
+// NextScheduledDueAt returns the earliest scheduled-message due time. A nil
+// time means the scheduled-messages table is empty.
+func (s *Store) NextScheduledDueAt() (*time.Time, error) {
+	var due sql.NullString
+	err := s.db.QueryRow(`SELECT due_at FROM scheduled_messages ORDER BY due_at, id LIMIT 1`).Scan(&due)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("next scheduled due time: %w", err)
+	}
+	if !due.Valid || due.String == "" {
+		return nil, nil
+	}
+	t, err := parseTime(due.String)
+	if err != nil {
+		return nil, fmt.Errorf("next scheduled due time: %w", err)
+	}
+	return &t, nil
+}
+
 // ListDueScheduledMessages returns scheduled messages whose due time is at or before now.
 func (s *Store) ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, error) {
 	rows, err := s.db.Query(`
