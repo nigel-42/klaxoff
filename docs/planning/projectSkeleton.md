@@ -42,6 +42,7 @@ Core config fields used at this time:
 - `supervision_restart_backoff_initial`: initial adapter restart backoff
 - `supervision_restart_backoff_max`: maximum adapter restart backoff
 - `supervision_dead_after_failures`: consecutive adapter failures before the adapter is declared dead
+- `send_concurrency_cap`: maximum concurrent effluent sends
 - Config file path: the path of the config file to load. This is not a field inside the config file.
 
 | Human name | Required | Default | Config file field | Environment variable | Launch flag |
@@ -59,12 +60,14 @@ Core config fields used at this time:
 | Initial restart backoff | no | 200ms | supervision_restart_backoff_initial | KLAXOFF_SUPERVISION_RESTART_BACKOFF_INITIAL | --supervision-restart-backoff-initial |
 | Max restart backoff | no | 5s | supervision_restart_backoff_max | KLAXOFF_SUPERVISION_RESTART_BACKOFF_MAX | --supervision-restart-backoff-max |
 | Dead after failures | no | 10 | supervision_dead_after_failures | KLAXOFF_SUPERVISION_DEAD_AFTER_FAILURES | --supervision-dead-after-failures |
+| Send concurrency cap | no | 10 | send_concurrency_cap | KLAXOFF_SEND_CONCURRENCY_CAP | --send-concurrency-cap |
 | Config file path | no | ./klaxoff.yaml | none | KLAXOFF_CONFIG | --config |
 
 Defaults for `influent_plugins` and `effluent_plugins` may be added later, once there are basic proof-of-concept influent and effluent modules.
 
 - The HTTP `listen` address is an influent plugin setting, not a core Klaxoff config setting. It is not a core config key. Influent plugin config handling is decided in #7: core stays blind to adapter schemas, `influent_config.<name>` is static launch-only config, and `influent_setup.<name>` seeds an empty SQLite row on first launch. YAML adapter maps are converted to JSON bytes. Environment and flag values accept JSON or `@/path`. See [docs/planning/httpInfluent.md](httpInfluent.md).
 - Supervision settings are core launch-only settings and are not stored in SQLite. Duration values use Go duration strings such as `1s` and `200ms`. Zero or negative values fail launch. See [docs/planning/httpInfluent.md](httpInfluent.md).
+- The send concurrency cap `send_concurrency_cap` is a core launch-only setting and is not stored in SQLite. The default is 10. Zero or negative values fail launch. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - YAML keys use underscores, for example `log_level`.
 - Detailed target, channel, schedule, and escalation configuration lives in SQLite, not as ongoing core config. Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored. Topic configuration is stored in relational tables, not JSON.
 - The ongoing time zone and log retention settings are stored in SQLite, not as ongoing core config. The retention setting names are `message_log_max_days` and `message_log_max_size`. Default prune thresholds are 30 days and 32 MiB per log.

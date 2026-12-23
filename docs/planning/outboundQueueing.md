@@ -34,11 +34,13 @@ The adapter reports a delivery receipt back to core, and core then clears the ou
 
 All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. A give-up writes to `klaxoffCore.deliveryFailed`. Core waits for up to the give-up time for the adapter, then moves on. That give-up time is one number, owned by the adapter.
 
+Backoff shape stays adapter-owned. Core asks the adapter for the backoff and the give-up time. The give-up clock starts from the first attempt. A give-up clears the outbox entry. `klaxoffCore.deliveryFailed` uses warning severity. If that internal topic has no matching route, write to slog.
+
 This replaces the earlier possibility of a discard timeout that was not a firm requirement.
 
 ### Mutes on outbox reattempts
 
-Check mutes before reattempting outbox entries.
+Check mutes before reattempting outbox entries. If a mute is in effect, the outbox entry is dropped and the drop is written to the output log. When the mute ends, Klaxoff waits for the next scheduled repeat.
 
 ### Output log
 
@@ -48,9 +50,17 @@ Every send attempt, including failures and retries, is written to the output log
 
 A target that gets a declared number of consecutive send failures is marked dead, much like a dead adapter, and can be restarted like a dead adapter. The adapter declares that consecutive-failure count. Marking a target dead writes to `klaxoffCore.targetUnreachable`. A dead target stays dead across a Klaxoff restart until someone restarts that target. When a target dies, later messages for it are dropped and its scheduled messages are deleted. Only live targets are sent and consolidated. When a dead target is restarted, it waits for the next scheduled repeat.
 
+A dead target is restarted through core, like a dead adapter. The implementation uses `Handler.RestartTarget`. There is no restart CLI. Consecutive failure counts stay in memory. The dead flag is stored so a dead target survives a restart. A successful send resets that target's consecutive-failure count. When a target dies, its outbox and held messages are removed along with its scheduled messages. `klaxoffCore.targetUnreachable` uses critical severity, like a dead adapter.
+
 ### Concurrent sends
 
 Different targets can be sent concurrently. One target's messages stay in order. A server-level configurable cap limits sending concurrency and defaults to 10. Only running sends count against that cap.
+
+The server-level send concurrency cap is the launch setting `send_concurrency_cap`, default 10. It is set through YAML, `KLAXOFF_SEND_CONCURRENCY_CAP`, and `--send-concurrency-cap`. Zero or negative values fail launch. The setting is launch-only and is not stored in SQLite.
+
+### Storage from #14
+
+Schema version 5 is the current schema. Version 4 indexed `scheduled_messages` on `due_at` and `cases` on `next_escalation_at`, and stored whether a target is dead on `targets`. Version 5 keeps retry timing on the outbox: `first_attempt_at` and `attempt_count`, along with the existing `next_attempt_at`. See [docs/planning/storage.md](storage.md).
 
 ## Implementation steps for #14
 
