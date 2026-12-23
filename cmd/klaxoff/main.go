@@ -26,13 +26,15 @@ var (
 	restartBackoffMax      = 5 * time.Second
 )
 
+var stdout io.Writer = os.Stdout
+
 func main() {
 	os.Exit(run(os.Args[1:], os.LookupEnv, os.Environ(), os.Stderr))
 }
 
 func run(args []string, lookupEnv func(string) (string, bool), environ []string, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "keygen" {
-		return runKeygen(args[1:], os.Stdout, stderr)
+		return runKeygen(args[1:], stdout, stderr)
 	}
 
 	cfg, _, err := config.LoadEnviron(args, lookupEnv, environ)

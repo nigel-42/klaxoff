@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,87 +45,83 @@ func TestProcessMissingRequiredSettingExitsNonzero(t *testing.T) {
 	}
 }
 
-func TestProcessMissingFileFailsUnknownInfluentFromEnv(t *testing.T) {
+func TestProcessMissingFileSucceedsWithEnvPlugins(t *testing.T) {
 	bin := buildKlaxoff(t)
-	out := runKlaxoffUntilExit(t, bin, t.TempDir(), nil, append(withoutKlaxoffEnv(os.Environ()),
+	proc := startKlaxoff(t, bin, httpListenArgs(t, nil), append(withoutKlaxoffEnv(os.Environ()),
 		"KLAXOFF_INFLUENT_PLUGINS=http",
 		"KLAXOFF_EFFLUENT_PLUGINS=slog",
 	))
-	if !strings.Contains(out, `unknown influent plugin "http"`) {
-		t.Fatalf("output = %q, want unknown influent plugin", out)
-	}
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
-func TestProcessMissingFileFailsUnknownInfluentFromFlags(t *testing.T) {
+func TestProcessMissingFileSucceedsWithFlagPlugins(t *testing.T) {
 	bin := buildKlaxoff(t)
-	out := runKlaxoffUntilExit(t, bin, t.TempDir(), []string{"--influent-plugins", "http", "--effluent-plugins", "slog"}, withoutKlaxoffEnv(os.Environ()))
-	if !strings.Contains(out, `unknown influent plugin "http"`) {
-		t.Fatalf("output = %q, want unknown influent plugin", out)
-	}
+	proc := startKlaxoff(t, bin, httpListenArgs(t, []string{"--influent-plugins", "http", "--effluent-plugins", "slog"}), withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
 func TestStartupLogsUseSlogTextFormat(t *testing.T) {
 	bin := buildKlaxoff(t)
-	out := runKlaxoffUntilExit(t, bin, t.TempDir(), []string{
+	proc := startKlaxoff(t, bin, httpListenArgs(t, []string{
 		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--log-level", "info",
-	}, withoutKlaxoffEnv(os.Environ()))
+	}), withoutKlaxoffEnv(os.Environ()))
+	out := proc.waitForOutput(t, "klaxoff starting")
 	if strings.Contains(out, `"msg"`) || strings.HasPrefix(strings.TrimSpace(out), "{") {
 		t.Fatalf("startup log looks like JSON, want slog text format: %q", out)
 	}
 	if !strings.Contains(out, "level=INFO") || !strings.Contains(out, "msg=") {
 		t.Fatalf("startup log = %q, want slog text keys", out)
 	}
+	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
 func TestDefaultLogLevelIsError(t *testing.T) {
 	bin := buildKlaxoff(t)
-	out := runKlaxoffUntilExit(t, bin, t.TempDir(), []string{
+	proc := startKlaxoff(t, bin, httpListenArgs(t, []string{
 		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
-	}, withoutKlaxoffEnv(os.Environ()))
+	}), withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	time.Sleep(150 * time.Millisecond)
+	out := proc.output.String()
 	if strings.Contains(out, "klaxoff starting") {
 		t.Fatalf("default log_level error should hide info startup logs, got %q", out)
 	}
+	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
 func TestSIGINTCleanShutdown(t *testing.T) {
-	adapter := newTestAdapter()
-	_, _, cancel, done := startServe(t, adapter)
-	select {
-	case <-adapter.Started():
-	case <-time.After(2 * time.Second):
-		cancel()
-		t.Fatal("adapter did not start")
-	}
-	stopServe(t, cancel, done)
+	bin := buildKlaxoff(t)
+	proc := startKlaxoff(t, bin, httpListenArgs(t, []string{"--influent-plugins", "http", "--effluent-plugins", "slog"}), withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGINT)
 }
 
 func TestSIGTERMCleanShutdown(t *testing.T) {
-	adapter := newTestAdapter()
-	_, _, cancel, done := startServe(t, adapter)
-	select {
-	case <-adapter.Started():
-	case <-time.After(2 * time.Second):
-		cancel()
-		t.Fatal("adapter did not start")
-	}
-	stopServe(t, cancel, done)
+	bin := buildKlaxoff(t)
+	proc := startKlaxoff(t, bin, httpListenArgs(t, []string{"--influent-plugins", "http", "--effluent-plugins", "slog"}), withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
 func TestStartupCreatesAndMigratesDatabase(t *testing.T) {
 	bin := buildKlaxoff(t)
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "klaxoff.db")
-	_ = runKlaxoffUntilExit(t, bin, dir, []string{
+	proc := startKlaxoffInDir(t, bin, dir, httpListenArgs(t, []string{
 		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
-	}, withoutKlaxoffEnv(os.Environ()))
+	}), withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
 	if _, err := os.Stat(dbPath); err != nil {
 		t.Fatalf("startup did not create database: %v", err)
 	}
+	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
 func TestEmptyDatabaseSeededFromLaunchSetupValues(t *testing.T) {
@@ -136,7 +133,7 @@ func TestEmptyDatabaseSeededFromLaunchSetupValues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_ = runKlaxoffUntilExit(t, bin, dir, []string{
+	proc := startKlaxoffInDir(t, bin, dir, httpListenArgs(t, []string{
 		"--config", cfgPath,
 		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
@@ -144,11 +141,13 @@ func TestEmptyDatabaseSeededFromLaunchSetupValues(t *testing.T) {
 		"--setup-timezone", "Europe/Paris",
 		"--setup-message-log-max-days", "8",
 		"--setup-message-log-max-size", "8192",
-	}, append(withoutKlaxoffEnv(os.Environ()),
+	}), append(withoutKlaxoffEnv(os.Environ()),
 		"KLAXOFF_SETUP_TIMEZONE=Asia/Tokyo",
 		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS=9",
 		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE=2048",
 	))
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
 
 	store, err := storage.Open(dbPath)
 	if err != nil {
@@ -180,17 +179,19 @@ func TestLaterLaunchLeavesStoredSetupUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_ = runKlaxoffUntilExit(t, bin, dir, []string{
+	first := startKlaxoffInDir(t, bin, dir, httpListenArgs(t, []string{
 		"--config", cfgPath,
 		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
-	}, withoutKlaxoffEnv(os.Environ()))
+	}), withoutKlaxoffEnv(os.Environ()))
+	first.assertStillRunning(t)
+	first.stopWithSignal(t, syscall.SIGTERM)
 
 	if err := os.WriteFile(cfgPath, []byte("setup_timezone: Asia/Tokyo\nsetup_message_log_max_days: 3\nsetup_message_log_max_size: 99\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_ = runKlaxoffUntilExit(t, bin, dir, []string{
+	second := startKlaxoffInDir(t, bin, dir, httpListenArgs(t, []string{
 		"--config", cfgPath,
 		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
@@ -198,11 +199,13 @@ func TestLaterLaunchLeavesStoredSetupUnchanged(t *testing.T) {
 		"--setup-timezone", "Europe/Paris",
 		"--setup-message-log-max-days", "1",
 		"--setup-message-log-max-size", "50",
-	}, append(withoutKlaxoffEnv(os.Environ()),
+	}), append(withoutKlaxoffEnv(os.Environ()),
 		"KLAXOFF_SETUP_TIMEZONE=UTC",
 		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS=2",
 		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE=75",
 	))
+	second.assertStillRunning(t)
+	second.stopWithSignal(t, syscall.SIGTERM)
 
 	store, err := storage.Open(dbPath)
 	if err != nil {
@@ -230,11 +233,13 @@ func TestStartupFailsWhenSchemaValidationFails(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "klaxoff.db")
 
-	_ = runKlaxoffUntilExit(t, bin, dir, []string{
+	proc := startKlaxoffInDir(t, bin, dir, httpListenArgs(t, []string{
 		"--influent-plugins", "http",
 		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
-	}, withoutKlaxoffEnv(os.Environ()))
+	}), withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
+	proc.stopWithSignal(t, syscall.SIGTERM)
 
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -247,7 +252,7 @@ func TestStartupFailsWhenSchemaValidationFails(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(bin, "--influent-plugins", "http", "--effluent-plugins", "slog", "--database-path", dbPath)
+	cmd := exec.Command(bin, append(httpListenArgs(t, []string{"--influent-plugins", "http", "--effluent-plugins", "slog"}), "--database-path", dbPath)...)
 	cmd.Dir = dir
 	cmd.Env = withoutKlaxoffEnv(os.Environ())
 	out, err := cmd.CombinedOutput()
@@ -320,30 +325,18 @@ func buildKlaxoff(t *testing.T) string {
 	return bin
 }
 
-func runKlaxoffUntilExit(t *testing.T, bin, dir string, args []string, env []string) string {
+func httpListenArgs(t *testing.T, args []string) []string {
 	t.Helper()
-	cmd := exec.Command(bin, args...)
-	cmd.Dir = dir
-	cmd.Env = env
-	done := make(chan error, 1)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	if err := cmd.Start(); err != nil {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatalf("expected nonzero exit, output=%q", out.String())
-		}
-		return out.String()
-	case <-time.After(3 * time.Second):
-		_ = cmd.Process.Kill()
-		t.Fatalf("process did not exit: %s", out.String())
-		return ""
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
 	}
+	out := append([]string{}, args...)
+	return append(out, "--influent-config", `http={"listen":"`+addr+`"}`)
 }
 
 func startKlaxoff(t *testing.T, bin string, args []string, env []string) *runningProc {

@@ -20,14 +20,14 @@ import (
 
 func TestProcessUnknownEnabledPluginFailsLaunch(t *testing.T) {
 	bin := buildKlaxoff(t)
-	cmd := exec.Command(bin, "--influent-plugins", "http", "--effluent-plugins", "slog")
+	cmd := exec.Command(bin, "--influent-plugins", "missing", "--effluent-plugins", "slog")
 	cmd.Dir = t.TempDir()
 	cmd.Env = withoutKlaxoffEnv(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected unknown influent plugin to fail launch, output=%q", out)
 	}
-	if !strings.Contains(string(out), `unknown influent plugin "http"`) {
+	if !strings.Contains(string(out), `unknown influent plugin "missing"`) {
 		t.Fatalf("output = %q, want unknown influent plugin", out)
 	}
 }

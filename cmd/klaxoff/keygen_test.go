@@ -59,9 +59,16 @@ func TestKeygenRequiresSource(t *testing.T) {
 }
 
 func TestRunKeygenSubcommand(t *testing.T) {
-	var stderr bytes.Buffer
+	var out, stderr bytes.Buffer
+	orig := stdout
+	stdout = &out
+	t.Cleanup(func() { stdout = orig })
+
 	code := run([]string{"keygen", "--source", "src"}, func(string) (string, bool) { return "", false }, nil, &stderr)
 	if code != 0 {
 		t.Fatalf("run keygen exit %d stderr=%q", code, stderr.String())
+	}
+	if !strings.Contains(out.String(), "key: ") {
+		t.Fatalf("stdout = %q", out.String())
 	}
 }
