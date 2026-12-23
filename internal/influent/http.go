@@ -40,7 +40,6 @@ type httpNoticeJSON struct {
 	SeverityDecrease bool            `json:"severitydecrease"`
 	Title            string          `json:"title"`
 	Body             string          `json:"body"`
-	Extra            map[string]any  `json:"extra"`
 	Data             core.NoticeData `json:"data"`
 }
 
@@ -55,10 +54,15 @@ type httpAdapter struct {
 }
 
 func (a *httpAdapter) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 {
-		return json.RawMessage(`{}`), nil
+	cfg, err := parseHTTPRuntimeConfig(raw)
+	if err != nil {
+		return nil, err
 	}
-	return raw, nil
+	normalized, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return normalized, nil
 }
 
 func (a *httpAdapter) Name() string { return httpAdapterName }
@@ -73,6 +77,9 @@ func (a *httpAdapter) Prepare(ctx context.Context, opts Options) error {
 	}
 	keys, err := loadHTTPRuntimeConfig(opts.Store)
 	if err != nil {
+		return err
+	}
+	if err := publishHTTPSources(ctx, opts, keys); err != nil {
 		return err
 	}
 	ln, err := net.Listen("tcp", listen)
@@ -278,9 +285,6 @@ func decodeNoticeJSON(body []byte) (core.Notice, error) {
 	if data.Body == "" {
 		data.Body = raw.Body
 	}
-	if data.Extra == nil {
-		data.Extra = raw.Extra
-	}
 	return core.Notice{
 		ID:               raw.ID,
 		Source:           raw.Source,
@@ -302,6 +306,36 @@ func keyMatchesAny(keys HTTPRuntimeConfig, token string) bool {
 		}
 	}
 	return matched
+}
+
+func publishHTTPSources(ctx context.Context, opts Options, keys HTTPRuntimeConfig) error {
+	sources := sourcesFromKeys(keys)
+	if opts.SourcePublisher != nil {
+		return opts.SourcePublisher.PublishSources(ctx, sources)
+	}
+	if opts.Store != nil {
+		return opts.Store.PublishSources(ctx, httpAdapterName, sources)
+	}
+	return nil
+}
+
+func sourcesFromKeys(keys HTTPRuntimeConfig) []string {
+	seen := map[string]struct{}{}
+	var sources []string
+	for _, key := range keys.Keys {
+		for _, source := range key.Sources {
+			source = strings.TrimSpace(source)
+			if source == "" {
+				continue
+			}
+			if _, ok := seen[source]; ok {
+				continue
+			}
+			seen[source] = struct{}{}
+			sources = append(sources, source)
+		}
+	}
+	return sources
 }
 
 func matchAPIKey(keys HTTPRuntimeConfig, token, source string) (bool, bool) {

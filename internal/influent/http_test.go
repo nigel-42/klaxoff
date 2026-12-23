@@ -137,6 +137,35 @@ func TestHTTPAdapterHealthzAndNoticeResponses(t *testing.T) {
 	if status := postNotice(t, base, plaintext, unknown); status != http.StatusBadRequest {
 		t.Fatalf("unknown severity status = %d, want 400", status)
 	}
+
+	extra := cloneMap(notice)
+	extra["id"] = "n-5"
+	extra["extra"] = map[string]any{"host": "hypervisor1"}
+	if status := postNotice(t, base, plaintext, extra); status != http.StatusBadRequest {
+		t.Fatalf("extra field status = %d, want 400", status)
+	}
+
+	sources, err := store.ListSources("http")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 1 || sources[0] != "src-a" {
+		t.Fatalf("published sources = %#v, want src-a", sources)
+	}
+}
+
+func TestHTTPValidateConfigRejectsInvalidRuntimeBlob(t *testing.T) {
+	adapter := &httpAdapter{}
+	if _, err := adapter.ValidateConfig(json.RawMessage(`{"keys":[{"salt":"zz","hash":"aa","sources":["src"]}]}`)); err == nil {
+		t.Fatal("expected invalid runtime config to fail")
+	}
+	normalized, err := adapter.ValidateConfig(json.RawMessage(`{"keys":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(normalized) != `{"keys":[]}` {
+		t.Fatalf("normalized config = %s", normalized)
+	}
 }
 
 func TestHTTPListenBindErrorFailsPrepare(t *testing.T) {

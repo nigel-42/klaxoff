@@ -173,6 +173,7 @@ func prepareAdapters(ctx context.Context, cfg config.Config, store storage.Stora
 			LookupEnv: config.ScopedInfluentLookup(name, lookupEnv),
 			Store:     store,
 			Sink:      sink,
+			SourcePublisher: boundSourcePublisher{store: store, adapter: name},
 		}
 		adapter := factory()
 		if err := adapter.Prepare(ctx, opts); err != nil {
@@ -181,4 +182,13 @@ func prepareAdapters(ctx context.Context, cfg config.Config, store storage.Stora
 		out = append(out, preparedAdapter{name: name, factory: factory, opts: opts, adapter: adapter})
 	}
 	return out, nil
+}
+
+type boundSourcePublisher struct {
+	store   storage.Storage
+	adapter string
+}
+
+func (p boundSourcePublisher) PublishSources(ctx context.Context, sources []string) error {
+	return p.store.PublishSources(ctx, p.adapter, sources)
 }
