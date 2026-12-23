@@ -19,9 +19,28 @@ func currentETL(db *sql.DB, sourceVersion int) error {
 		if err := migrateV1ToV2(db); err != nil {
 			return err
 		}
-		return migrateV2ToV3(db)
+		if err := migrateV2ToV3(db); err != nil {
+			return err
+		}
+		if err := migrateV3ToV4(db); err != nil {
+			return err
+		}
+		return migrateV4ToV5(db)
 	case 2:
-		return migrateV2ToV3(db)
+		if err := migrateV2ToV3(db); err != nil {
+			return err
+		}
+		if err := migrateV3ToV4(db); err != nil {
+			return err
+		}
+		return migrateV4ToV5(db)
+	case 3:
+		if err := migrateV3ToV4(db); err != nil {
+			return err
+		}
+		return migrateV4ToV5(db)
+	case 4:
+		return migrateV4ToV5(db)
 	default:
 		return fmt.Errorf("no ETL path from schema version %d to current version %d", sourceVersion, CurrentSchemaVersion)
 	}
@@ -35,6 +54,11 @@ func applyCurrentSchema(db *sql.DB, version int) error {
 	defer func() { _ = tx.Rollback() }()
 
 	for _, stmt := range currentSchemaStatements() {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range currentIndexStatements() {
 		if _, err := tx.Exec(stmt); err != nil {
 			return err
 		}
@@ -103,7 +127,9 @@ func currentSchemaStatements() []string {
 			payload TEXT NOT NULL,
 			resolution_notice INTEGER NOT NULL DEFAULT 0,
 			adapter TEXT NOT NULL DEFAULT '',
-			target TEXT NOT NULL DEFAULT ''
+			target TEXT NOT NULL DEFAULT '',
+			first_attempt_at TEXT,
+			attempt_count INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE routing_rules (
 			topic TEXT NOT NULL,
@@ -152,6 +178,7 @@ func currentSchemaStatements() []string {
 			name TEXT NOT NULL,
 			consolidation_quantity INTEGER,
 			consolidation_period_seconds INTEGER,
+			dead INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (adapter, name)
 		)`,
 		`CREATE TABLE case_acks (
@@ -199,6 +226,13 @@ func currentSchemaStatements() []string {
 			result TEXT NOT NULL,
 			receipt TEXT
 		)`,
+	}
+}
+
+func currentIndexStatements() []string {
+	return []string{
+		`CREATE INDEX IF NOT EXISTS scheduled_messages_due_at ON scheduled_messages (due_at)`,
+		`CREATE INDEX IF NOT EXISTS cases_next_escalation_at ON cases (next_escalation_at)`,
 	}
 }
 

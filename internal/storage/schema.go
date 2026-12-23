@@ -6,11 +6,13 @@ import (
 	"strings"
 )
 
-// CurrentSchemaVersion is the relational topic-configuration schema.
+// CurrentSchemaVersion is the outbound-queueing schema.
 // Version 1 was the first consolidated schema. Version 2 replaces the JSON
 // topic_configuration and mute_schedules tables with relational rows.
-// Version 3 stores each held notice's original time.
-const CurrentSchemaVersion = 3
+// Version 3 stores each held notice's original time. Version 4 indexes due
+// work and stores whether a target is dead. Version 5 stores outbox retry
+// timing.
+const CurrentSchemaVersion = 5
 
 type tableSchema struct {
 	name    string
@@ -29,6 +31,7 @@ var currentSchema = []tableSchema{
 	}},
 	{name: "outbox", columns: []string{
 		"id", "case_id", "next_attempt_at", "payload", "resolution_notice", "adapter", "target",
+		"first_attempt_at", "attempt_count",
 	}},
 	{name: "routing_rules", columns: []string{
 		"topic", "severity", "one_time",
@@ -46,7 +49,7 @@ var currentSchema = []tableSchema{
 		"days", "start_time", "end_time", "date", "from_at", "until_at",
 	}},
 	{name: "targets", columns: []string{
-		"adapter", "name", "consolidation_quantity", "consolidation_period_seconds",
+		"adapter", "name", "consolidation_quantity", "consolidation_period_seconds", "dead",
 	}},
 	{name: "case_acks", columns: []string{
 		"case_id", "adapter", "target", "acked_at",

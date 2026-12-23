@@ -60,7 +60,7 @@ If an open case receives a higher severity whose config is missing, drop that no
 
 Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`.
 
-`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. Later outbound-queueing decisions also write to `klaxoffCore.deliveryFailed` and `klaxoffCore.targetUnreachable`. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
+`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. Later outbound-queueing decisions also write to `klaxoffCore.deliveryFailed` at warning severity and `klaxoffCore.targetUnreachable` at critical severity. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
 If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
@@ -141,7 +141,7 @@ The basic unit is a topic and severity level. Each level has a level value 0-255
 
 `mute_rules`: one row is one mute rule for that target on that level. Columns: `topic`, `severity`, `level`, `adapter`, `target`, `position`, `days`, `start_time`, `end_time`, `date`, `from_at`, `until_at`.
 
-`targets`: kept as a separate table, keyed by adapter and target name. It holds the cross-topic consolidation limit the adapter publishes. A level target points at that name. The adapter's own target details stay in the adapter's config.
+`targets`: kept as a separate table, keyed by adapter and target name. It holds the cross-topic consolidation limit the adapter publishes, and whether the target is dead. A level target points at that name. The adapter's own target details stay in the adapter's config.
 
 `cases`: add the topic to the case so a config change can find that topic's open cases.
 

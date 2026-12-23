@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/nigel-42/klaxoff/internal/adaptercli"
 	"github.com/nigel-42/klaxoff/internal/config"
@@ -105,20 +104,28 @@ type preparedAdapter struct {
 }
 
 func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool)) error {
-	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv)
+	handler := &core.Handler{Store: store, Logger: logger, SendConcurrency: cfg.SendConcurrencyCap}
+	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv, handler)
 	if err != nil {
 		return err
 	}
 	_ = supervisor
-	handler := &core.Handler{Store: store, Logger: logger}
-	go handler.RunEscalationLoop(ctx, time.Second)
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		handler.RunDueMessageLoop(ctx)
+	}()
 	<-ctx.Done()
 	stop()
+	<-loopDone
 	return nil
 }
 
-func startSupervisor(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool)) (*Supervisor, func(), error) {
-	handler := &core.Handler{Store: store}
+func startSupervisor(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool), sink influent.Sink) (*Supervisor, func(), error) {
+	handler := sink
+	if handler == nil {
+		handler = &core.Handler{Store: store, Logger: logger}
+	}
 
 	prepared, err := prepareAdapters(ctx, cfg, store, registry, lookupEnv)
 	if err != nil {

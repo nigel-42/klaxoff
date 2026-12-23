@@ -135,7 +135,8 @@ func TestMissingPendingMessageSchedulesRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	later := notice.Time.Add(time.Minute)
-	if err := h.AdvanceEscalations(context.Background(), later); err != nil {
+	h.Now = func() time.Time { return later }
+	if err := h.RecoverOpenCases(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := store.ListScheduledMessagesForCase(opened.ID)
