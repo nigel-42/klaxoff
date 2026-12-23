@@ -10,9 +10,9 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 5 is planning incidents and correlation: opening an incident, repeats, severity changes including the `severitydecrease` flag, source resolves, and user resolves. Matching uses source + subject.
 
-This step records the already-agreed correlation and severity-change decisions from [docs/design.md](../design.md), plus the fixed severity order and later #9 decisions for the `severitydecrease` field name, one-time routes that close an open case, and the unflagged lower-or-equal early exit.
+This step records the already-agreed correlation and severity-change decisions from [docs/design.md](../design.md), plus the fixed severity order and later #9 decisions for the `severitydecrease` field name, one-time routes that close an open case, the unflagged lower-or-equal early exit, escalation schedules, mutes, acks, consolidation, and resolution notices.
 
-User resolved and ack message types, and their architecture, stay TBD and are covered in #19.
+User ack transport, and user resolve architecture, stay TBD and are covered in #19. Users will be able to send acks to Klaxoff.
 
 ### Correlation keys
 
@@ -32,7 +32,9 @@ The correlation key only identifies the case. Routing does not depend on it.
 
 A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule when a `klaxoff.notify` arrives. Incoming notices carry no one-time flag or field. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
 
-If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes.
+If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
+
+One-time remains a setting on the routing rule. An unconfigured topic and severity still defaults to a case. One-time notices go through consolidation.
 
 When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log. The one-time close above happens only when processing continues past this early exit.
 
@@ -52,7 +54,7 @@ The current code still accepts any non-empty severity string. Enforcing the fixe
 
 The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
-An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
+An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping schedules, for example an info message for under 25% disk and a critical message for under 5%.
 
 Incoming messages have a boolean `severitydecrease` flag, which defaults to false. The only field name is `severitydecrease`. A source sets it when it believes an open case has improved. A flagged message lowers the severity only if its severity is actually lower than the case's current severity. If no case is open for that subject, the message opens one at its own severity. The notify `time` is not used to decide severity changes. Adapters that care about improvement, such as system status, are responsible for setting this flag.
 
@@ -60,19 +62,74 @@ When an open case exists and the incoming notify's severity is less than or equa
 
 The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation.
 
-When severity changes, the case's start timestamp stays the same. The case moves to the curve for the new severity and is positioned by the time elapsed since the start, so it is the same distance along the new curve.
-
-If the elapsed time is past the end of the new curve, the case goes to that curve's final level and notifies right away.
+When severity changes, the case's start timestamp stays the same. The case is placed on the new severity's schedule by the time elapsed since that start. Every pending scheduled message for that case is deleted, and the new severity's schedule is started. There is no grace window that keeps imminent scheduled messages. Existing acks on a case are cleared only when the case's severity goes up. A severity decrease keeps the existing ack.
 
 The current code stores severity on a new case and leaves a repeat's case row unchanged. Repeat severity-change handling is not implemented yet.
 
 Core adapter-failure notices use this same path. A failure is `warning` and a dead adapter is `critical`, both with source `klaxoffcore` and subject `influent/<adapterName>`. A dead adapter's `critical` notice does not yet raise an open `warning` case until repeat severity-change handling is implemented.
 
+### Escalation levels and scheduling
+
+Escalation levels are 0 through 255. A schedule is the topic + severity routing definition. Each defined escalation level contains its routes (effluent targets) and the corresponding repeat timing, and the time from case open until the case moves to the next level. Many production schedules are expected to define only level 0. An effluent target is one person on one channel.
+
+Klaxoff computes the current escalation level from the time elapsed since the case opened. When a schedule for an escalation level is started, it schedules a message immediately, unless a mute is in effect or a live ack blocks that target. After that it repeats at the defined intervals. This immediate start applies to opening a case, advancing to the next escalation level, and both severity upgrades and downgrades.
+
+On a severity change, delete every pending scheduled message for that case and start the new severity's schedule. There is no grace window that keeps imminent scheduled messages. The case start timestamp still stays the same on a severity change, and the case is placed on the new severity's schedule by elapsed time since that start.
+
+### Mutes
+
+Mutes are defined per effluent target at each schedule and escalation level.
+
+There is no separate mute-override mechanism. A severity and escalation level that should not be muted simply has no mute set for that target.
+
+If the matching schedule and escalation level has a mute in effect for that target, no message is sent to that target.
+
+### Acks
+
+Users will be able to send acks to Klaxoff. The ack transport is still TBD in #19.
+
+An ack covers only the case that was acked, on the effluent targets it names. It can name specific effluent targets or all effluent targets for that case. A topic can have many open cases. A case is still identified by source + subject.
+
+Store an ack-received timestamp with the case for each acked target. The ack timeout is configured per escalation level. When the ack is older than that timeout, the ack is ignored and cleared. A timeout of 0 means acks are ignored on that level.
+
+When an ack expires, Klaxoff waits for the next scheduled repeat. It does not notify immediately. Messages that would have been sent during a live ack are dropped and are not placed in a digest.
+
+Existing acks on a case are cleared only when the case's severity goes up. A severity decrease keeps the existing ack.
+
+### Consolidation
+
+Consolidation is an optional maximum message density. It is per effluent target.
+
+A target can have a cross-topic consolidation rule that applies across all topics. A schedule and escalation level can have its own consolidation rule for a target.
+
+Precedence: if the routing rule or schedule declares that it does not want cross-topic consolidation, use that schedule's own consolidation rule. If that schedule has no consolidation rule, there is no consolidation. Otherwise, if the target has a cross-topic consolidation rule, that rule overrides the schedule rule. Otherwise use the schedule's own consolidation rule if one is set.
+
+The routing rule itself can opt out of cross-topic consolidation, so a one-time routing rule can use that choice. A higher severity does not skip consolidation automatically. It can be configured to skip by having no schedule-level consolidation and opting out of cross-topic consolidation.
+
+Messages beyond the density are held, and a digest is produced. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Effluent adapters format the digest and split it for length or API limits.
+
+The digest is sent when the consolidation window ends. The digest counts as one message in the next consolidation window.
+
+Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
+
+One-time notices go through consolidation. One-time remains a setting on the routing rule. An unconfigured topic and severity still defaults to a case.
+
+### Resolution notices
+
+Each target has a flag that opts it in to resolution notices. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation.
+
+Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
+
 ## Open questions
 
 These items are still undecided, or are left for later.
 
-- Repeat severity-change handling, including raise, `severitydecrease` lower, the unflagged lower-or-equal early exit, one-time close of an open case, curve repositioning, and the final-level notify, is not yet implemented.
-- User resolved and ack message types, and their architecture, are TBD and covered in #19.
+- Repeat severity-change handling, including raise, `severitydecrease` lower, the unflagged lower-or-equal early exit, one-time close of an open case, and schedule placement by elapsed time, is not yet implemented.
+- User ack transport, and user resolve architecture, are TBD and covered in #19.
+- Whether a later ack for an already-acked target refreshes the ack-received timestamp.
+- Whether the end of a mute waits for the next scheduled repeat.
+- Which escalation level's opt-in flags are used for resolution notices. The proposed default is the case's current escalation level.
+- The exact consolidation window model. The proposed model is a fixed window that starts with the first message to that target under that rule.
+- Whether messages already in the outbox are left alone on a severity change.
 - Architectures for message polling, including timers versus a polling process, will be discussed later.
 - Full table schemas will be handled later.

@@ -72,7 +72,7 @@ Users will need a resolved message type and an ack message type. The current nam
 
 - `id`, `source`, `type`, `time`, and `received_at`.
 - The case, identified by `source` + `subject`, or by a case ID that Klaxoff included in the notice.
-- `target`: the recipient and channel the ack applies to, since an ack mutes one target.
+- `target`: the effluent targets the ack applies to. An effluent target is one person on one channel. An ack can name specific effluent targets or all effluent targets for that case.
 - `actor`: who took the action, if known.
 
 #### CloudEvents mapping
@@ -103,7 +103,7 @@ What the durable save writes depends on the notice. A `klaxoff.notify` with no o
 
 User ack and user resolve are actions on a case. A user resolve closes the case. For example, a user may resolve a critical case that has since dropped to warning, and a later report opens a new case. Their architecture is TBD and is covered in #19.
 
-Most notices are one-time, or are cleared by a user ack or resolve. System status needs clearing from the source.
+Most notices are one-time, or are cleared by a source resolve, a user resolve, or a one-time routing rule that closes an open case. An ack does not close a case. System status needs clearing from the source.
 
 ### Authentication
 
@@ -133,7 +133,7 @@ Each topic and subtopic stores its own full configuration definition. Topics are
 
 Future UIs will offer inheritance and overrides as a convenience: settings on `wife` become defaults for subtopics, sub-subtopics take defaults from one level up, and any level can override. The UI writes out the full config for each topic. Changing a parent in the UI does not reach children unless the UI copies the change down.
 
-Topic configuration includes routing targets, escalation policies, and ack limits. One topic configuration table holds topic configuration, escalation definitions, and ack limits. Escalation definitions are per topic and per severity. Mute schedules stay in their own table, because mute settings are per topic and target.
+Topic configuration includes routing targets and escalation schedules. One topic configuration table holds topic configuration and escalation definitions. A schedule is the topic + severity routing definition. Escalation definitions are per topic and per severity. Mutes are defined per effluent target at each schedule and escalation level.
 
 A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone. An unconfigured topic/severity combination defaults to a case. Until the topic configuration format is designed in #11, the core message path reads only a one-time setting from topic configuration.
 
@@ -145,7 +145,7 @@ Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `
 
 The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
-An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping curves, for example an info message for under 25% disk and a critical message for under 5%.
+An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping schedules, for example an info message for under 25% disk and a critical message for under 5%.
 
 Incoming messages have a boolean `severitydecrease` flag, which defaults to false. This is the only field name. A source sets it when it believes an open case has improved. A flagged message lowers the severity only if its severity is actually lower than the case's current severity. If no case is open for that subject, the message opens one at its own severity. The notify `time` is not used to decide severity changes. Adapters that care about improvement, such as system status, are responsible for setting this flag.
 
@@ -153,9 +153,9 @@ When an open case exists and the incoming notify's severity is less than or equa
 
 The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation.
 
-When severity changes, the case's start timestamp stays the same. The case moves to the curve for the new severity and is positioned by the time elapsed since the start, so it is the same distance along the new curve.
+When severity changes, the case's start timestamp stays the same. The case is placed on the new severity's schedule by the time elapsed since that start. Every pending scheduled message for that case is deleted, and the new severity's schedule is started. There is no grace window that keeps imminent scheduled messages. Existing acks on a case are cleared only when the case's severity goes up. A severity decrease keeps the existing ack.
 
-If the elapsed time is past the end of the new curve, the case goes to that curve's final level and notifies right away.
+Starting a schedule for an escalation level schedules a message immediately, unless a mute is in effect or a live ack blocks that target. After that it repeats at the defined intervals. This immediate start applies to opening a case, advancing to the next escalation level, and both severity upgrades and downgrades.
 
 ### Standards
 
@@ -216,9 +216,9 @@ Klaxoff stays a single Go executable with in-process adapters. Distributed plugi
 - After a send that should happen again later, the next scheduled message is recorded.
 - A scheduled message that belongs to a case has a link to that case, and a due time is an obvious column. The rest of the scheduled-messages schema is work in progress. Full table schemas will be handled later.
 - One-time notices have no case and no stored state for persistence, escalation, or user action. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
-- One topic configuration table holds topic configuration, escalation definitions, and ack limits. Each topic and subtopic stores its own full configuration definition. Topics are stored by full dotted name and do not nest in storage. Escalation definitions are per topic and per severity.
-- Mute schedules stay in their own table, because mute settings are per topic and target.
-- Each escalation level of each severity curve stores its own full definition, including its targets and the notification frequency for each target.
+- One topic configuration table holds topic configuration and escalation definitions. Each topic and subtopic stores its own full configuration definition. Topics are stored by full dotted name and do not nest in storage. A schedule is the topic + severity routing definition.
+- Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one person on one channel.
+- Each defined escalation level contains its routes, the corresponding repeat timing, and the time from case open until the case moves to the next level. The ack timeout is configured per escalation level.
 
 ### Configuration
 
@@ -244,8 +244,7 @@ The following live in SQLite, so a future GUI or config API project can edit the
 
 - routing rules
 - recipient and channel targets
-- mute schedules, in their own table
-- topic configuration, including escalation definitions and ack limits, stored in full on each topic and subtopic in one table
+- topic configuration, including escalation schedules, mutes, ack timeouts, and consolidation rules, stored in full on each topic and subtopic in one table
 - scheduled messages, the durable queue of later sends
 - outbox entries, for messages that have been sent but whose delivery receipt has not been confirmed
 - server time zone
@@ -294,11 +293,15 @@ History of resolved cases lives in these input and output logs.
 
 Escalation state is kept server-side.
 
-Each escalating message is a case with a current level, a next-escalation time, and a start timestamp. An open case stays in the cases table until it is resolved. When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
+Escalation levels are 0 through 255. A schedule is the topic + severity routing definition. Each defined escalation level contains its routes (effluent targets) and the corresponding repeat timing, and the time from case open until the case moves to the next level. Many production schedules are expected to define only level 0. An effluent target is one person on one channel.
 
-A scheduler advances levels over time, following curves that depend on severity, and routes the message again at each level. Position on a curve is based on elapsed time since the case start. The next escalation send for a case is recorded as a scheduled message. After a send that should happen again later, the next scheduled message is recorded.
+Each escalating message is a case with a current level and a start timestamp. An open case stays in the cases table until it is resolved. When a case is resolved, by a user or by the source, or closed because a one-time routing rule matched, the case is removed, along with any scheduled messages and outbox entries for that case.
 
-Each escalation level of each severity curve has a full definition, including its targets and the notification frequency for each target. Escalation definitions are per topic and per severity, and they live in the topic configuration table. As with topics, Klaxoff itself stays simple and reads these full definitions directly. Convenience features such as inheritance or overrides belong in a future UI.
+Klaxoff computes the current escalation level from the time elapsed since the case opened. When a schedule for an escalation level is started, it schedules a message immediately, unless a mute is in effect or a live ack blocks that target. After that it repeats at the defined intervals. This immediate start applies to opening a case, advancing to the next escalation level, and both severity upgrades and downgrades.
+
+On a severity change, delete every pending scheduled message for that case and start the new severity's schedule. There is no grace window that keeps imminent scheduled messages. The case start timestamp still stays the same on a severity change, and the case is placed on the new severity's schedule by elapsed time since that start.
+
+Escalation definitions are per topic and per severity, and they live in the topic configuration table. As with topics, Klaxoff itself stays simple and reads these full definitions directly. Convenience features such as inheritance or overrides belong in a future UI.
 
 Stored timestamps let Klaxoff recover escalation state after a restart, because escalation position is based on elapsed time since the case start. Due work is found in the scheduled messages table. After a restart, open cases can be listed for recovery. How that recovery is implemented is left for later. Architectures for message polling, including timers versus a polling process, will be discussed later. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 
@@ -310,21 +313,51 @@ Acknowledgements and resolution confirmation are required. Delivery receipts are
 
 ### Acknowledgements
 
-An ack is a temporary mute for one target. Its limits depend on severity and escalation level, and those limits are part of topic configuration. These examples are theoretical: a water reminder can be acked for 24 hours at any severity or level, while a core infrastructure alert can be acked for 1 hour during its first 4 escalation levels and after that can only be resolved.
+Users will be able to send acks to Klaxoff. The ack transport is still TBD in #19.
 
-A user ack names the target it applies to. While muted, the escalation clock keeps running, because position is based on elapsed time since the start. When the mute ends, escalation continues from the level the case has reached by then.
+An ack covers only the case that was acked, on the effluent targets it names. It can name specific effluent targets or all effluent targets for that case. A topic can have many open cases. A case is still identified by source + subject.
+
+Store an ack-received timestamp with the case for each acked target. The ack timeout is configured per escalation level. When the ack is older than that timeout, the ack is ignored and cleared. A timeout of 0 means acks are ignored on that level.
+
+When an ack expires, Klaxoff waits for the next scheduled repeat. It does not notify immediately. Messages that would have been sent during a live ack are dropped and are not placed in a digest.
+
+Existing acks on a case are cleared only when the case's severity goes up. A severity decrease keeps the existing ack. The escalation clock keeps running while an ack is live, because escalation position is based on elapsed time since the case opened.
 
 ### Muting
 
-Mute settings are per recipient + channel and per topic.
+Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one person on one channel.
 
-Rules can overlap by day of week, date, or period. They are evaluated in order until a match drops the message. If no rule matches, the message is sent.
+There is no separate mute-override mechanism. A severity and escalation level that should not be muted simply has no mute set for that target.
 
-Severity can override muting per topic.
+If the matching schedule and escalation level has a mute in effect for that target, no message is sent to that target.
 
 The time zone is stored in SQLite and can be overridden per schedule.
 
-An ack is a separate, temporary mute for one target. See [Acknowledgements](#acknowledgements).
+An ack is separate from a mute. See [Acknowledgements](#acknowledgements).
+
+### Consolidation
+
+Consolidation is an optional maximum message density. It is per effluent target.
+
+A target can have a cross-topic consolidation rule that applies across all topics. A schedule and escalation level can have its own consolidation rule for a target.
+
+Precedence: if the routing rule or schedule declares that it does not want cross-topic consolidation, use that schedule's own consolidation rule. If that schedule has no consolidation rule, there is no consolidation. Otherwise, if the target has a cross-topic consolidation rule, that rule overrides the schedule rule. Otherwise use the schedule's own consolidation rule if one is set.
+
+The routing rule itself can opt out of cross-topic consolidation, so a one-time routing rule can use that choice. A higher severity does not skip consolidation automatically. It can be configured to skip by having no schedule-level consolidation and opting out of cross-topic consolidation.
+
+Messages beyond the density are held, and a digest is produced. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Effluent adapters format the digest and split it for length or API limits.
+
+The digest is sent when the consolidation window ends. The digest counts as one message in the next consolidation window.
+
+Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
+
+One-time notices go through consolidation. One-time remains a setting on the routing rule. An unconfigured topic and severity still defaults to a case.
+
+### Resolution notices
+
+Each target has a flag that opts it in to resolution notices. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation.
+
+Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
 
 ## Open questions
 
@@ -332,3 +365,8 @@ These items are still undecided, or are left for later.
 
 - Architectures for message polling, including timers versus a polling process, will be discussed later. The scheduled messages table is the durable queue. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 - Full table schemas will be handled later.
+- Whether a later ack for an already-acked target refreshes the ack-received timestamp.
+- Whether the end of a mute waits for the next scheduled repeat.
+- Which escalation level's opt-in flags are used for resolution notices. The proposed default is the case's current escalation level.
+- The exact consolidation window model. The proposed model is a fixed window that starts with the first message to that target under that rule.
+- Whether messages already in the outbox are left alone on a severity change.

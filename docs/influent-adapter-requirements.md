@@ -90,7 +90,7 @@ Adapters that care about improvement, such as system-status adapters, are respon
 
 When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log.
 
-When severity changes, the case's start timestamp stays the same. The case moves to the curve for the new severity and is positioned by the time elapsed since the start. If the elapsed time is past the end of the new curve, the case goes to that curve's final level and notifies right away.
+When severity changes, the case's start timestamp stays the same. The case is placed on the new severity's schedule by the time elapsed since that start. Every pending scheduled message for that case is deleted, and the new severity's schedule is started. There is no grace window that keeps imminent scheduled messages.
 
 The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation. The current core message path stores severity on a new case and leaves a repeat's case row unchanged. Repeat severity-change handling, including the early exit above, belongs to the #9 implementation.
 
@@ -102,13 +102,13 @@ System status needs clearing from the source. A source resolve is how that happe
 
 ## One-time notices
 
-A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. An unconfigured topic/severity combination defaults to a case.
+A routing rule is a topic + severity combination. One-time versus case is decided by Klaxoff from the routing rule. Incoming notices carry no one-time flag. One-time remains a setting on the routing rule. An unconfigured topic and severity still defaults to a case.
 
 A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message.
 
 If a case is already open and the matching routing rule for the incoming notify is one-time, the open case is closed, including its pending scheduled messages and outbox entries. The routing rule decides this. The one-time notice is still written to the input log and scheduled once. Core already looks up the open case by source and subject, and should reuse that result instead of adding another lookup for one-time routes.
 
-This one-time close happens only when processing continues past the early exit described in [severitydecrease](#severitydecrease).
+This one-time close happens only when processing continues past the early exit described in [severitydecrease](#severitydecrease). Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
 
 The current code treats any notify with an open case as a repeat and does not close that case for a one-time route. That handling belongs to the #9 implementation.
 
@@ -188,4 +188,4 @@ Keygen is `klaxoff influent http keygen --source <source>`. `--source` is repeat
 
 ## User actions
 
-User ack and user resolve remain TBD in #19. Users authenticate acks and resolves with tokens. Their architecture is not part of the current influent adapter contract.
+User ack and user resolve remain TBD in #19. Users will be able to send acks to Klaxoff. The ack transport is still TBD. Users authenticate acks and resolves with tokens. Their architecture is not part of the current influent adapter contract. An ack does not close a case.
