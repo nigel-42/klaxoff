@@ -265,6 +265,12 @@ func TestSubmitReturnsWithoutErrorOnlyAfterSave(t *testing.T) {
 	if !IsInvalid(err) {
 		t.Fatalf("invalid notice err = %v", err)
 	}
+
+	badSeverity := testNotify("n-bad", "fatal")
+	err = h.Submit(context.Background(), badSeverity)
+	if !IsInvalid(err) {
+		t.Fatalf("invalid severity err = %v", err)
+	}
 	logs, err := store.ReadInputLog()
 	if err != nil {
 		t.Fatal(err)

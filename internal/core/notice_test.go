@@ -69,6 +69,7 @@ func TestNoticeMissingRequiredFieldIsInvalid(t *testing.T) {
 		{"time", func(n *Notice) { n.Time = time.Time{} }},
 		{"topic", func(n *Notice) { n.Topic = "" }},
 		{"severity", func(n *Notice) { n.Severity = "" }},
+		{"unknown severity", func(n *Notice) { n.Severity = "fatal" }},
 	}
 	for _, tc := range cases {
 		n := validNotify
@@ -95,5 +96,32 @@ func TestNoticeMissingRequiredFieldIsInvalid(t *testing.T) {
 	unknown.Type = "klaxoff.ack"
 	if err := unknown.Validate(); !IsInvalid(err) {
 		t.Fatalf("user action type: err = %v, want invalid", err)
+	}
+}
+
+func TestFixedSeverityOrder(t *testing.T) {
+	order := []string{SeverityInfo, SeverityWarning, SeverityError, SeverityCritical}
+	for i, severity := range order {
+		if !IsValidSeverity(severity) {
+			t.Fatalf("%q should be valid", severity)
+		}
+		if SeverityRank(severity) != i {
+			t.Fatalf("rank(%q) = %d, want %d", severity, SeverityRank(severity), i)
+		}
+		n := Notice{
+			ID:       "n-1",
+			Source:   "src",
+			Type:     TypeNotify,
+			Subject:  "subj",
+			Time:     time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC),
+			Topic:    "infra.storage",
+			Severity: severity,
+		}
+		if err := n.Validate(); err != nil {
+			t.Fatalf("valid severity %q: %v", severity, err)
+		}
+	}
+	if IsValidSeverity("warn") || IsValidSeverity("CRITICAL") || IsValidSeverity("fatal") {
+		t.Fatal("severity outside the fixed set should be invalid")
 	}
 }
