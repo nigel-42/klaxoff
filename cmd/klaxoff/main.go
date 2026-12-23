@@ -104,7 +104,7 @@ type preparedAdapter struct {
 }
 
 func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool)) error {
-	handler := &core.Handler{Store: store, Logger: logger}
+	handler := &core.Handler{Store: store, Logger: logger, SendConcurrency: cfg.SendConcurrencyCap}
 	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv, handler)
 	if err != nil {
 		return err

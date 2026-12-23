@@ -131,13 +131,7 @@ func (h *Handler) recoverOutbox(ctx context.Context) error {
 	if err != nil {
 		return Temporary(err)
 	}
-	now := h.now()
-	for _, entry := range entries {
-		if err := h.sendOutboxEntry(ctx, entry, now, true); err != nil {
-			return err
-		}
-	}
-	return nil
+	return h.sendOutboxConcurrently(ctx, entries, h.now())
 }
 
 // ProcessDueOutboxEntries reattempts outbox rows whose next attempt is due.
@@ -149,19 +143,18 @@ func (h *Handler) ProcessDueOutboxEntries(ctx context.Context, now time.Time) er
 	if err != nil {
 		return Temporary(err)
 	}
+	var live []storage.OutboxEntry
 	for _, entry := range due {
-		live, err := h.Store.GetOutboxEntry(entry.ID)
+		got, err := h.Store.GetOutboxEntry(entry.ID)
 		if err != nil {
 			return Temporary(err)
 		}
-		if live == nil {
+		if got == nil {
 			continue
 		}
-		if err := h.sendOutboxEntry(ctx, *live, now, true); err != nil {
-			return err
-		}
+		live = append(live, *got)
 	}
-	return nil
+	return h.sendOutboxConcurrently(ctx, live, now)
 }
 
 func (h *Handler) scheduleRetryOrGiveUp(ctx context.Context, entry storage.OutboxEntry, now time.Time, adapter effluent.Adapter) error {

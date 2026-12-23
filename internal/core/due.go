@@ -18,12 +18,13 @@ func (h *Handler) ProcessDueScheduledMessages(ctx context.Context, now time.Time
 	if err != nil {
 		return Temporary(err)
 	}
+	var live []storage.ScheduledMessage
 	for _, msg := range due {
-		live, err := h.Store.ScheduledMessageLive(msg.ID)
+		stillLive, err := h.Store.ScheduledMessageLive(msg.ID)
 		if err != nil {
 			return Temporary(err)
 		}
-		if !live {
+		if !stillLive {
 			continue
 		}
 		dead, err := h.targetIsDead(msg.Adapter, msg.Target)
@@ -36,11 +37,9 @@ func (h *Handler) ProcessDueScheduledMessages(ctx context.Context, now time.Time
 			}
 			continue
 		}
-		if err := h.dispatchLiveScheduledMessage(ctx, msg, now); err != nil {
-			return err
-		}
+		live = append(live, msg)
 	}
-	return nil
+	return h.sendScheduledConcurrently(ctx, live, now)
 }
 
 func (h *Handler) dispatchLiveScheduledMessage(ctx context.Context, msg storage.ScheduledMessage, now time.Time) error {
@@ -61,6 +60,9 @@ func (h *Handler) RunDueMessageLoop(ctx context.Context) {
 		h.log().Error("outbox recovery failed", "err", err)
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return
+		}
 		now := h.now()
 		if err := h.AdvanceEscalations(ctx, now); err != nil {
 			h.log().Error("escalation advance failed", "err", err)

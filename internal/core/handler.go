@@ -24,7 +24,8 @@ type Handler struct {
 	Store    storage.Storage
 	Now      func() time.Time
 	Logger   *slog.Logger
-	Adapters map[string]effluent.Adapter
+	Adapters         map[string]effluent.Adapter
+	SendConcurrency  int
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}
