@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestOpenCreatesAndMigratesNewDatabase(t *testing.T) {
+func TestOpenCreatesCurrentSchemaOnNewDatabase(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "klaxoff.db")
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("database already exists before open: %v", err)
@@ -32,6 +32,9 @@ func TestOpenCreatesAndMigratesNewDatabase(t *testing.T) {
 	}
 	if version != CurrentSchemaVersion {
 		t.Fatalf("schema version = %d, want %d", version, CurrentSchemaVersion)
+	}
+	if version != 1 {
+		t.Fatalf("schema version = %d, want 1", version)
 	}
 	if err := store.ValidateSchema(); err != nil {
 		t.Fatalf("ValidateSchema: %v", err)
@@ -96,7 +99,7 @@ func TestOpenFailsWhenSchemaValidationFails(t *testing.T) {
 	}
 }
 
-func TestOpenFailsWhenMigrationFails(t *testing.T) {
+func TestOpenFailsWhenSchemaApplicationFails(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "klaxoff.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -114,245 +117,57 @@ func TestOpenFailsWhenMigrationFails(t *testing.T) {
 
 	_, err = Open(path)
 	if err == nil {
-		t.Fatal("expected migration to fail on a read-only database")
+		t.Fatal("expected schema application to fail on a read-only database")
 	}
-	if !strings.Contains(err.Error(), "schema migration failed") && !strings.Contains(err.Error(), "open database") {
-		t.Fatalf("error = %q, want a clear open or migration failure", err)
-	}
-}
-
-func TestOpenFailsOnNewerSchemaVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "klaxoff.db")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RecordSchemaVersion(CurrentSchemaVersion + 1); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = Open(path)
-	if err == nil {
-		t.Fatal("expected newer schema version to fail")
-	}
-	if !strings.Contains(err.Error(), "newer than this build") {
-		t.Fatalf("error = %q, want newer schema version", err)
+	if !strings.Contains(err.Error(), "schema application failed") && !strings.Contains(err.Error(), "open database") {
+		t.Fatalf("error = %q, want a clear open or schema application failure", err)
 	}
 }
 
-func TestOlderDatabaseMigratesOnTemporaryCopy(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "klaxoff.db")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.OpenCase(Case{Source: "src", Subject: "keep-me", Severity: "info"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
+func TestOpenFailsWhenExistingDatabaseIsNotCurrentV1Schema(t *testing.T) {
+	for _, version := range []int{0, 2, 5, 6} {
+		t.Run(fmt.Sprintf("version_%d", version), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "klaxoff.db")
+			store, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.OpenCase(Case{Source: "src", Subject: "keep-me", Severity: "info"}); err != nil {
+				t.Fatal(err)
+			}
+			if version == 0 {
+				if _, err := store.db.Exec(`DROP TABLE schema_version`); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := store.RecordSchemaVersion(version); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	nextSchema := append([]tableSchema{}, currentSchema...)
-	nextSchema = append(nextSchema, tableSchema{name: "future_notes", columns: []string{"id", "note"}})
-	nextETL := func(db *sql.DB, sourceVersion int) error {
-		if sourceVersion != CurrentSchemaVersion {
-			return fmt.Errorf("unexpected source version %d", sourceVersion)
-		}
-		_, err := db.Exec(`CREATE TABLE future_notes (id INTEGER PRIMARY KEY, note TEXT NOT NULL)`)
-		return err
-	}
-
-	store, err = OpenWithSchema(path, CurrentSchemaVersion+1, nextSchema, nextETL)
-	if err != nil {
-		t.Fatalf("migrate to theoretical schema: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	version, err := store.SchemaVersion()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version != CurrentSchemaVersion+1 {
-		t.Fatalf("schema version = %d, want %d", version, CurrentSchemaVersion+1)
-	}
-	found, err := store.FindOpenCase("src", "keep-me")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if found == nil {
-		t.Fatal("migration lost existing case data")
-	}
-	var name string
-	if err := store.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'future_notes'`).Scan(&name); err != nil {
-		t.Fatalf("theoretical table missing: %v", err)
-	}
-	if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
-		t.Fatal("temporary migration database was left behind")
-	}
-}
-
-func TestFailedMigrationLeavesOriginalUnchanged(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "klaxoff.db")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	failingETL := func(db *sql.DB, sourceVersion int) error {
-		return fmt.Errorf("forced migration failure")
-	}
-	_, err = OpenWithSchema(path, CurrentSchemaVersion+1, currentSchema, failingETL)
-	if err == nil {
-		t.Fatal("expected migration to fail")
-	}
-	if !strings.Contains(err.Error(), "schema migration failed") {
-		t.Fatalf("error = %q, want schema migration failed", err)
-	}
-	if !strings.Contains(err.Error(), path+".migrate") {
-		t.Fatalf("error = %q, want temporary database path", err)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(before) != string(after) {
-		t.Fatal("failed migration changed the original database file")
-	}
-	if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
-		t.Fatal("temporary migration database was left behind after failure")
-	}
-}
-
-func TestFailedMigrationValidationLeavesOriginalUnchanged(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "klaxoff.db")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	nextSchema := append([]tableSchema{}, currentSchema...)
-	nextSchema = append(nextSchema, tableSchema{name: "future_notes", columns: []string{"id", "note"}})
-	incompleteETL := func(db *sql.DB, sourceVersion int) error {
-		return nil
-	}
-	_, err = OpenWithSchema(path, CurrentSchemaVersion+1, nextSchema, incompleteETL)
-	if err == nil {
-		t.Fatal("expected validation after migration to fail")
-	}
-	if !strings.Contains(err.Error(), "schema migration failed") {
-		t.Fatalf("error = %q, want schema migration failed", err)
-	}
-	if !strings.Contains(err.Error(), path+".migrate") {
-		t.Fatalf("error = %q, want temporary database path", err)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(before) != string(after) {
-		t.Fatal("failed validation changed the original database file")
-	}
-	if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
-		t.Fatal("temporary migration database was left behind after failure")
-	}
-
-	reopened, err := Open(path)
-	if err != nil {
-		t.Fatalf("original database no longer opens at the current schema: %v", err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
-	version, err := reopened.SchemaVersion()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version != CurrentSchemaVersion {
-		t.Fatalf("original version = %d, want %d", version, CurrentSchemaVersion)
-	}
-}
-
-func TestFailedReplaceLeavesOriginalIntact(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "klaxoff.db")
-	store, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.OpenCase(Case{Source: "src", Subject: "keep-me", Severity: "info"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	origRename := renameDatabaseFile
-	renameDatabaseFile = func(oldpath, newpath string) error {
-		return fmt.Errorf("forced rename failure")
-	}
-	t.Cleanup(func() { renameDatabaseFile = origRename })
-
-	nextSchema := append([]tableSchema{}, currentSchema...)
-	nextSchema = append(nextSchema, tableSchema{name: "future_notes", columns: []string{"id", "note"}})
-	nextETL := func(db *sql.DB, sourceVersion int) error {
-		_, err := db.Exec(`CREATE TABLE future_notes (id INTEGER PRIMARY KEY, note TEXT NOT NULL)`)
-		return err
-	}
-	_, err = OpenWithSchema(path, CurrentSchemaVersion+1, nextSchema, nextETL)
-	if err == nil {
-		t.Fatal("expected replace to fail")
-	}
-	if !strings.Contains(err.Error(), path+".migrate") {
-		t.Fatalf("error = %q, want temporary database path", err)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(before) != string(after) {
-		t.Fatal("failed replace changed the original database file")
-	}
-
-	reopened, err := Open(path)
-	if err != nil {
-		t.Fatalf("original database is not usable after failed replace: %v", err)
-	}
-	t.Cleanup(func() { _ = reopened.Close() })
-	found, err := reopened.FindOpenCase("src", "keep-me")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if found == nil {
-		t.Fatal("original case data missing after failed replace")
-	}
-	version, err := reopened.SchemaVersion()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if version != CurrentSchemaVersion {
-		t.Fatalf("original version = %d, want %d", version, CurrentSchemaVersion)
-	}
-	if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
-		t.Fatal("temporary migration database was left behind after failed replace")
+			_, err = Open(path)
+			if err == nil {
+				t.Fatal("expected a database that is not the current v1 schema to fail")
+			}
+			if !strings.Contains(err.Error(), "is not the current schema version") {
+				t.Fatalf("error = %q, want current schema version mismatch", err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(before) != string(after) {
+				t.Fatal("opening a non-v1 database changed the original file")
+			}
+			if _, err := os.Stat(path + ".migrate"); !os.IsNotExist(err) {
+				t.Fatal("temporary migration database was created")
+			}
+		})
 	}
 }
 

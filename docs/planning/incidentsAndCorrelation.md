@@ -8,7 +8,7 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 ### Scope of this step
 
-Step 5 is planning incidents and correlation: opening an incident, repeats, severity changes including the `severitydecrease` flag, source resolves, and user resolves. Matching uses source + subject.
+Step 5 is planning incidents and correlation: opening a case, repeats, severity changes including the `severitydecrease` flag, source resolves, and user resolves. Matching uses source + subject.
 
 This step records the already-agreed correlation and severity-change decisions from [docs/design.md](../design.md), plus the fixed severity order and later #9 decisions for the `severitydecrease` field name, one-time routes that close an open case, the unflagged lower-or-equal early exit, escalation schedules, mutes, acks, consolidation, and resolution notices.
 
@@ -68,7 +68,7 @@ Core adapter-failure notices use this same path. A failure is `warning` and a de
 
 ### Escalation levels and scheduling
 
-Escalation levels are 0 through 255. A schedule is the topic + severity routing definition. Each defined escalation level contains its routes (effluent targets) and the corresponding repeat timing, and the time from case open until the case moves to the next level. Many production schedules are expected to define only level 0. An effluent target is one person on one channel.
+Escalation levels are 0 through 255. A schedule is the topic + severity routing definition. Each defined escalation level contains its routes (effluent targets) and the corresponding repeat timing, and the time from case open until the case moves to the next level. Many production schedules are expected to define only level 0. An effluent target is one destination published by an effluent adapter.
 
 Klaxoff computes the current escalation level from the time elapsed since the case opened. When a schedule for an escalation level is started, it schedules a message immediately, unless a mute is in effect or a live ack blocks that target. After that it repeats at the defined intervals. This immediate start applies to opening a case, advancing to the next escalation level, and both severity upgrades and downgrades.
 
@@ -76,7 +76,7 @@ On a severity change, delete every pending scheduled message for that case and s
 
 ### Mutes
 
-Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one person on one channel.
+Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one destination published by an effluent adapter.
 
 A mute definition for an effluent target on a schedule and escalation level can contain rules. Those rules can overlap by day of week, date, or period. They are evaluated in order until a match drops the message. If no rule matches, the message is sent.
 
@@ -110,17 +110,17 @@ Precedence: if the routing rule or schedule declares that it does not want cross
 
 The routing rule itself can opt out of cross-topic consolidation, so a one-time routing rule can use that choice. A higher severity does not skip consolidation automatically. It can be configured to skip by having no schedule-level consolidation and opting out of cross-topic consolidation.
 
-Messages beyond the density are held in `held_messages`, and a digest is produced. Digests keep each held notice's original held time via `held_at`. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Effluent adapters format the digest and split it for length or API limits. Only live targets are sent and consolidated.
+Messages beyond the density are held in `held_messages`, and a digest is produced. Digests keep each held notice's original held time via `held_at`. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Core summarizes digests, including summarizing repeats, before passing them to the effluent adapter. Effluent adapters format the summarized digest. Most effluent adapters will just join the summarized messages. Effluent adapters split only for channel-specific limits. Splitting is based on channel-specific limitations, such as an SMS character limit, not on whether a message is a digest. A digest indicates the individual message breaks so an adapter can split between those messages if it chooses. Only live targets are sent and consolidated.
 
 A consolidation window is a fixed window that starts with the first message to that target under that consolidation rule. The digest is sent when the consolidation window ends. The digest counts as one message in the next consolidation window. If only one held message is left when the consolidation window ends, it is sent as a normal message rather than as a digest.
 
-Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
+Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. When a target is no longer defined or is declared dead, that target's held messages are also dropped. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
 
 One-time notices go through consolidation. One-time remains a setting on the routing rule. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message.
 
 ### Resolution notices
 
-The resolution-notice opt-in is set for each target on each level, not on the target itself. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation.
+The resolution-notice opt-in is set for each target on each level, not on the target itself. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation. The title of the notice carries over to the resolution notice. Resolution notices carry `title` and drop `body`. The case stores `title` and `body` so every scheduled message for that case can be built from the case.
 
 When a case closes, resolution notices use the opt-in flags on the case's current escalation level. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes still send resolution notices when that target opted in.
 

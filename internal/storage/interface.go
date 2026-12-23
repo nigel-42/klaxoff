@@ -9,7 +9,6 @@ type Storage interface {
 	SchemaVersion() (int, error)
 	RecordSchemaVersion(version int) error
 	ValidateSchema() error
-	AttemptMigration() error
 
 	FindOpenCase(source, subject string) (*Case, error)
 	OpenCase(c Case) (*Case, error)

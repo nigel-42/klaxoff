@@ -22,7 +22,7 @@ Each adapter lives in its own file under `internal/influent/` or `internal/efflu
 
 Adapters still run only when listed in `influent_plugins` or `effluent_plugins`.
 
-Launch fails when an enabled influent plugin is unknown or unavailable. That restores the hard launch failure from #47, switching back from `registry.Available` to `registry.Enable`.
+Launch fails when an enabled influent plugin is unknown or unavailable. That restores the hard launch failure from #47, switching back from `registry.Available` to `registry.Enable`. Remove the unused `influent.Registry.Available()` helper. Launch fails when an enabled effluent plugin is unknown, matching influent.
 
 ### Core supervision and healthchecks
 
@@ -48,7 +48,7 @@ A successful healthcheck resets the consecutive-failure count and resets backoff
 
 `Supervisor.Restart` clears the failure counter and backoff, clears the dead state, and starts the adapter again, including a dead one. Restarting an adapter that is currently running stops it and starts it again. There is no UI or HTTP admin endpoint for this yet.
 
-Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffCore`, the subject is `influent/<adapterName>`, and the topic is `klaxoffCore.influent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. The helpers take a direction so effluent can later use `klaxoffCore.effluent.<adapterName>`. Failure to write an internal notice is logged and supervision continues. If an internal `klaxoffCore` topic has no matching route, just write to slog.
+Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffCore`, the subject is `influent/<adapterName>` or `effluent/<adapterName>`, and the topic is `klaxoffCore.influent.<adapterName>` or `klaxoffCore.effluent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. Effluent adapters are supervised like influent adapters. Effluent adapter failures go to `klaxoffCore.effluent.<adapterName>`. Failure to write an internal notice is logged and supervision continues. If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
 ### Opaque adapter config
 
@@ -63,9 +63,13 @@ YAML `influent_config` and `influent_setup` values are nested maps. Core convert
 
 For any enabled plugin `<name>`, core automatically derives the scoped prefix `KLAXOFF_INFLUENT_<UPPER_NAME>_` or `KLAXOFF_EFFLUENT_<UPPER_NAME>_` and passes a scoped lookup function to the adapter. Core does not name adapter-specific environment variables.
 
+Effluent config reuses this influent pattern. `effluent_config.<name>` is static launch-only config. `effluent_setup.<name>` seeds `effluent_adapter_config` only when that adapter has no stored row. See [docs/planning/slogEffluent.md](slogEffluent.md).
+
 ### Runtime adapter config storage
 
 Mutable runtime adapter config stays as versioned JSON blobs in SQLite, owned and validated by each adapter. Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin.
+
+Influent adapters use `ValidateConfig` to validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
 
 The tables `influent_channels` and `effluent_channels` are renamed to `influent_adapter_config` and `effluent_adapter_config`. The new names are clearer, and the rename is easy before v1.
 
@@ -78,7 +82,7 @@ Endpoints:
 - `POST /v1/notices` accepts a strict `core.Notice` JSON body.
 - `GET /healthz` is unauthenticated and returns `{"status":"ok"}`.
 
-The notice JSON is strict. Required fields are `id`, `source`, `type`, `subject`, and `time`. A `klaxoff.notify` also requires `topic` and `severity`. Optional fields are `severitydecrease`, `title`, `body`, and `extra`. `title`, `body`, and `extra` may be sent at the top level or under `data`. `received_at` is set by Klaxoff and is not sent by the source. The only severity-decrease field name is `severitydecrease`. The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`.
+The notice JSON is strict. Required fields are `id`, `source`, `type`, `subject`, and `time`. A `klaxoff.notify` also requires `topic` and `severity`. Optional fields are `severitydecrease`, `title`, and `body`. `title` and `body` may be sent at the top level or under `data`. The HTTP influent adapter removes support for extra, both at the top level and inside data, so extra is rejected like any other unknown field. `received_at` is set by Klaxoff and is not sent by the source. The only severity-decrease field name is `severitydecrease`. The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 The request body size limit is 1 MiB.
 

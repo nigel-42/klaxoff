@@ -1,10 +1,34 @@
 package storage
 
-import "database/sql"
+import (
+	"database/sql"
+	"fmt"
+)
 
-// schemaV4Statements is the previous outbound-index schema, used to build
-// databases that must migrate to the current version.
-func schemaV4Statements() []string {
+func applyCurrentSchema(db *sql.DB, version int) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, stmt := range currentSchemaStatements() {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range currentIndexStatements() {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	if err := recordSchemaVersion(tx, version); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func currentSchemaStatements() []string {
 	return []string{
 		`CREATE TABLE schema_version (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -37,7 +61,9 @@ func schemaV4Statements() []string {
 			payload TEXT NOT NULL,
 			resolution_notice INTEGER NOT NULL DEFAULT 0,
 			adapter TEXT NOT NULL DEFAULT '',
-			target TEXT NOT NULL DEFAULT ''
+			target TEXT NOT NULL DEFAULT '',
+			first_attempt_at TEXT,
+			attempt_count INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE routing_rules (
 			topic TEXT NOT NULL,
@@ -134,17 +160,69 @@ func schemaV4Statements() []string {
 			result TEXT NOT NULL,
 			receipt TEXT
 		)`,
-		`CREATE INDEX scheduled_messages_due_at ON scheduled_messages (due_at)`,
-		`CREATE INDEX cases_next_escalation_at ON cases (next_escalation_at)`,
-		`INSERT INTO schema_version (id, version) VALUES (1, 4)`,
 	}
 }
 
-func applySchemaV4(db *sql.DB) error {
-	for _, stmt := range schemaV4Statements() {
-		if _, err := db.Exec(stmt); err != nil {
-			return err
+func currentIndexStatements() []string {
+	return []string{
+		`CREATE INDEX IF NOT EXISTS scheduled_messages_due_at ON scheduled_messages (due_at)`,
+		`CREATE INDEX IF NOT EXISTS cases_next_escalation_at ON cases (next_escalation_at)`,
+	}
+}
+
+func (s *Store) prepareLaunch() error {
+	fresh, err := databaseIsFresh(s.db)
+	if err != nil {
+		return fmt.Errorf("schema validation failed: %w", err)
+	}
+	if fresh {
+		if err := applyCurrentSchema(s.db, CurrentSchemaVersion); err != nil {
+			return fmt.Errorf("schema application failed: %w", err)
 		}
+		if err := s.ValidateSchema(); err != nil {
+			return fmt.Errorf("schema validation failed: %w", err)
+		}
+		return nil
+	}
+
+	version, err := s.SchemaVersion()
+	if err != nil {
+		return fmt.Errorf("schema validation failed: %w", err)
+	}
+	if version != CurrentSchemaVersion {
+		return fmt.Errorf("database schema version %d is not the current schema version %d", version, CurrentSchemaVersion)
+	}
+	if err := s.ValidateSchema(); err != nil {
+		return fmt.Errorf("schema validation failed: %w", err)
 	}
 	return nil
+}
+
+func databaseIsFresh(db *sql.DB) (bool, error) {
+	version, err := readSchemaVersion(db)
+	if err != nil {
+		return false, err
+	}
+	tables, err := userTables(db)
+	if err != nil {
+		return false, err
+	}
+	return version == 0 && len(tables) == 0, nil
+}
+
+func openSQLite(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
 }
