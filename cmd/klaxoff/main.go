@@ -31,6 +31,10 @@ func main() {
 }
 
 func run(args []string, lookupEnv func(string) (string, bool), environ []string, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "keygen" {
+		return runKeygen(args[1:], os.Stdout, stderr)
+	}
+
 	cfg, _, err := config.LoadEnviron(args, lookupEnv, environ)
 	if err != nil {
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
