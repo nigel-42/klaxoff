@@ -129,7 +129,7 @@ func TestConfigChangeAddsTargetAndRemovesOldPending(t *testing.T) {
 	}
 }
 
-func TestRemovedSeverityClosesOpenCasesWithOldResolutionFlags(t *testing.T) {
+func TestRemovedSeverityClosesOpenCasesWithoutResolutionNotices(t *testing.T) {
 	h, store := newTestHandler(t)
 	repeat := 60
 	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
@@ -172,6 +172,46 @@ func TestRemovedSeverityClosesOpenCasesWithOldResolutionFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, msg := range due {
+		if msg.ResolutionNotice {
+			t.Fatalf("closing after removed config sent a resolution notice: %#v", due)
+		}
+	}
+}
+
+func TestNormalResolveStillSendsResolutionNotice(t *testing.T) {
+	h, store := newTestHandler(t)
+	repeat := 60
+	addTopicRoutes(t, store, "infra.storage", storage.RoutingRule{
+		Severity: "critical",
+		Levels: []storage.EscalationLevel{{
+			Level: 0,
+			Targets: []storage.LevelTarget{{
+				Adapter:          "slog",
+				Target:           "ops",
+				RepeatSeconds:    &repeat,
+				ResolutionNotice: true,
+			}},
+		}},
+	})
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	resolve := Notice{
+		ID:      "r-1",
+		Source:  notice.Source,
+		Type:    TypeResolve,
+		Subject: notice.Subject,
+		Time:    notice.Time.Add(time.Minute),
+	}
+	if err := h.Submit(context.Background(), resolve); err != nil {
+		t.Fatal(err)
+	}
+	due, err := store.ListDueScheduledMessages(resolve.Time.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var sawResolution bool
 	for _, msg := range due {
 		if msg.ResolutionNotice {
@@ -179,6 +219,6 @@ func TestRemovedSeverityClosesOpenCasesWithOldResolutionFlags(t *testing.T) {
 		}
 	}
 	if !sawResolution {
-		t.Fatalf("closing after removed config did not use old resolution flags: %#v", due)
+		t.Fatalf("normal resolve did not send a resolution notice: %#v", due)
 	}
 }

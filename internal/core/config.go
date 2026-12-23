@@ -20,25 +20,25 @@ func (h *Handler) SaveTopicConfig(cfg storage.TopicConfig) error {
 	} else if err := h.Store.SaveTopicConfig(cfg); err != nil {
 		return Temporary(err)
 	}
-	return h.applyTopicConfig(cfg.Topic, old, h.now())
+	return h.applyTopicConfig(cfg.Topic, h.now())
 }
 
 // DeleteTopic removes a topic and closes its open cases.
 func (h *Handler) DeleteTopic(topic string) error {
-	old, err := h.Store.GetTopicConfig(topic)
+	stored, err := h.Store.TopicStored(topic)
 	if err != nil {
 		return Temporary(err)
 	}
-	if old == nil {
+	if !stored {
 		return nil
 	}
 	if err := h.Store.DeleteTopic(topic); err != nil {
 		return Temporary(err)
 	}
-	return h.applyTopicConfig(topic, old, h.now())
+	return h.applyTopicConfig(topic, h.now())
 }
 
-func (h *Handler) applyTopicConfig(topic string, old *storage.TopicConfig, now time.Time) error {
+func (h *Handler) applyTopicConfig(topic string, now time.Time) error {
 	cases, err := h.Store.ListOpenCasesForTopic(topic)
 	if err != nil {
 		return Temporary(err)
@@ -49,7 +49,7 @@ func (h *Handler) applyTopicConfig(topic string, old *storage.TopicConfig, now t
 			return err
 		}
 		if rule == nil || rule.OneTime {
-			if err := h.closeCaseForRemovedConfig(open, old, now); err != nil {
+			if err := h.closeCaseForRemovedConfig(open); err != nil {
 				return err
 			}
 			continue
@@ -61,79 +61,11 @@ func (h *Handler) applyTopicConfig(topic string, old *storage.TopicConfig, now t
 	return nil
 }
 
-func (h *Handler) closeCaseForRemovedConfig(open storage.Case, old *storage.TopicConfig, now time.Time) error {
-	notices, held, err := h.resolutionFromConfig(open, old, now)
-	if err != nil {
-		return err
-	}
+func (h *Handler) closeCaseForRemovedConfig(open storage.Case) error {
 	if err := h.Store.RemoveCase(open.ID); err != nil {
 		return Temporary(err)
 	}
-	for _, msg := range notices {
-		if _, err := h.Store.AddScheduledMessage(msg); err != nil {
-			return Temporary(err)
-		}
-	}
-	for _, msg := range held {
-		if _, err := h.Store.AddHeldMessage(msg); err != nil {
-			return Temporary(err)
-		}
-	}
 	return nil
-}
-
-func (h *Handler) resolutionFromConfig(open storage.Case, old *storage.TopicConfig, now time.Time) ([]storage.ScheduledMessage, []storage.HeldMessage, error) {
-	if old == nil {
-		return nil, nil, nil
-	}
-	var rule *storage.RoutingRule
-	for i := range old.Routes {
-		if old.Routes[i].Severity == open.Severity {
-			rule = &old.Routes[i]
-			break
-		}
-	}
-	if rule == nil {
-		return nil, nil, nil
-	}
-	level := levelByNumber(*rule, open.EscalationLevel)
-	var notices []storage.ScheduledMessage
-	var held []storage.HeldMessage
-	for _, target := range level.Targets {
-		if !target.ResolutionNotice {
-			continue
-		}
-		muted, err := h.targetMuted(target, now)
-		if err != nil {
-			return nil, nil, err
-		}
-		if muted {
-			continue
-		}
-		msg := storage.ScheduledMessage{
-			DueAt:            now,
-			ResolutionNotice: true,
-			Adapter:          target.Adapter,
-			Target:           target.Target,
-			Payload:          `{"resolutionnotice":true}`,
-		}
-		published, err := h.Store.GetTarget(target.Adapter, target.Target)
-		if err != nil {
-			return nil, nil, Temporary(err)
-		}
-		kept, hold, err := h.applyConsolidation(msg, consolidationRule(level, target, published), now)
-		if err != nil {
-			return nil, nil, err
-		}
-		if hold != nil {
-			hold.ResolutionNotice = true
-			hold.CaseID = nil
-			held = append(held, *hold)
-			continue
-		}
-		notices = append(notices, kept)
-	}
-	return notices, held, nil
 }
 
 func (h *Handler) rebuildCaseForConfig(open storage.Case, rule storage.RoutingRule, now time.Time) error {

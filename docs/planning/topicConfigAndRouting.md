@@ -133,7 +133,7 @@ The case's start time stays. Core recomputes the current escalation level from t
 
 The cases table does not store the topic today, so the topic should be stored on the case so core can find those open cases.
 
-If a topic or severity config no longer exists, close its open cases. Removing a topic from a config removes its cases. Closing resolution notices use the flags from the config that was just removed.
+If a topic or severity config no longer exists, close its open cases. Removing a topic from a config removes its cases. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes still send resolution notices.
 
 ### Table layout
 
@@ -174,7 +174,7 @@ Each step is one commit and one sub-issue. Mutes and escalation are in scope. Ac
 - 12.3 Escalation (#66): advance levels by elapsed time since the case opened, schedule each target's repeats, and recover open cases after a restart. A blank level duration means no further escalation. On a severity change, delete pending scheduled messages for that case and start the new schedule. Leave outbox entries alone. The case start time stays.
 - 12.4 Mutes (#67): evaluate the range mute rules for each target on each level before a message is scheduled. Rules are evaluated in order until a match drops the message. Mutes use the stored server time zone. A mute blocks a resolution notice. When a mute ends, wait for the next scheduled repeat.
 - 12.5 Consolidation (#68): hold over-limit messages in `held_messages` and produce the digest when the window ends, following the agreed consolidation precedence.
-- 12.6 Config changes (#69): push a saved topic config to that topic's open cases through core. Keep the case start time. Recompute the current level and rebuild pending scheduled messages. If the level stays the same, do not notify again right away. If the level changes or a target is newly added, notify immediately. Removed targets lose pending messages. Outbox stays. If the topic or severity config no longer exists, close its open cases, using the resolution-notice flags from the removed config.
+- 12.6 Config changes (#69): push a saved topic config to that topic's open cases through core. Keep the case start time. Recompute the current level and rebuild pending scheduled messages. If the level stays the same, do not notify again right away. If the level changes or a target is newly added, notify immediately. Removed targets lose pending messages. Outbox stays. If the topic or severity config no longer exists, close its open cases and do not send resolution notices. Normal case closes still send resolution notices.
 
 ## Open questions
 
