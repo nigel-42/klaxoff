@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -24,6 +25,12 @@ const (
 	DefaultSetupMessageLogMaxSize = 32 << 20
 	DefaultDatabasePath           = "./klaxoff.db"
 	DefaultLogLevel               = "error"
+
+	DefaultSupervisionHealthPollInterval     = time.Second
+	DefaultSupervisionHealthFailureThreshold = 3
+	DefaultSupervisionRestartBackoffInitial  = 200 * time.Millisecond
+	DefaultSupervisionRestartBackoffMax      = 5 * time.Second
+	DefaultSupervisionDeadAfterFailures      = 10
 )
 
 // Config holds the core Klaxoff settings. The config file path is not a field
@@ -40,6 +47,12 @@ type Config struct {
 	SetupMessageLogMaxSize int64    `yaml:"setup_message_log_max_size"`
 	DatabasePath           string   `yaml:"database_path"`
 	LogLevel               string   `yaml:"log_level"`
+
+	SupervisionHealthPollInterval     time.Duration `yaml:"supervision_health_poll_interval"`
+	SupervisionHealthFailureThreshold int           `yaml:"supervision_health_failure_threshold"`
+	SupervisionRestartBackoffInitial  time.Duration `yaml:"supervision_restart_backoff_initial"`
+	SupervisionRestartBackoffMax      time.Duration `yaml:"supervision_restart_backoff_max"`
+	SupervisionDeadAfterFailures      int           `yaml:"supervision_dead_after_failures"`
 
 	// InfluentConfig holds opaque launch-only adapter config keyed by plugin
 	// name. Core does not parse adapter schemas.
@@ -68,6 +81,17 @@ type parsedFlags struct {
 	logLevelSet               bool
 	influentConfig            namedJSONFlags
 	influentSetup             namedJSONFlags
+
+	supervisionHealthPollInterval        string
+	supervisionHealthPollIntervalSet     bool
+	supervisionHealthFailureThreshold    string
+	supervisionHealthFailureThresholdSet bool
+	supervisionRestartBackoffInitial     string
+	supervisionRestartBackoffInitialSet  bool
+	supervisionRestartBackoffMax         string
+	supervisionRestartBackoffMaxSet      bool
+	supervisionDeadAfterFailures         string
+	supervisionDeadAfterFailuresSet      bool
 }
 
 // Defaults returns the built-in core settings. Plugin lists have no default.
@@ -78,6 +102,12 @@ func Defaults() Config {
 		SetupMessageLogMaxSize: DefaultSetupMessageLogMaxSize,
 		DatabasePath:           DefaultDatabasePath,
 		LogLevel:               DefaultLogLevel,
+
+		SupervisionHealthPollInterval:     DefaultSupervisionHealthPollInterval,
+		SupervisionHealthFailureThreshold: DefaultSupervisionHealthFailureThreshold,
+		SupervisionRestartBackoffInitial:  DefaultSupervisionRestartBackoffInitial,
+		SupervisionRestartBackoffMax:      DefaultSupervisionRestartBackoffMax,
+		SupervisionDeadAfterFailures:      DefaultSupervisionDeadAfterFailures,
 	}
 }
 
@@ -97,6 +127,11 @@ func parseFlags(args []string) (parsedFlags, error) {
 	var influentSetup namedJSONFlags
 	fs.Var(&influentConfig, "influent-config", "opaque influent launch config as <name>=<json|@file>")
 	fs.Var(&influentSetup, "influent-setup", "opaque influent setup as <name>=<json|@file>")
+	supervisionHealthPollInterval := fs.String("supervision-health-poll-interval", "", "adapter health poll interval")
+	supervisionHealthFailureThreshold := fs.String("supervision-health-failure-threshold", "", "consecutive healthcheck failures before restart")
+	supervisionRestartBackoffInitial := fs.String("supervision-restart-backoff-initial", "", "initial adapter restart backoff")
+	supervisionRestartBackoffMax := fs.String("supervision-restart-backoff-max", "", "maximum adapter restart backoff")
+	supervisionDeadAfterFailures := fs.String("supervision-dead-after-failures", "", "consecutive adapter failures before declaring the adapter dead")
 
 	if err := fs.Parse(args); err != nil {
 		return parsedFlags{}, err
@@ -113,6 +148,12 @@ func parseFlags(args []string) (parsedFlags, error) {
 		logLevel:               *logLevel,
 		influentConfig:         influentConfig,
 		influentSetup:          influentSetup,
+
+		supervisionHealthPollInterval:     *supervisionHealthPollInterval,
+		supervisionHealthFailureThreshold: *supervisionHealthFailureThreshold,
+		supervisionRestartBackoffInitial:  *supervisionRestartBackoffInitial,
+		supervisionRestartBackoffMax:      *supervisionRestartBackoffMax,
+		supervisionDeadAfterFailures:      *supervisionDeadAfterFailures,
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -132,6 +173,16 @@ func parseFlags(args []string) (parsedFlags, error) {
 			parsed.databasePathSet = true
 		case "log-level":
 			parsed.logLevelSet = true
+		case "supervision-health-poll-interval":
+			parsed.supervisionHealthPollIntervalSet = true
+		case "supervision-health-failure-threshold":
+			parsed.supervisionHealthFailureThresholdSet = true
+		case "supervision-restart-backoff-initial":
+			parsed.supervisionRestartBackoffInitialSet = true
+		case "supervision-restart-backoff-max":
+			parsed.supervisionRestartBackoffMaxSet = true
+		case "supervision-dead-after-failures":
+			parsed.supervisionDeadAfterFailuresSet = true
 		}
 	})
 	return parsed, nil
@@ -211,6 +262,9 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 	if value, ok := lookupEnv("KLAXOFF_LOG_LEVEL"); ok {
 		cfg.LogLevel = value
 	}
+	if err := applySupervisionEnv(cfg, lookupEnv); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -243,6 +297,9 @@ func applyFlags(cfg *Config, parsed parsedFlags) error {
 	}
 	if parsed.logLevelSet {
 		cfg.LogLevel = parsed.logLevel
+	}
+	if err := applySupervisionFlags(cfg, parsed); err != nil {
+		return err
 	}
 	return nil
 }
@@ -329,10 +386,132 @@ func (c Config) Validate() error {
 	if len(c.EffluentPlugins) == 0 {
 		missing = append(missing, "effluent_plugins")
 	}
-	if len(missing) == 0 {
-		return nil
+	if len(missing) > 0 {
+		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
 	}
-	return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
+	return c.validateSupervision()
+}
+
+// WithSupervisionDefaults fills unset supervision values with the built-in
+// defaults. Launch validation still rejects explicit zero or negative values.
+func (c Config) WithSupervisionDefaults() Config {
+	if c.SupervisionHealthPollInterval == 0 {
+		c.SupervisionHealthPollInterval = DefaultSupervisionHealthPollInterval
+	}
+	if c.SupervisionHealthFailureThreshold == 0 {
+		c.SupervisionHealthFailureThreshold = DefaultSupervisionHealthFailureThreshold
+	}
+	if c.SupervisionRestartBackoffInitial == 0 {
+		c.SupervisionRestartBackoffInitial = DefaultSupervisionRestartBackoffInitial
+	}
+	if c.SupervisionRestartBackoffMax == 0 {
+		c.SupervisionRestartBackoffMax = DefaultSupervisionRestartBackoffMax
+	}
+	if c.SupervisionDeadAfterFailures == 0 {
+		c.SupervisionDeadAfterFailures = DefaultSupervisionDeadAfterFailures
+	}
+	return c
+}
+
+func (c Config) validateSupervision() error {
+	if c.SupervisionHealthPollInterval <= 0 {
+		return fmt.Errorf("invalid supervision_health_poll_interval %s", c.SupervisionHealthPollInterval)
+	}
+	if c.SupervisionHealthFailureThreshold <= 0 {
+		return fmt.Errorf("invalid supervision_health_failure_threshold %d", c.SupervisionHealthFailureThreshold)
+	}
+	if c.SupervisionRestartBackoffInitial <= 0 {
+		return fmt.Errorf("invalid supervision_restart_backoff_initial %s", c.SupervisionRestartBackoffInitial)
+	}
+	if c.SupervisionRestartBackoffMax <= 0 {
+		return fmt.Errorf("invalid supervision_restart_backoff_max %s", c.SupervisionRestartBackoffMax)
+	}
+	if c.SupervisionDeadAfterFailures <= 0 {
+		return fmt.Errorf("invalid supervision_dead_after_failures %d", c.SupervisionDeadAfterFailures)
+	}
+	return nil
+}
+
+func applySupervisionEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
+	if value, ok := lookupEnv("KLAXOFF_SUPERVISION_HEALTH_POLL_INTERVAL"); ok {
+		d, err := parseDuration(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SUPERVISION_HEALTH_POLL_INTERVAL %q", value)
+		}
+		cfg.SupervisionHealthPollInterval = d
+	}
+	if value, ok := lookupEnv("KLAXOFF_SUPERVISION_HEALTH_FAILURE_THRESHOLD"); ok {
+		n, err := parseInt(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SUPERVISION_HEALTH_FAILURE_THRESHOLD %q", value)
+		}
+		cfg.SupervisionHealthFailureThreshold = n
+	}
+	if value, ok := lookupEnv("KLAXOFF_SUPERVISION_RESTART_BACKOFF_INITIAL"); ok {
+		d, err := parseDuration(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SUPERVISION_RESTART_BACKOFF_INITIAL %q", value)
+		}
+		cfg.SupervisionRestartBackoffInitial = d
+	}
+	if value, ok := lookupEnv("KLAXOFF_SUPERVISION_RESTART_BACKOFF_MAX"); ok {
+		d, err := parseDuration(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SUPERVISION_RESTART_BACKOFF_MAX %q", value)
+		}
+		cfg.SupervisionRestartBackoffMax = d
+	}
+	if value, ok := lookupEnv("KLAXOFF_SUPERVISION_DEAD_AFTER_FAILURES"); ok {
+		n, err := parseInt(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SUPERVISION_DEAD_AFTER_FAILURES %q", value)
+		}
+		cfg.SupervisionDeadAfterFailures = n
+	}
+	return nil
+}
+
+func applySupervisionFlags(cfg *Config, parsed parsedFlags) error {
+	if parsed.supervisionHealthPollIntervalSet {
+		d, err := parseDuration(parsed.supervisionHealthPollInterval)
+		if err != nil {
+			return fmt.Errorf("invalid --supervision-health-poll-interval %q", parsed.supervisionHealthPollInterval)
+		}
+		cfg.SupervisionHealthPollInterval = d
+	}
+	if parsed.supervisionHealthFailureThresholdSet {
+		n, err := parseInt(parsed.supervisionHealthFailureThreshold)
+		if err != nil {
+			return fmt.Errorf("invalid --supervision-health-failure-threshold %q", parsed.supervisionHealthFailureThreshold)
+		}
+		cfg.SupervisionHealthFailureThreshold = n
+	}
+	if parsed.supervisionRestartBackoffInitialSet {
+		d, err := parseDuration(parsed.supervisionRestartBackoffInitial)
+		if err != nil {
+			return fmt.Errorf("invalid --supervision-restart-backoff-initial %q", parsed.supervisionRestartBackoffInitial)
+		}
+		cfg.SupervisionRestartBackoffInitial = d
+	}
+	if parsed.supervisionRestartBackoffMaxSet {
+		d, err := parseDuration(parsed.supervisionRestartBackoffMax)
+		if err != nil {
+			return fmt.Errorf("invalid --supervision-restart-backoff-max %q", parsed.supervisionRestartBackoffMax)
+		}
+		cfg.SupervisionRestartBackoffMax = d
+	}
+	if parsed.supervisionDeadAfterFailuresSet {
+		n, err := parseInt(parsed.supervisionDeadAfterFailures)
+		if err != nil {
+			return fmt.Errorf("invalid --supervision-dead-after-failures %q", parsed.supervisionDeadAfterFailures)
+		}
+		cfg.SupervisionDeadAfterFailures = n
+	}
+	return nil
+}
+
+func parseDuration(value string) (time.Duration, error) {
+	return time.ParseDuration(strings.TrimSpace(value))
 }
 
 // SlogLevel maps the resolved log_level to a slog level. The default is error.

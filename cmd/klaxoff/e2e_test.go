@@ -110,9 +110,6 @@ func TestPrepareErrorFailsLaunch(t *testing.T) {
 }
 
 func TestAdapterPanicRestarts(t *testing.T) {
-	restore := setFastSupervision(t)
-	defer restore()
-
 	adapter := newTestAdapter()
 	adapter.panicOnStart = true
 	_, _, cancel, done := startServe(t, adapter)
@@ -129,9 +126,6 @@ func TestAdapterPanicRestarts(t *testing.T) {
 }
 
 func TestAdapterErrorRestarts(t *testing.T) {
-	restore := setFastSupervision(t)
-	defer restore()
-
 	adapter := newTestAdapter()
 	adapter.startErr = errors.New("runtime failed")
 	_, _, cancel, done := startServe(t, adapter)
@@ -148,9 +142,6 @@ func TestAdapterErrorRestarts(t *testing.T) {
 }
 
 func TestAdapterHealthcheckRestarts(t *testing.T) {
-	restore := setFastSupervision(t)
-	defer restore()
-
 	adapter := newTestAdapter()
 	_, _, cancel, done := startServe(t, adapter)
 	defer stopServe(t, cancel, done)
@@ -286,7 +277,25 @@ func TestCompiledRegistryHasNoTestAdapter(t *testing.T) {
 	}
 }
 
+func fastSupervisionConfig() config.Config {
+	cfg := config.Defaults()
+	cfg.InfluentPlugins = []string{testAdapterName}
+	cfg.SupervisionHealthPollInterval = 20 * time.Millisecond
+	cfg.SupervisionHealthFailureThreshold = 3
+	cfg.SupervisionRestartBackoffInitial = 20 * time.Millisecond
+	cfg.SupervisionRestartBackoffMax = 40 * time.Millisecond
+	cfg.SupervisionDeadAfterFailures = 10
+	return cfg
+}
+
 func startServe(t *testing.T, adapter *testAdapter) (*storage.Store, *slog.Logger, context.CancelFunc, <-chan error) {
+	t.Helper()
+	store, supervisor, cancel, done := startSupervisedServe(t, adapter, fastSupervisionConfig())
+	_ = supervisor
+	return store, slog.New(slog.NewTextHandler(io.Discard, nil)), cancel, done
+}
+
+func startSupervisedServe(t *testing.T, adapter *testAdapter, cfg config.Config) (*storage.Store, *Supervisor, context.CancelFunc, <-chan error) {
 	t.Helper()
 	store, err := storage.Open(filepath.Join(t.TempDir(), "klaxoff.db"))
 	if err != nil {
@@ -295,12 +304,19 @@ func startServe(t *testing.T, adapter *testAdapter) (*storage.Store, *slog.Logge
 	t.Cleanup(func() { _ = store.Close() })
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registerTestAdapter(adapter), noEnv)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter), noEnv)
+		<-ctx.Done()
+		stop()
+		done <- nil
 	}()
-	return store, logger, cancel, done
+	return store, supervisor, cancel, done
 }
 
 func stopServe(t *testing.T, cancel context.CancelFunc, done <-chan error) {
@@ -313,23 +329,5 @@ func stopServe(t *testing.T, cancel context.CancelFunc, done <-chan error) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("serve did not stop")
-	}
-}
-
-func setFastSupervision(t *testing.T) func() {
-	t.Helper()
-	origPoll := healthPollInterval
-	origThreshold := healthFailureThreshold
-	origBackoff := restartBackoffInitial
-	origMax := restartBackoffMax
-	healthPollInterval = 20 * time.Millisecond
-	healthFailureThreshold = 3
-	restartBackoffInitial = 20 * time.Millisecond
-	restartBackoffMax = 40 * time.Millisecond
-	return func() {
-		healthPollInterval = origPoll
-		healthFailureThreshold = origThreshold
-		restartBackoffInitial = origBackoff
-		restartBackoffMax = origMax
 	}
 }

@@ -37,7 +37,10 @@ func (a *testAdapter) Prepare(ctx context.Context, opts influent.Options) error 
 
 func (a *testAdapter) Start(ctx context.Context, sink influent.Sink) error {
 	a.startCount.Add(1)
-	if a.panicOnStart {
+	a.mu.Lock()
+	panicOnStart := a.panicOnStart
+	a.mu.Unlock()
+	if panicOnStart {
 		panic("test adapter panic")
 	}
 	if a.startErr != nil {
