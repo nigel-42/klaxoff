@@ -87,16 +87,15 @@ Core stays blind to adapter config schemas. Static launch-only adapter config is
 
 ### Schema changes
 
-- Schema changes use schema versions with a migration facility.
-- The storage package handles schema validation and migration.
-- Storage operations include validate-schema and attempt-migration.
-- A fresh database receives the current schema in one application, not by replaying earlier development steps.
-- One recorded schema version distinguishes an older or newer database from the current schema.
-- On launch, a same-version database is validated before launch and otherwise left unchanged.
-- A database newer than this build fails launch.
-- An older database is migrated on a temporary copy. The current schema owns one ETL function, updated when the schema changes. That ETL chooses the upgrade path from the database's source version. The temporary database is validated, and the original file is replaced only when validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
-- The migration runner receives the target version, the expected schema, and the ETL function as inputs. Production launch passes the current schema version, the current expected schema, and the current ETL function.
-- The current schema version is 5. Version 4 indexed `scheduled_messages` on `due_at` and `cases` on `next_escalation_at`, and stored whether a target is dead. Version 5 stores outbox retry timing in `first_attempt_at` and `attempt_count`.
+- The current schema version is 1.
+- Until Klaxoff 1.0, schema changes stay at version 1. Do not bump the schema version when making changes.
+- ETL and migration logic come only after Klaxoff 1.0.
+- The storage package handles schema validation.
+- Storage operations include validate-schema.
+- A fresh database receives the current schema in one application, recorded as version 1, not by replaying earlier development steps.
+- One recorded schema version identifies the current schema.
+- On launch, a database recorded as version 1 is validated against the current schema and otherwise left unchanged.
+- If a database already exists and is not the current v1 schema, launch fails. Storage does not migrate that database, and the original file is left untouched.
 
 ### Tables in scope
 
@@ -349,17 +348,16 @@ An empty database is one that has just been created and has no previously stored
 
 Existing methods were reviewed as good.
 
-Used by migrations on launch.
+Used on launch to identify the current schema.
 
 - read the schema version
-- record the schema version after a migration
+- record the schema version
 
-The storage package handles schema validation and migration. These operations are included:
+The storage package handles schema validation. These operations are included:
 
 - validate the schema
-- attempt a migration
 
-A same-version database is validated before launch. An older database is migrated on a temporary copy through the current schema ETL, then validated, and the original file is replaced only after that validation passes.
+A database recorded as version 1 is validated before launch. An existing database that is not the current v1 schema fails launch and is not migrated.
 
 ## Open questions
 

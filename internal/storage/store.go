@@ -10,25 +10,19 @@ import (
 )
 
 // Store is the SQLite-backed persistence handle. Schema work lives here so
-// later table methods can share one connection and one migration path.
+// later table methods can share one connection.
 type Store struct {
-	db             *sql.DB
-	path           string
-	createdNew     bool
-	targetVersion  int
-	expectedSchema []tableSchema
-	etl            etlFunc
+	db         *sql.DB
+	path       string
+	createdNew bool
 }
 
-// Open creates or opens the SQLite database at path, then applies the current
-// schema, validates a same-version database, or migrates an older database.
+// Open creates or opens the SQLite database at path. A fresh database
+// receives the current schema recorded as version 1. An existing database
+// that is the current v1 schema is validated and left unchanged. An existing
+// database that is not the current v1 schema fails launch and is not
+// migrated.
 func Open(path string) (*Store, error) {
-	return OpenWithSchema(path, CurrentSchemaVersion, currentSchema, currentETL)
-}
-
-// OpenWithSchema opens path using the supplied target version, expected
-// schema, and ETL function. Production launch uses Open.
-func OpenWithSchema(path string, targetVersion int, expected []tableSchema, etl etlFunc) (*Store, error) {
 	if path == "" {
 		return nil, fmt.Errorf("open database: path is empty")
 	}
@@ -47,12 +41,9 @@ func OpenWithSchema(path string, targetVersion int, expected []tableSchema, etl 
 	}
 
 	s := &Store{
-		db:             db,
-		path:           path,
-		createdNew:     createdNew,
-		targetVersion:  targetVersion,
-		expectedSchema: expected,
-		etl:            etl,
+		db:         db,
+		path:       path,
+		createdNew: createdNew,
 	}
 	if err := s.prepareLaunch(); err != nil {
 		_ = s.Close()
