@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/nigel-42/klaxoff/internal/adaptercli"
 	"github.com/nigel-42/klaxoff/internal/config"
@@ -65,6 +66,11 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 		logger.Error("storage setup failed", "err", err)
 		return 1
 	}
+	if err := store.SeedTopicsIfMissing(topicSeedsFromConfig(cfg)); err != nil {
+		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
+		logger.Error("topic seed failed", "err", err)
+		return 1
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -104,6 +110,8 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 		return err
 	}
 	_ = supervisor
+	handler := &core.Handler{Store: store, Logger: logger}
+	go handler.RunEscalationLoop(ctx, time.Second)
 	<-ctx.Done()
 	stop()
 	return nil

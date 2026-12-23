@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 // etlFunc upgrades a database from sourceVersion to the target schema.
@@ -13,7 +14,17 @@ import (
 type etlFunc func(db *sql.DB, sourceVersion int) error
 
 func currentETL(db *sql.DB, sourceVersion int) error {
-	return fmt.Errorf("no ETL path from schema version %d to current version %d", sourceVersion, CurrentSchemaVersion)
+	switch sourceVersion {
+	case 1:
+		if err := migrateV1ToV2(db); err != nil {
+			return err
+		}
+		return migrateV2ToV3(db)
+	case 2:
+		return migrateV2ToV3(db)
+	default:
+		return fmt.Errorf("no ETL path from schema version %d to current version %d", sourceVersion, CurrentSchemaVersion)
+	}
 }
 
 func applyCurrentSchema(db *sql.DB, version int) error {
@@ -23,7 +34,44 @@ func applyCurrentSchema(db *sql.DB, version int) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	stmts := []string{
+	for _, stmt := range currentSchemaStatements() {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	if err := recordSchemaVersion(tx, version); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func v2ReplacementStatements() []string {
+	want := map[string]struct{}{
+		"cases":              {},
+		"scheduled_messages": {},
+		"outbox":             {},
+		"routing_rules":      {},
+		"escalation_levels":  {},
+		"level_targets":      {},
+		"mute_rules":         {},
+		"targets":            {},
+		"case_acks":          {},
+		"held_messages":      {},
+	}
+	var out []string
+	for _, stmt := range currentSchemaStatements() {
+		for name := range want {
+			if strings.Contains(stmt, "CREATE TABLE "+name+" ") {
+				out = append(out, stmt)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func currentSchemaStatements() []string {
+	return []string{
 		`CREATE TABLE schema_version (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			version INTEGER NOT NULL
@@ -32,6 +80,7 @@ func applyCurrentSchema(db *sql.DB, version int) error {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			source TEXT NOT NULL,
 			subject TEXT NOT NULL,
+			topic TEXT NOT NULL DEFAULT '',
 			severity TEXT NOT NULL,
 			escalation_level INTEGER NOT NULL,
 			next_escalation_at TEXT,
@@ -43,34 +92,84 @@ func applyCurrentSchema(db *sql.DB, version int) error {
 			case_id INTEGER REFERENCES cases(id),
 			due_at TEXT NOT NULL,
 			payload TEXT NOT NULL,
-			resolution_notice INTEGER NOT NULL DEFAULT 0
+			resolution_notice INTEGER NOT NULL DEFAULT 0,
+			adapter TEXT NOT NULL DEFAULT '',
+			target TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE TABLE outbox (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			case_id INTEGER REFERENCES cases(id),
 			next_attempt_at TEXT NOT NULL,
 			payload TEXT NOT NULL,
-			resolution_notice INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE topic_configuration (
-			topic TEXT PRIMARY KEY,
-			configuration TEXT NOT NULL,
-			escalations TEXT NOT NULL,
-			ack_limits TEXT NOT NULL
-		)`,
-		`CREATE TABLE mute_schedules (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			topic TEXT NOT NULL,
-			target TEXT NOT NULL,
-			schedule TEXT NOT NULL
+			resolution_notice INTEGER NOT NULL DEFAULT 0,
+			adapter TEXT NOT NULL DEFAULT '',
+			target TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE TABLE routing_rules (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			rule TEXT NOT NULL
+			topic TEXT NOT NULL,
+			severity TEXT NOT NULL,
+			one_time INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (topic, severity)
+		)`,
+		`CREATE TABLE escalation_levels (
+			topic TEXT NOT NULL,
+			severity TEXT NOT NULL,
+			level INTEGER NOT NULL CHECK (level >= 0 AND level <= 255),
+			duration_seconds INTEGER,
+			skip_cross_topic INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (topic, severity, level)
+		)`,
+		`CREATE TABLE level_targets (
+			topic TEXT NOT NULL,
+			severity TEXT NOT NULL,
+			level INTEGER NOT NULL,
+			adapter TEXT NOT NULL,
+			target TEXT NOT NULL,
+			repeat_seconds INTEGER,
+			ack_timeout_seconds INTEGER NOT NULL DEFAULT 0,
+			resolution_notice INTEGER NOT NULL DEFAULT 0,
+			consolidation_quantity INTEGER,
+			consolidation_period_seconds INTEGER,
+			PRIMARY KEY (topic, severity, level, adapter, target)
+		)`,
+		`CREATE TABLE mute_rules (
+			topic TEXT NOT NULL,
+			severity TEXT NOT NULL,
+			level INTEGER NOT NULL,
+			adapter TEXT NOT NULL,
+			target TEXT NOT NULL,
+			position INTEGER NOT NULL,
+			days TEXT,
+			start_time TEXT,
+			end_time TEXT,
+			date TEXT,
+			from_at TEXT,
+			until_at TEXT,
+			PRIMARY KEY (topic, severity, level, adapter, target, position)
 		)`,
 		`CREATE TABLE targets (
+			adapter TEXT NOT NULL,
+			name TEXT NOT NULL,
+			consolidation_quantity INTEGER,
+			consolidation_period_seconds INTEGER,
+			PRIMARY KEY (adapter, name)
+		)`,
+		`CREATE TABLE case_acks (
+			case_id INTEGER NOT NULL REFERENCES cases(id),
+			adapter TEXT NOT NULL,
+			target TEXT NOT NULL,
+			acked_at TEXT NOT NULL,
+			PRIMARY KEY (case_id, adapter, target)
+		)`,
+		`CREATE TABLE held_messages (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			definition TEXT NOT NULL
+			case_id INTEGER REFERENCES cases(id),
+			adapter TEXT NOT NULL,
+			target TEXT NOT NULL,
+			payload TEXT NOT NULL,
+			window_ends_at TEXT NOT NULL,
+			held_at TEXT NOT NULL,
+			resolution_notice INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE influent_adapter_config (
 			name TEXT PRIMARY KEY,
@@ -101,15 +200,6 @@ func applyCurrentSchema(db *sql.DB, version int) error {
 			receipt TEXT
 		)`,
 	}
-	for _, stmt := range stmts {
-		if _, err := tx.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	if err := recordSchemaVersion(tx, version); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (s *Store) prepareLaunch() error {

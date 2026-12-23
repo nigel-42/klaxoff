@@ -1,0 +1,69 @@
+package main
+
+import (
+	"sort"
+
+	"github.com/nigel-42/klaxoff/internal/config"
+	"github.com/nigel-42/klaxoff/internal/storage"
+)
+
+func topicSeedsFromConfig(cfg config.Config) []storage.TopicConfig {
+	if len(cfg.SetupTopics) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(cfg.SetupTopics))
+	for topic := range cfg.SetupTopics {
+		names = append(names, topic)
+	}
+	sort.Strings(names)
+
+	out := make([]storage.TopicConfig, 0, len(names))
+	for _, topic := range names {
+		seed := cfg.SetupTopics[topic]
+		cfgTopic := storage.TopicConfig{Topic: topic}
+		for _, route := range seed.Routes {
+			rule := storage.RoutingRule{
+				Topic:    topic,
+				Severity: route.Severity,
+				OneTime:  route.OneTime,
+			}
+			for _, level := range route.Levels {
+				item := storage.EscalationLevel{
+					Level:           level.Level,
+					DurationSeconds: level.DurationSeconds,
+					SkipCrossTopic:  level.SkipCrossTopic,
+				}
+				for _, target := range level.Targets {
+					lt := storage.LevelTarget{
+						Adapter:                    target.Adapter,
+						Target:                     target.Target,
+						RepeatSeconds:              target.RepeatSeconds,
+						AckTimeoutSeconds:          target.AckTimeoutSeconds,
+						ResolutionNotice:           target.ResolutionNotice,
+						ConsolidationQuantity:      target.ConsolidationQuantity,
+						ConsolidationPeriodSeconds: target.ConsolidationPeriodSeconds,
+					}
+					for i, mute := range target.Mutes {
+						lt.Mutes = append(lt.Mutes, storage.MuteRule{
+							Position:  i,
+							Days:      mute.Days,
+							StartTime: mute.StartTime,
+							EndTime:   mute.EndTime,
+							Date:      mute.Date,
+							FromAt:    mute.FromAt,
+							UntilAt:   mute.UntilAt,
+						})
+					}
+					item.Targets = append(item.Targets, lt)
+				}
+				rule.Levels = append(rule.Levels, item)
+			}
+			if len(rule.Levels) == 0 {
+				rule.Levels = []storage.EscalationLevel{{Level: 0}}
+			}
+			cfgTopic.Routes = append(cfgTopic.Routes, rule)
+		}
+		out = append(out, cfgTopic)
+	}
+	return out
+}
