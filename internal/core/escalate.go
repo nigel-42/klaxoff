@@ -28,7 +28,7 @@ func (h *Handler) AdvanceEscalations(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
-	return nil
+	return h.FlushHeldMessages(ctx, now)
 }
 
 func (h *Handler) advanceCase(open storage.Case, now time.Time) error {
@@ -59,12 +59,17 @@ func (h *Handler) advanceCase(open storage.Case, now time.Time) error {
 			return Temporary(err)
 		}
 		payload := payloadForCase(open, pending)
-		scheduled, _, err := h.scheduleLevel(*rule, place.Level, &open.ID, now, payload, false)
-		if err != nil {
+		write := storage.IncomingNoticeWrite{}
+		if _, err := h.scheduleLevel(&write, *rule, place.Level, &open.ID, now, payload, false); err != nil {
 			return err
 		}
-		for _, msg := range scheduled {
+		for _, msg := range write.Scheduled {
 			if _, err := h.Store.AddScheduledMessage(msg); err != nil {
+				return Temporary(err)
+			}
+		}
+		for _, held := range write.Held {
+			if _, err := h.Store.AddHeldMessage(held); err != nil {
 				return Temporary(err)
 			}
 		}
@@ -105,13 +110,29 @@ func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.Routing
 		if muted {
 			continue
 		}
-		if _, err := h.Store.AddScheduledMessage(storage.ScheduledMessage{
+		published, err := h.Store.GetTarget(target.Adapter, target.Target)
+		if err != nil {
+			return Temporary(err)
+		}
+		level := levelByNumber(rule, open.EscalationLevel)
+		msg := storage.ScheduledMessage{
 			CaseID:  &open.ID,
 			DueAt:   due,
 			Payload: string(payload),
 			Adapter: target.Adapter,
 			Target:  target.Target,
-		}); err != nil {
+		}
+		kept, held, err := h.applyConsolidation(msg, consolidationRule(level, target, published), due)
+		if err != nil {
+			return err
+		}
+		if held != nil {
+			if _, err := h.Store.AddHeldMessage(*held); err != nil {
+				return Temporary(err)
+			}
+			continue
+		}
+		if _, err := h.Store.AddScheduledMessage(kept); err != nil {
 			return Temporary(err)
 		}
 	}

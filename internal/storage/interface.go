@@ -22,6 +22,7 @@ type Storage interface {
 	AddScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
 	ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, error)
 	ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, error)
+	ListScheduledMessagesForTarget(adapter, target string) ([]ScheduledMessage, error)
 	ScheduledMessageLive(id int64) (bool, error)
 	RemoveScheduledMessagesForCase(caseID int64) error
 	RecordNextScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)

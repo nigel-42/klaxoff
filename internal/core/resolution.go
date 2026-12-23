@@ -19,13 +19,23 @@ type resolutionNoticePayload struct {
 
 // resolutionNotices queues a resolution notice for each opted-in target on
 // the case's current escalation level.
-func (h *Handler) resolutionNotices(open storage.Case, dueAt time.Time) ([]storage.ScheduledMessage, error) {
+func (h *Handler) resolutionNotices(write *storage.IncomingNoticeWrite, open storage.Case, dueAt time.Time) error {
+	notices, held, err := h.buildResolutionNotices(open, dueAt)
+	if err != nil {
+		return err
+	}
+	write.ResolutionNotices = append(write.ResolutionNotices, notices...)
+	write.Held = append(write.Held, held...)
+	return nil
+}
+
+func (h *Handler) buildResolutionNotices(open storage.Case, dueAt time.Time) ([]storage.ScheduledMessage, []storage.HeldMessage, error) {
 	rule, err := h.Store.GetRoutingRule(open.Topic, open.Severity)
 	if err != nil {
-		return nil, Temporary(err)
+		return nil, nil, Temporary(err)
 	}
 	if rule == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var level *storage.EscalationLevel
 	for i := range rule.Levels {
@@ -35,16 +45,17 @@ func (h *Handler) resolutionNotices(open storage.Case, dueAt time.Time) ([]stora
 		}
 	}
 	if level == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var out []storage.ScheduledMessage
+	var heldOut []storage.HeldMessage
 	for _, target := range level.Targets {
 		if !target.ResolutionNotice {
 			continue
 		}
 		muted, err := h.targetMuted(target, dueAt)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if muted {
 			continue
@@ -59,15 +70,30 @@ func (h *Handler) resolutionNotices(open storage.Case, dueAt time.Time) ([]stora
 			Target:           target.Target,
 		})
 		if err != nil {
-			return nil, Temporary(err)
+			return nil, nil, Temporary(err)
 		}
-		out = append(out, storage.ScheduledMessage{
+		msg := storage.ScheduledMessage{
 			DueAt:            dueAt,
 			Payload:          string(payload),
 			ResolutionNotice: true,
 			Adapter:          target.Adapter,
 			Target:           target.Target,
-		})
+		}
+		published, err := h.Store.GetTarget(target.Adapter, target.Target)
+		if err != nil {
+			return nil, nil, Temporary(err)
+		}
+		kept, held, err := h.applyConsolidation(msg, consolidationRule(*level, target, published), dueAt)
+		if err != nil {
+			return nil, nil, err
+		}
+		if held != nil {
+			held.ResolutionNotice = true
+			held.CaseID = nil
+			heldOut = append(heldOut, *held)
+			continue
+		}
+		out = append(out, kept)
 	}
-	return out, nil
+	return out, heldOut, nil
 }

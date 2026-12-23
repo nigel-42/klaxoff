@@ -74,6 +74,21 @@ func (s *Store) ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, 
 	return scanScheduledMessages(rows)
 }
 
+// ListScheduledMessagesForTarget returns scheduled messages for one adapter target.
+func (s *Store) ListScheduledMessagesForTarget(adapter, target string) ([]ScheduledMessage, error) {
+	rows, err := s.db.Query(`
+		SELECT id, case_id, due_at, payload, resolution_notice, adapter, target
+		FROM scheduled_messages
+		WHERE adapter = ? AND target = ?
+		ORDER BY due_at, id
+	`, adapter, target)
+	if err != nil {
+		return nil, fmt.Errorf("list scheduled messages for target: %w", err)
+	}
+	defer rows.Close()
+	return scanScheduledMessages(rows)
+}
+
 // RemoveScheduledMessagesForCase deletes scheduled messages that belong to a case.
 func (s *Store) RemoveScheduledMessagesForCase(caseID int64) error {
 	if _, err := s.db.Exec(`DELETE FROM scheduled_messages WHERE case_id = ?`, caseID); err != nil {
