@@ -82,7 +82,7 @@ Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `
 
 ## severitydecrease
 
-`severitydecrease` is a boolean the influent source sets on `klaxoff.notify`. It defaults to false. The only field name is `severitydecrease`.
+`severitydecrease` is a boolean the influent source sets on `klaxoff.notify`. It defaults to false. The only field name is `severitydecrease`. `severitydecrease` stays an input-only flag and is not delivered.
 
 An unflagged repeat can only raise a case. A lower or equal unflagged repeat is ignored for case changes. The reason is that a source may report more than one severity for the same subject, for example `info` for under 25% disk and `critical` for under 5%, and messages can arrive out of order.
 
@@ -126,6 +126,8 @@ YAML values are nested maps that core converts to JSON bytes. Environment and fl
 For any enabled plugin `<name>`, core derives the scoped prefix `KLAXOFF_INFLUENT_<UPPER_NAME>_` and passes a scoped lookup function to the adapter. Core does not name adapter-specific environment variables.
 
 Mutable runtime adapter config stays as versioned JSON blobs in `influent_adapter_config`, owned and validated by each adapter.
+
+Influent adapters validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes.
 
 ## Supervision
 

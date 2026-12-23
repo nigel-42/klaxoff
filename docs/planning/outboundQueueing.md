@@ -22,7 +22,7 @@ Optimize the escalation loop. Only look up a case's pending messages if that cas
 
 ### Outbox before the send
 
-Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A `Send` returns no error only if the entire message passed to it was sent. A send interrupted by shutdown leaves the outbox entry alone. It does not count as a send failure and does not write a failed output-log row. The next start resends it. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. Messages aimed at an adapter that is not running are dropped. Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. The exact column layout of the delivery message is still open.
+Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A `Send` returns no error only if the entire message passed to it was sent. A send interrupted by shutdown leaves the outbox entry alone. It does not count as a send failure and does not write a failed output-log row. The next start resends it. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. Messages aimed at an adapter that is not running are dropped. Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. Scheduled messages, outbox entries, and held messages store the case notice content in their own native SQLite columns, plus adapter, target, and delivery kind. Delivery kinds are notice, resolution notice, and digest.
 
 This is the same for one-time notices and for cases. This replaces the earlier decision that the outbox holds only messages whose delivery receipt has not been confirmed, and that channels without delivery receipt acknowledgement do not go to the outbox.
 
@@ -79,5 +79,3 @@ These items are still undecided, or are left for later.
 
 - Full table schemas will be handled later.
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
-- The exact column layout of the delivery message.
-- Exactly which fields a scheduled delivery message carries.

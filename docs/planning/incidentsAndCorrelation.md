@@ -110,7 +110,7 @@ Precedence: if the routing rule or schedule declares that it does not want cross
 
 The routing rule itself can opt out of cross-topic consolidation, so a one-time routing rule can use that choice. A higher severity does not skip consolidation automatically. It can be configured to skip by having no schedule-level consolidation and opting out of cross-topic consolidation.
 
-Messages beyond the density are held in `held_messages`, and a digest is produced. Digests keep each held notice's original held time via `held_at`. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Effluent adapters format the digest and split it for length or API limits. Splitting is based on channel-specific limitations, such as an SMS character limit, not on whether a message is a digest. A digest indicates the individual message breaks so an adapter can split between those messages if it chooses. Only live targets are sent and consolidated.
+Messages beyond the density are held in `held_messages`, and a digest is produced. Digests keep each held notice's original held time via `held_at`. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Core summarizes digests, including summarizing repeats, before passing them to the effluent adapter. Effluent adapters format the summarized digest. Most effluent adapters will just join the summarized messages. Effluent adapters split only for channel-specific limits. Splitting is based on channel-specific limitations, such as an SMS character limit, not on whether a message is a digest. A digest indicates the individual message breaks so an adapter can split between those messages if it chooses. Only live targets are sent and consolidated.
 
 A consolidation window is a fixed window that starts with the first message to that target under that consolidation rule. The digest is sent when the consolidation window ends. The digest counts as one message in the next consolidation window. If only one held message is left when the consolidation window ends, it is sent as a normal message rather than as a digest.
 
@@ -120,7 +120,7 @@ One-time notices go through consolidation. One-time remains a setting on the rou
 
 ### Resolution notices
 
-The resolution-notice opt-in is set for each target on each level, not on the target itself. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation. The title of the notice carries over to the resolution notice. The body can be dropped from the resolution notice. The case keeps the title so a later resolution notice can carry it. Whether the case also keeps the body is still open.
+The resolution-notice opt-in is set for each target on each level, not on the target itself. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation. The title of the notice carries over to the resolution notice. Resolution notices carry `title` and drop `body`. The case stores `title` and `body` so every scheduled message for that case can be built from the case.
 
 When a case closes, resolution notices use the opt-in flags on the case's current escalation level. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes still send resolution notices when that target opted in.
 
@@ -140,5 +140,3 @@ These items are still undecided, or are left for later.
 
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
 - Full table schemas will be handled later.
-- What content a case stores beyond its current fields.
-- Whether the case also keeps the body.

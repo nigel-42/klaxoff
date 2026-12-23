@@ -10,13 +10,13 @@ The owner uses **influent** for inputs and **effluent** for outputs. Those terms
 
 Step 8 is planning the slog effluent adapter, which writes notifications as log messages. This replaces SMTP for this step. SMTP is deferred to a future time. The slog effluent adapter is a debugging and proof-of-concept tool and a very simple effluent adapter used to settle the shape of effluent adapters. It sends through the outbound queue, records delivery results, and retries failed sends. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
-This step also records the effluent adapter lifecycle, the effluent config split, target publishing, target config save validation, message splitting, delivery receipts, give-up, unknown or disabled effluent adapters, slog retry settings, shutdown interrupts, failed delivery receipts, output-log rows for digests, slog adapter CLI, dropping extra data, native delivery-message storage, resolution-notice titles, slog file pruning, and clearing death status when a target is removed.
+This step also records the effluent adapter lifecycle, the effluent config split, target publishing, target config save validation, message splitting, delivery receipts, give-up, unknown or disabled effluent adapters, slog retry settings, shutdown interrupts, failed delivery receipts, output-log rows for digests, slog adapter CLI, dropping extra data, native delivery-message storage, case content, digest summarization, resolution-notice titles, slog file pruning, clearing death status when a target is removed, and the `klaxoffCore.targetUpdateFailure` and `klaxoffCore.sourceUpdateFailure` topics. Standing effluent adapter requirements are collected in [docs/effluent-adapter-requirements.md](../effluent-adapter-requirements.md).
 
 The matching implementation is #16. The current schema version is 1. Until Klaxoff 1.0, schema changes stay at version 1. Do not bump the schema version. See [docs/planning/storage.md](storage.md).
 
 ### Effluent adapter lifecycle
 
-Every effluent adapter implements `Prepare`, `Start`, and `Health`, like influent adapters. `Prepare` runs before the run loop so startup and config errors fail launch. `Start` and `Health` let core supervise the effluent adapter the same way influent adapters are supervised. The slog adapter's `Start` can simply wait until shutdown.
+Every effluent adapter implements `Prepare`, `Start`, and `Health`, like influent adapters. `Prepare` runs before the run loop so startup and config errors fail launch. `Prepare` receives the config and setup blobs, a scoped environment lookup, storage, target publishing, and the delivery-receipt callback. `Start` and `Health` let core supervise the effluent adapter the same way influent adapters are supervised. The slog adapter's `Start` can simply wait until shutdown.
 
 Effluent adapters self-register through `init()`, and only adapters listed in `effluent_plugins` run. Each adapter lives in its own file under `internal/effluent/`. Adding an adapter file does not require editing core.
 
@@ -56,15 +56,15 @@ Slog file targets append. Slog file targets have a prune system. Once the file g
 
 Effluent adapters have a save-target-config method. The adapter validates the proposed target config and can fill its own defaults. The slog adapter sets the default 32 KB prune limit for file targets when that limit is not declared. If validation fails or required fields are missing, the adapter returns an error to the caller, such as a UI. Core writes the target config only when that validation passes.
 
-Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config method. On failure, return an error and route that error to the internal topic `klaxoffCore.effluentAdapterTargetUpdateFailure`, with a subject matching the adapter and target name. `klaxoffCore.effluentAdapterTargetUpdateFailure` uses warning severity.
+Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config method. On failure, return an error and route that error to the internal topic `klaxoffCore.targetUpdateFailure`, with a subject matching the adapter and target name. `klaxoffCore.targetUpdateFailure` uses warning severity.
 
 A failed save writes nothing. The whole list is rejected and the stored list stays as it was.
 
 ### Message splitting
 
-Splitting is based on channel-specific limitations, such as an SMS character limit, not on whether a message is a digest. A digest indicates the individual message breaks so an adapter can split between those messages if it chooses. A `Send` returns no error only if the entire message passed to it was sent. Effluent adapters format the digest.
+Splitting is based on channel-specific limitations, such as an SMS character limit, not on whether a message is a digest. A digest indicates the individual message breaks so an adapter can split between those messages if it chooses. A `Send` returns no error only if the entire message passed to it was sent.
 
-Core still owns the density decision and holds the messages. Effluent adapters format the digest and split it for length or API limits.
+Core still owns the density decision and holds the messages. Core summarizes digests, including summarizing repeats, before passing them to the effluent adapter. Effluent adapters format the summarized digest. Most effluent adapters will just join the summarized messages. Effluent adapters split only for channel-specific limits.
 
 ### Delivery receipts
 
@@ -108,19 +108,23 @@ Drop extra data. The notice no longer has an extra field for undeclared fields. 
 
 ### Delivery message storage
 
-Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. This replaces the earlier open question of whether the Delivery handed to an effluent adapter is JSON or a typed Go structure. The exact column layout of the delivery message is still open. Exactly which fields a scheduled delivery message carries is still open.
+Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. This replaces the earlier open question of whether the Delivery handed to an effluent adapter is JSON or a typed Go structure.
+
+The `cases` table stores notice content alongside its identity and escalation state: notice `id`, sender `time`, `received_at`, `title`, and `body`. Every scheduled message for that case, including repeats, escalations, and resolution notices, can be built from the case.
+
+Scheduled messages, outbox entries, and held messages store that content in their own native SQLite columns, plus adapter, target, and delivery kind. Delivery kinds are notice, resolution notice, and digest. `severitydecrease` stays an input-only flag and is not delivered.
 
 ### Resolution notices
 
-The title of the notice carries over to the resolution notice. The body can be dropped from the resolution notice. The case row does not store a title today, so the title needs to be kept with the case so a later resolution notice can carry it. The case keeps the title. Whether the case also keeps the body is still open. What content a case stores beyond its current fields is still open.
+The title of the notice carries over to the resolution notice. Resolution notices carry `title` and drop `body`. The case stores `title` and `body` so every scheduled message for that case can be built from the case.
+
+### Source config saves
+
+Influent adapters validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes. This matches `klaxoffCore.targetUpdateFailure` on the effluent side.
 
 ## Open questions
 
 These items are still undecided, or are left for later.
 
-- The exact column layout of the delivery message.
-- Exactly which fields a scheduled delivery message carries.
-- What content a case stores beyond its current fields.
-- Whether the case also keeps the body.
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
 - Full table schemas will be handled later.
