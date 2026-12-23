@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/influent"
@@ -14,9 +15,14 @@ const testAdapterName = "test"
 // testAdapter is a test-only input adapter. It is not compiled into the
 // production binary.
 type testAdapter struct {
-	mu      sync.Mutex
-	sink    influent.Sink
-	started chan struct{}
+	mu           sync.Mutex
+	sink         influent.Sink
+	started      chan struct{}
+	startCount   atomic.Int32
+	healthErr    error
+	startErr     error
+	panicOnStart bool
+	prepareErr   error
 }
 
 func newTestAdapter() *testAdapter {
@@ -25,7 +31,21 @@ func newTestAdapter() *testAdapter {
 
 func (a *testAdapter) Name() string { return testAdapterName }
 
+func (a *testAdapter) Prepare(ctx context.Context, opts influent.Options) error {
+	return a.prepareErr
+}
+
 func (a *testAdapter) Start(ctx context.Context, sink influent.Sink) error {
+	a.startCount.Add(1)
+	if a.panicOnStart {
+		panic("test adapter panic")
+	}
+	if a.startErr != nil {
+		err := a.startErr
+		a.startErr = nil
+		return err
+	}
+
 	a.mu.Lock()
 	a.sink = sink
 	started := a.started
@@ -43,6 +63,18 @@ func (a *testAdapter) Start(ctx context.Context, sink influent.Sink) error {
 	a.sink = nil
 	a.mu.Unlock()
 	return nil
+}
+
+func (a *testAdapter) Health(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.healthErr
+}
+
+func (a *testAdapter) setHealthErr(err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.healthErr = err
 }
 
 func (a *testAdapter) Submit(ctx context.Context, notice core.Notice) error {
@@ -66,3 +98,5 @@ func registerTestAdapter(adapter *testAdapter) *influent.Registry {
 	registry.Register(testAdapterName, func() influent.Adapter { return adapter })
 	return registry
 }
+
+func noEnv(string) (string, bool) { return "", false }

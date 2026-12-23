@@ -14,8 +14,16 @@ type stubAdapter struct {
 
 func (s stubAdapter) Name() string { return s.name }
 
+func (s stubAdapter) Prepare(ctx context.Context, opts Options) error {
+	return nil
+}
+
 func (s stubAdapter) Start(ctx context.Context, sink Sink) error {
 	<-ctx.Done()
+	return nil
+}
+
+func (s stubAdapter) Health(ctx context.Context) error {
 	return nil
 }
 
@@ -51,6 +59,17 @@ func TestEnableRegistersOnlyEnabledAdapters(t *testing.T) {
 	available := reg.Available([]string{"beta", "missing"})
 	if len(available) != 1 || available[0].Name() != "beta" {
 		t.Fatalf("available = %#v, want only beta", available)
+	}
+}
+
+func TestRegisterCompiledAddsFactory(t *testing.T) {
+	RegisterCompiled("compiled-test", func() Adapter { return stubAdapter{name: "compiled-test"} })
+	enabled, err := CompiledRegistry().Enable([]string{"compiled-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(enabled) != 1 || enabled[0].Name() != "compiled-test" {
+		t.Fatalf("enabled = %#v", enabled)
 	}
 }
 

@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -17,35 +18,31 @@ import (
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
-func TestProcessLaunchesWithNoCompiledInfluentAdapter(t *testing.T) {
+func TestProcessUnknownEnabledPluginFailsLaunch(t *testing.T) {
 	bin := buildKlaxoff(t)
-	proc := startKlaxoff(t, bin, []string{
-		"--influent-plugins", "http",
-		"--effluent-plugins", "slog",
-		"--log-level", "info",
-	}, withoutKlaxoffEnv(os.Environ()))
-	proc.waitForOutput(t, "influent plugin not available")
-	proc.assertStillRunning(t)
-	proc.stopWithSignal(t, syscall.SIGTERM)
-	out := proc.output.String()
-	if strings.Contains(out, "starting influent adapter") {
-		t.Fatalf("production build started an influent adapter: %q", out)
+	cmd := exec.Command(bin, "--influent-plugins", "http", "--effluent-plugins", "slog")
+	cmd.Dir = t.TempDir()
+	cmd.Env = withoutKlaxoffEnv(os.Environ())
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected unknown influent plugin to fail launch, output=%q", out)
+	}
+	if !strings.Contains(string(out), `unknown influent plugin "http"`) {
+		t.Fatalf("output = %q, want unknown influent plugin", out)
 	}
 }
 
 func TestProcessDoesNotEnableTestAdapter(t *testing.T) {
 	bin := buildKlaxoff(t)
-	proc := startKlaxoff(t, bin, []string{
-		"--influent-plugins", "test",
-		"--effluent-plugins", "slog",
-		"--log-level", "info",
-	}, withoutKlaxoffEnv(os.Environ()))
-	proc.waitForOutput(t, "influent plugin not available")
-	proc.assertStillRunning(t)
-	proc.stopWithSignal(t, syscall.SIGTERM)
-	out := proc.output.String()
-	if strings.Contains(out, "starting influent adapter") {
-		t.Fatalf("production build enabled the test adapter: %q", out)
+	cmd := exec.Command(bin, "--influent-plugins", "test", "--effluent-plugins", "slog")
+	cmd.Dir = t.TempDir()
+	cmd.Env = withoutKlaxoffEnv(os.Environ())
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected test adapter to fail launch, output=%q", out)
+	}
+	if !strings.Contains(string(out), `unknown influent plugin "test"`) {
+		t.Fatalf("output = %q, want unknown influent plugin", out)
 	}
 }
 
@@ -61,7 +58,7 @@ func TestEnabledAdaptersStartAndStop(t *testing.T) {
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
-		done <- serve(ctx, config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter))
+		done <- serve(ctx, config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter), noEnv)
 	}()
 
 	select {
@@ -80,6 +77,99 @@ func TestEnabledAdaptersStartAndStop(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("enabled adapter did not stop")
 	}
+}
+
+func TestUnknownEnabledPluginFailsServe(t *testing.T) {
+	store, err := storage.Open(filepath.Join(t.TempDir(), "klaxoff.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	err = serve(context.Background(), config.Config{InfluentPlugins: []string{"missing"}}, store, logger, influent.NewRegistry(), noEnv)
+	if err == nil || !strings.Contains(err.Error(), `unknown influent plugin "missing"`) {
+		t.Fatalf("serve err = %v, want unknown influent plugin", err)
+	}
+}
+
+func TestPrepareErrorFailsLaunch(t *testing.T) {
+	adapter := newTestAdapter()
+	adapter.prepareErr = errors.New("bind failed")
+	store, err := storage.Open(filepath.Join(t.TempDir(), "klaxoff.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	err = serve(context.Background(), config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter), noEnv)
+	if err == nil || !strings.Contains(err.Error(), "bind failed") {
+		t.Fatalf("serve err = %v, want prepare failure", err)
+	}
+}
+
+func TestAdapterPanicRestarts(t *testing.T) {
+	restore := setFastSupervision(t)
+	defer restore()
+
+	adapter := newTestAdapter()
+	adapter.panicOnStart = true
+	_, _, cancel, done := startServe(t, adapter)
+	defer stopServe(t, cancel, done)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if adapter.startCount.Load() >= 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("adapter start count = %d, want restart after panic", adapter.startCount.Load())
+}
+
+func TestAdapterErrorRestarts(t *testing.T) {
+	restore := setFastSupervision(t)
+	defer restore()
+
+	adapter := newTestAdapter()
+	adapter.startErr = errors.New("runtime failed")
+	_, _, cancel, done := startServe(t, adapter)
+	defer stopServe(t, cancel, done)
+
+	select {
+	case <-adapter.Started():
+	case <-time.After(2 * time.Second):
+		t.Fatal("adapter did not restart after runtime error")
+	}
+	if adapter.startCount.Load() < 2 {
+		t.Fatalf("adapter start count = %d, want restart after error", adapter.startCount.Load())
+	}
+}
+
+func TestAdapterHealthcheckRestarts(t *testing.T) {
+	restore := setFastSupervision(t)
+	defer restore()
+
+	adapter := newTestAdapter()
+	_, _, cancel, done := startServe(t, adapter)
+	defer stopServe(t, cancel, done)
+
+	select {
+	case <-adapter.Started():
+	case <-time.After(2 * time.Second):
+		t.Fatal("adapter did not start")
+	}
+
+	adapter.setHealthErr(errors.New("unhealthy"))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if adapter.startCount.Load() >= 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("adapter start count = %d, want restart after healthcheck failures", adapter.startCount.Load())
 }
 
 func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
@@ -104,7 +194,7 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
-		done <- serve(ctx, config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter))
+		done <- serve(ctx, config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter), noEnv)
 	}()
 	defer func() {
 		cancel()
@@ -138,7 +228,7 @@ func TestEndToEndSubmitThroughTestAdapter(t *testing.T) {
 	if opened == nil || opened.Severity != "critical" {
 		t.Fatalf("saved case = %#v", opened)
 	}
-	due, err := store.ListDueScheduledMessages(when.Add(time.Hour))
+	due, err := store.ListDueScheduledMessages(time.Now().UTC().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,5 +283,53 @@ func TestCompiledRegistryHasNoTestAdapter(t *testing.T) {
 	enabled, err := influent.CompiledRegistry().Enable([]string{testAdapterName})
 	if err == nil {
 		t.Fatalf("production registry enabled test adapter: %#v", enabled)
+	}
+}
+
+func startServe(t *testing.T, adapter *testAdapter) (*storage.Store, *slog.Logger, context.CancelFunc, <-chan error) {
+	t.Helper()
+	store, err := storage.Open(filepath.Join(t.TempDir(), "klaxoff.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	go func() {
+		done <- serve(ctx, config.Config{InfluentPlugins: []string{testAdapterName}}, store, logger, registerTestAdapter(adapter), noEnv)
+	}()
+	return store, logger, cancel, done
+}
+
+func stopServe(t *testing.T, cancel context.CancelFunc, done <-chan error) {
+	t.Helper()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("serve did not stop")
+	}
+}
+
+func setFastSupervision(t *testing.T) func() {
+	t.Helper()
+	origPoll := healthPollInterval
+	origThreshold := healthFailureThreshold
+	origBackoff := restartBackoffInitial
+	origMax := restartBackoffMax
+	healthPollInterval = 20 * time.Millisecond
+	healthFailureThreshold = 3
+	restartBackoffInitial = 20 * time.Millisecond
+	restartBackoffMax = 40 * time.Millisecond
+	return func() {
+		healthPollInterval = origPoll
+		healthFailureThreshold = origThreshold
+		restartBackoffInitial = origBackoff
+		restartBackoffMax = origMax
 	}
 }
