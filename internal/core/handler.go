@@ -26,6 +26,7 @@ type Handler struct {
 	Logger   *slog.Logger
 	Adapters         map[string]effluent.Adapter
 	SendConcurrency  int
+	adapterMu        sync.RWMutex
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}

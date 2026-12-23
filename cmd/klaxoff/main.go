@@ -13,6 +13,7 @@ import (
 	"github.com/nigel-42/klaxoff/internal/adaptercli"
 	"github.com/nigel-42/klaxoff/internal/config"
 	"github.com/nigel-42/klaxoff/internal/core"
+	"github.com/nigel-42/klaxoff/internal/effluent"
 	"github.com/nigel-42/klaxoff/internal/influent"
 	"github.com/nigel-42/klaxoff/internal/storage"
 	"github.com/nigel-42/klaxoff/internal/supervise"
@@ -104,6 +105,13 @@ type preparedAdapter struct {
 	adapter influent.Adapter
 }
 
+type preparedEffluent struct {
+	name    string
+	factory func() effluent.Adapter
+	opts    effluent.Options
+	adapter effluent.Adapter
+}
+
 func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool)) error {
 	handler := &core.Handler{Store: store, Logger: logger, SendConcurrency: cfg.SendConcurrencyCap}
 	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv, handler)
@@ -123,28 +131,43 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 }
 
 func startSupervisor(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool), sink influent.Sink) (*Supervisor, func(), error) {
-	handler := sink
-	if handler == nil {
-		handler = &core.Handler{Store: store, Logger: logger}
+	handlerSink := sink
+	if handlerSink == nil {
+		handlerSink = &core.Handler{Store: store, Logger: logger}
 	}
+	handler, _ := handlerSink.(*core.Handler)
 
-	prepared, err := prepareAdapters(ctx, cfg, store, registry, lookupEnv, handler)
+	prepared, err := prepareAdapters(ctx, cfg, store, registry, lookupEnv, handlerSink)
+	if err != nil {
+		return nil, nil, err
+	}
+	preparedOut, err := prepareEffluentAdapters(ctx, cfg, store, effluent.CompiledRegistry(), lookupEnv, handler)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	supervisor := newSupervisor(cfg, handler, logger)
+	supervisor := newSupervisor(cfg, handlerSink, logger)
 	runCtx, cancel := context.WithCancel(ctx)
 
 	var wg sync.WaitGroup
 	for _, item := range prepared {
 		logger.Info("starting influent adapter", "name", item.name)
-		supervised := supervisor.Add(influentItem(item, handler))
+		supervised := supervisor.Add(influentItem(item, handlerSink))
 		wg.Add(1)
 		go func(supervised *supervise.Handle, name string) {
 			defer wg.Done()
 			supervisor.Run(runCtx, supervised)
 			logger.Info("stopped influent adapter", "name", name)
+		}(supervised, item.name)
+	}
+	for _, item := range preparedOut {
+		logger.Info("starting effluent adapter", "name", item.name)
+		supervised := supervisor.Add(effluentItem(item, handler))
+		wg.Add(1)
+		go func(supervised *supervise.Handle, name string) {
+			defer wg.Done()
+			supervisor.Run(runCtx, supervised)
+			logger.Info("stopped effluent adapter", "name", name)
 		}(supervised, item.name)
 	}
 
@@ -198,4 +221,49 @@ type storageSourcePublisher struct {
 
 func (p storageSourcePublisher) PublishSources(ctx context.Context, sources []string) error {
 	return p.store.PublishSources(ctx, p.adapter, sources)
+}
+
+func prepareEffluentAdapters(ctx context.Context, cfg config.Config, store storage.Storage, registry *effluent.Registry, lookupEnv func(string) (string, bool), handler *core.Handler) ([]preparedEffluent, error) {
+	seen := map[string]struct{}{}
+	out := make([]preparedEffluent, 0, len(cfg.EffluentPlugins))
+	for _, name := range cfg.EffluentPlugins {
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		factory, ok := registry.Lookup(name)
+		if !ok {
+			return nil, fmt.Errorf("unknown effluent plugin %q", name)
+		}
+		opts := effluent.Options{
+			Config:    cfg.EffluentConfig[name],
+			Setup:     cfg.EffluentSetup[name],
+			LookupEnv: config.ScopedEffluentLookup(name, lookupEnv),
+			Store:     store,
+		}
+		if handler != nil {
+			opts.ReceiptSink = handler
+			opts.TargetPublisher = core.BoundTargetPublisher{Handler: handler, Adapter: name}
+		} else {
+			opts.TargetPublisher = storageTargetPublisher{store: store, adapter: name}
+		}
+		adapter := factory()
+		if err := adapter.Prepare(ctx, opts); err != nil {
+			return nil, fmt.Errorf("effluent adapter %s: %w", name, err)
+		}
+		if handler != nil {
+			handler.SetEffluentAdapter(name, adapter)
+		}
+		out = append(out, preparedEffluent{name: name, factory: factory, opts: opts, adapter: adapter})
+	}
+	return out, nil
+}
+
+type storageTargetPublisher struct {
+	store   storage.Storage
+	adapter string
+}
+
+func (p storageTargetPublisher) PublishTargets(ctx context.Context, targets []string) error {
+	return p.store.PublishTargets(ctx, p.adapter, targets)
 }

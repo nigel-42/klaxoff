@@ -252,7 +252,7 @@ func caseByID(h *Handler, id int64) (*storage.Case, error) {
 }
 
 func digestKey(msg storage.HeldMessage) string {
-	return msg.NoticeID + "\x00" + msg.Source + "\x00" + msg.Subject + "\x00" + msg.Title + "\x00" + msg.Body
+	return msg.Source + "\x00" + msg.Subject + "\x00" + msg.Title + "\x00" + msg.Body
 }
 
 func buildDigest(held []storage.HeldMessage) []storage.DigestItem {

@@ -291,10 +291,26 @@ func (h *Handler) caseByID(id int64) (*storage.Case, error) {
 }
 
 func (h *Handler) effluentAdapter(name string) effluent.Adapter {
+	h.adapterMu.RLock()
+	defer h.adapterMu.RUnlock()
 	if h.Adapters == nil {
 		return nil
 	}
 	return h.Adapters[name]
+}
+
+// SetEffluentAdapter records the live effluent adapter used for sends.
+func (h *Handler) SetEffluentAdapter(name string, adapter effluent.Adapter) {
+	h.adapterMu.Lock()
+	defer h.adapterMu.Unlock()
+	if h.Adapters == nil {
+		h.Adapters = map[string]effluent.Adapter{}
+	}
+	if adapter == nil {
+		delete(h.Adapters, name)
+		return
+	}
+	h.Adapters[name] = adapter
 }
 
 func (h *Handler) writeOutputLog(entry storage.OutboxEntry, now time.Time, result, receipt string) error {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nigel-42/klaxoff/internal/config"
 	"github.com/nigel-42/klaxoff/internal/core"
+	"github.com/nigel-42/klaxoff/internal/effluent"
 	"github.com/nigel-42/klaxoff/internal/influent"
 	"github.com/nigel-42/klaxoff/internal/supervise"
 )
@@ -28,6 +29,28 @@ func influentItem(item preparedAdapter, sink influent.Sink) supervise.Item {
 		},
 		Prepare: func(ctx context.Context, adapter supervise.Adapter) error {
 			return adapter.(influent.Adapter).Prepare(ctx, opts)
+		},
+		Adapter: item.adapter,
+	}
+}
+
+func effluentItem(item preparedEffluent, handler *core.Handler) supervise.Item {
+	opts := item.opts
+	return supervise.Item{
+		Name:      item.name,
+		Direction: core.DirectionEffluent,
+		Factory: func() supervise.Adapter {
+			return item.factory()
+		},
+		Prepare: func(ctx context.Context, adapter supervise.Adapter) error {
+			live := adapter.(effluent.Adapter)
+			if err := live.Prepare(ctx, opts); err != nil {
+				return err
+			}
+			if handler != nil {
+				handler.SetEffluentAdapter(item.name, live)
+			}
+			return nil
 		},
 		Adapter: item.adapter,
 	}
