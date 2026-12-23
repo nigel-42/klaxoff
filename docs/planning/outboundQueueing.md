@@ -22,13 +22,13 @@ Optimize the escalation loop. Only look up a case's pending messages if that cas
 
 ### Outbox before the send
 
-Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A `Send` returns no error only if the entire message passed to it was sent. A send interrupted by shutdown leaves that outbox entry in place and does not count as a send failure, so the next start resends it. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. Messages aimed at an adapter that is not running are dropped.
+Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A `Send` returns no error only if the entire message passed to it was sent. A send interrupted by shutdown leaves the outbox entry alone. It does not count as a send failure and does not write a failed output-log row. The next start resends it. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. Messages aimed at an adapter that is not running are dropped. Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. The exact column layout of the delivery message is still open.
 
 This is the same for one-time notices and for cases. This replaces the earlier decision that the outbox holds only messages whose delivery receipt has not been confirmed, and that channels without delivery receipt acknowledgement do not go to the outbox.
 
 ### Delivery receipts
 
-The receipt callback is passed into `Prepare`. The adapter reports a delivery receipt back to core, and core then clears the outbox entry. Core ignores a receipt from an adapter that does not support delivery receipts. A late receipt after core has given up is ignored. A receipt-capable effluent adapter can report a failed delivery, and core then retries that send. A send interrupted by shutdown leaves that outbox entry in place and does not count as a send failure, so the next start resends it. On restart, unconfirmed outbox entries are resent. See [docs/planning/slogEffluent.md](slogEffluent.md).
+The receipt callback is passed into `Prepare`. The adapter reports a delivery receipt back to core, and core then clears the outbox entry. Core ignores a receipt from an adapter that does not support delivery receipts. A late receipt after core has given up is ignored. A receipt-capable effluent adapter can report a failed delivery, and core then retries that send. A failed delivery receipt counts the same as a failed send toward the consecutive send failures that mark a target dead. A send interrupted by shutdown leaves the outbox entry alone. It does not count as a send failure and does not write a failed output-log row. The next start resends it. On restart, unconfirmed outbox entries are resent. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 ### Backoff and give-up
 
@@ -44,13 +44,13 @@ Check mutes before reattempting outbox entries. If a mute is in effect, the outb
 
 ### Output log
 
-Every send attempt, including failures and retries, is written to the output log. The output log records one row for each send attempt, including when the delivery is a digest that covers several cases.
+Every send attempt, including failures and retries, is written to the output log. The output log records one row for each send attempt, including when the delivery is a digest that covers several cases. A digest's output-log row leaves `case_id` empty. A send interrupted by shutdown does not write a failed output-log row.
 
 ### Dead targets
 
-A target that gets a declared number of consecutive send failures is marked dead, much like a dead adapter, and can be restarted like a dead adapter. The adapter declares that consecutive-failure count. Marking a target dead writes to `klaxoffCore.targetUnreachable`. A dead target stays dead across a Klaxoff restart until someone restarts that target. When a target dies, later messages for it are dropped and its scheduled messages are deleted. Only live targets are sent and consolidated. When a dead target is restarted, it waits for the next scheduled repeat.
+A target that gets a declared number of consecutive send failures is marked dead, much like a dead adapter, and can be restarted like a dead adapter. The adapter declares that consecutive-failure count. A failed delivery receipt counts the same as a failed send toward those consecutive send failures. Marking a target dead writes to `klaxoffCore.targetUnreachable`. A dead target stays dead across a Klaxoff restart until someone restarts that target. When a target dies, later messages for it are dropped and its scheduled messages are deleted. Only live targets are sent and consolidated. When a dead target is restarted, it waits for the next scheduled repeat.
 
-A dead target is restarted through core, like a dead adapter. The implementation uses `Handler.RestartTarget`. There is no restart CLI. Consecutive failure counts stay in memory. The dead flag is stored so a dead target survives a restart. A successful send resets that target's consecutive-failure count. When a target dies, its outbox and held messages are removed along with its scheduled messages. `klaxoffCore.targetUnreachable` uses critical severity, like a dead adapter.
+A dead target is restarted through core, like a dead adapter. The implementation uses `Handler.RestartTarget`. There is no restart CLI. Consecutive failure counts stay in memory. The dead flag is stored so a dead target survives a restart. A successful send resets that target's consecutive-failure count. When a target dies, its outbox and held messages are removed along with its scheduled messages. `klaxoffCore.targetUnreachable` uses critical severity, like a dead adapter. Removing a target from the published list removes its death status. Re-adding that target treats it as alive until it is marked dead again by consecutive send failures.
 
 ### Concurrent sends
 
@@ -79,3 +79,5 @@ These items are still undecided, or are left for later.
 
 - Full table schemas will be handled later.
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
+- The exact column layout of the delivery message.
+- Exactly which fields a scheduled delivery message carries.

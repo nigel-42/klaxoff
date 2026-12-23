@@ -120,7 +120,7 @@ One-time notices go through consolidation. One-time remains a setting on the rou
 
 ### Resolution notices
 
-The resolution-notice opt-in is set for each target on each level, not on the target itself. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation.
+The resolution-notice opt-in is set for each target on each level, not on the target itself. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation. The title of the notice carries over to the resolution notice. The body can be dropped from the resolution notice. The case keeps the title so a later resolution notice can carry it. Whether the case also keeps the body is still open.
 
 When a case closes, resolution notices use the opt-in flags on the case's current escalation level. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes still send resolution notices when that target opted in.
 
@@ -140,3 +140,5 @@ These items are still undecided, or are left for later.
 
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
 - Full table schemas will be handled later.
+- What content a case stores beyond its current fields.
+- Whether the case also keeps the body.

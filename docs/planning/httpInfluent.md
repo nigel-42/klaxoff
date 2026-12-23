@@ -80,7 +80,7 @@ Endpoints:
 - `POST /v1/notices` accepts a strict `core.Notice` JSON body.
 - `GET /healthz` is unauthenticated and returns `{"status":"ok"}`.
 
-The notice JSON is strict. Required fields are `id`, `source`, `type`, `subject`, and `time`. A `klaxoff.notify` also requires `topic` and `severity`. Optional fields are `severitydecrease`, `title`, `body`, and `extra`. `title`, `body`, and `extra` may be sent at the top level or under `data`. `received_at` is set by Klaxoff and is not sent by the source. The only severity-decrease field name is `severitydecrease`. The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`.
+The notice JSON is strict. Required fields are `id`, `source`, `type`, `subject`, and `time`. A `klaxoff.notify` also requires `topic` and `severity`. Optional fields are `severitydecrease`, `title`, and `body`. `title` and `body` may be sent at the top level or under `data`. The HTTP influent adapter removes support for extra, both at the top level and inside data, so extra is rejected like any other unknown field. `received_at` is set by Klaxoff and is not sent by the source. The only severity-decrease field name is `severitydecrease`. The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 The request body size limit is 1 MiB.
 

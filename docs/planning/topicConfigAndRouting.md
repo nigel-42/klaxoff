@@ -28,7 +28,7 @@ An effluent target is still one person on one channel. A level target points at 
 
 If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
 
-An adapter, influent or effluent, can publish a new target list on its own. Both adapter types can trigger a target list publish on their own. When a target is no longer defined, meaning it is no longer enumerated in a published target list, or is declared dead, drop that target's consolidated held messages as well as its pending outbox and scheduled messages. The routing schedule that names that target stays, so if a target is re-added later with the same name, that schedule still refers to it. Target definitions live in the stored SQLite blob in `effluent_adapter_config`. Effluent adapters own their own validation on a target config save. The save-target-config-list method writes nothing if validation fails. The whole list is rejected and the stored list stays as it was. See [docs/planning/slogEffluent.md](slogEffluent.md).
+An adapter, influent or effluent, can publish a new target list on its own. Both adapter types can trigger a target list publish on their own. When a target is no longer defined, meaning it is no longer enumerated in a published target list, or is declared dead, drop that target's consolidated held messages as well as its pending outbox and scheduled messages. The routing schedule that names that target stays, so if a target is re-added later with the same name, that schedule still refers to it. Removing a target from the published list removes its death status. Re-adding that target treats it as alive until it is marked dead again by consecutive send failures. Target definitions live in the stored SQLite blob in `effluent_adapter_config`. Effluent adapters have a save-target-config method. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was. See [docs/planning/slogEffluent.md](slogEffluent.md).
 
 ### Level duration and repeat interval
 
@@ -115,7 +115,7 @@ Held messages for consolidation live in `held_messages`, separate from scheduled
 
 The resolution-notice opt-in is set for each target on each level, not on the target itself.
 
-A mute still blocks a resolution notice. An ack does not. Resolution notices still go through consolidation. When a case closes, resolution notices still use the opt-in flags on the case's current escalation level.
+A mute still blocks a resolution notice. An ack does not. Resolution notices still go through consolidation. When a case closes, resolution notices still use the opt-in flags on the case's current escalation level. The title of the notice carries over to the resolution notice. The body can be dropped from the resolution notice. The case keeps the title so a later resolution notice can carry it.
 
 ### Time zone
 
@@ -143,9 +143,9 @@ The basic unit is a topic and severity level. Each level has a level value 0-255
 
 `mute_rules`: one row is one mute rule for that target on that level. Columns: `topic`, `severity`, `level`, `adapter`, `target`, `position`, `days`, `start_time`, `end_time`, `date`, `from_at`, `until_at`.
 
-`targets`: kept as a separate table, keyed by adapter and target name. It holds the cross-topic consolidation limit the adapter publishes, and whether the target is dead. A level target points at that name. The adapter's own target details stay in the adapter's config.
+`targets`: kept as a separate table, keyed by adapter and target name. It holds the cross-topic consolidation limit the adapter publishes, and whether the target is dead. A level target points at that name. The adapter's own target details stay in the adapter's config. Removing a target from the published list removes its death status. Re-adding that target treats it as alive until it is marked dead again by consecutive send failures.
 
-`cases`: add the topic to the case so a config change can find that topic's open cases.
+`cases`: add the topic to the case so a config change can find that topic's open cases. The case keeps the title so a later resolution notice can carry it.
 
 `case_acks`: live acks, one row per case and target, with the ack-received time. An ack still covers only the targets it names.
 
@@ -178,3 +178,5 @@ These items are still undecided, or are left for later.
 
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
 - Full table schemas will be handled later.
+- What content a case stores beyond its current fields.
+- Whether the case also keeps the body.

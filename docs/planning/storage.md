@@ -24,7 +24,7 @@ Full table schemas are not defined in this step. Tables are named, only the obvi
 - Both influent and effluent plugins validate this way.
 - Mutable runtime adapter config stays as versioned JSON blobs, owned and validated by each adapter.
 - Target definitions live in the stored SQLite blob in `effluent_adapter_config`, so they can be changed while Klaxoff is running.
-- Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config-list method. The save-target-config-list method writes nothing if validation fails. The whole list is rejected and the stored list stays as it was.
+- Effluent adapters have a save-target-config method. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was.
 - Static launch-only adapter config, such as `listen`, is not stored in SQLite. `effluent_config.<name>` is static launch-only config and is never written to SQLite.
 - Supervision settings are core launch-only settings and are not stored in SQLite.
 - The send concurrency cap `send_concurrency_cap` is a core launch-only setting and is not stored in SQLite.
@@ -40,11 +40,13 @@ Storage does not include a method that asks the plugin to validate or migrate a 
 - A one-time notice has no case and no stored state for persistence, escalation, or user action. Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings. A give-up writes to `klaxoffCore.deliveryFailed`. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 - Case is an internal Klaxoff core idea only. A case is the stored item that stays open until the source or a user resolves it, and it handles stateful effluent messaging.
 - An open case is looked up by source and subject. That lookup is kept and is no longer under discussion.
+- The case keeps the title so a later resolution notice can carry it. What content a case stores beyond its current fields is still open. Whether the case also keeps the body is still open.
 - When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
 
 ### Scheduled messages
 
 - The scheduled messages table is adopted. It is the durable queue of messages that are due to be sent later: next escalation sends for a case, and similar later sends. Each scheduled message stores the adapter and target, so each target on a level gets its own scheduled-message row.
+- Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. The exact column layout of the delivery message is still open. Exactly which fields a scheduled delivery message carries is still open. See [docs/planning/slogEffluent.md](slogEffluent.md).
 - The message queue lives in the database.
 - Index `scheduled_messages` on `due_at`. Core uses one timer for the earliest due message. When that timer wakes, core checks that the row is still live before sending, then sets the timer for the next due message. The database entry is the source of truth.
 - After a send that should happen again later, the next scheduled message is recorded.
@@ -108,6 +110,7 @@ Obvious from the existing design:
 - The cases table holds one open case per source and subject.
 - Lookup of an open case uses source and subject.
 - The topic is stored on the case so core can find a topic's open cases after a config change. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
+- The case keeps the title so a later resolution notice can carry it.
 - Cases already store `next_escalation_at`. Index `next_escalation_at` so core can find cases whose level is due to change.
 - When a case is resolved, by a user or by the source, the case is removed, along with any scheduled messages and outbox entries for that case.
 
@@ -138,7 +141,7 @@ Obvious from the existing design:
 - When a case is resolved, by a user or by the source, the corresponding outbox entries are deleted.
 - When a target dies, its outbox entries are removed along with its scheduled messages.
 - When a target is no longer enumerated, pending outbox entries for that target are removed.
-- A send interrupted by shutdown leaves that outbox entry in place and does not count as a send failure, so the next start resends it.
+- A send interrupted by shutdown leaves the outbox entry alone. It does not count as a send failure and does not write a failed output-log row. The next start resends it.
 
 The rest of the schema is work in progress.
 
@@ -154,6 +157,7 @@ Obvious from the existing design:
 - Ack timeouts are stored on each target of each level.
 - Topic configuration is stored in `routing_rules`, `escalation_levels`, `level_targets`, `mute_rules`, and `targets`. Unused tables `topic_configuration` and `mute_schedules` were removed. See [docs/planning/topicConfigAndRouting.md](topicConfigAndRouting.md).
 - `targets` stores whether a target is dead so that state survives a restart.
+- Removing a target from the published list removes its death status. Re-adding that target treats it as alive until it is marked dead again by consecutive send failures.
 
 The rest of the schema is work in progress.
 
@@ -183,6 +187,8 @@ Obvious from the existing design:
 
 - The logs record inputs and delivery records.
 - The output log records one row for each send attempt, including when the delivery is a digest that covers several cases.
+- A digest's output-log row leaves `case_id` empty.
+- A send interrupted by shutdown does not write a failed output-log row.
 - They are pruned by retention settings.
 
 The rest of the schema is work in progress.
@@ -314,7 +320,7 @@ Includes the versioned plugin settings blob. The table is `effluent_adapter_conf
 - save an adapter's configuration
 - list configured adapters
 
-Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob. Target definitions live in this blob. Effluent adapters own their own validation on a target config save. Wrap that validation in the save-target-config-list method. The save-target-config-list method writes nothing if validation fails. The whole list is rejected and the stored list stays as it was.
+Storage exposes the save method. The core passes the new blob to the plugin for validation before calling that save method. Storage does not call the plugin. There is no storage method that asks the plugin to validate or migrate the blob. Blobs remain versioned so a plugin can migrate a stored blob when the plugin is newer than the blob. Target definitions live in this blob. Effluent adapters have a save-target-config method. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was.
 
 ### Influent adapter configuration
 
@@ -373,3 +379,7 @@ A database recorded as version 1 is validated before launch. An existing databas
 These items are still undecided, or are left for later.
 
 - Full schemas for the tables will be handled later.
+- The exact column layout of the delivery message.
+- Exactly which fields a scheduled delivery message carries.
+- What content a case stores beyond its current fields.
+- Whether the case also keeps the body.

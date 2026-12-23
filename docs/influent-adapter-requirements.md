@@ -58,7 +58,9 @@ A `klaxoff.notify` also requires `topic` and `severity`.
 Optional fields:
 
 - `severitydecrease`: boolean, defaults to false. This is the only field name.
-- `title`, `body`, and `extra`
+- `title` and `body`
+
+The notice no longer has an extra field for undeclared fields. Extra is rejected like any other unknown field. Klaxoff is a message routing and scheduling system, not for control signals. Someone who wants to carry something else can put JSON in the body. Extra can be added later if it is needed.
 
 `received_at` is set by Klaxoff when the message arrives and is not sent by the source.
 
@@ -166,7 +168,7 @@ Endpoints:
 - `POST /v1/notices` accepts a strict notice JSON body.
 - `GET /healthz` is unauthenticated and returns `{"status":"ok"}`.
 
-The notice JSON is strict. Required fields are `id`, `source`, `type`, `subject`, and `time`. A `klaxoff.notify` also requires `topic` and `severity`. Optional fields are `severitydecrease`, `title`, `body`, and `extra`. `title`, `body`, and `extra` may be sent at the top level or under `data`. `received_at` is set by Klaxoff and is not sent by the source.
+The notice JSON is strict. Required fields are `id`, `source`, `type`, `subject`, and `time`. A `klaxoff.notify` also requires `topic` and `severity`. Optional fields are `severitydecrease`, `title`, and `body`. `title` and `body` may be sent at the top level or under `data`. The HTTP influent adapter removes support for extra, both at the top level and inside data, so extra is rejected like any other unknown field. `received_at` is set by Klaxoff and is not sent by the source.
 
 The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`.
 
