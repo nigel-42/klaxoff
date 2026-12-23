@@ -16,7 +16,7 @@ Mutes and escalation are in scope for this topic-configuration plan and its impl
 
 ### Seeding and encoding
 
-Topic configuration can be seeded from the launch config. Seeding only fills a topic that is not already stored, the same way `setup_timezone` seeds only an empty database. Later launches do not overwrite a topic already stored.
+Topic configuration can be seeded from the launch config. Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored, the same way `setup_timezone` seeds only an empty database. Later launches do not overwrite a topic already stored.
 
 The launch config file stays YAML. Topic configuration is stored in relational tables, not as a JSON document. Core writes those seed values into these rows. This replaces the earlier decision that stored topic configuration is JSON.
 
@@ -56,17 +56,13 @@ When a notice arrives, core looks up the routing rule for that topic and severit
 
 If an open case receives a higher severity whose config is missing, drop that notify, report `klaxoffCore.missingTopic`, and leave the open case on its current severity.
 
-The current code still treats an unconfigured topic/severity combination as a case. Changing that handling belongs to the later implementation of this planning.
-
 ### Internal topics
 
 Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`.
 
-`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
+`klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. Later outbound-queueing decisions also write to `klaxoffCore.deliveryFailed` and `klaxoffCore.targetUnreachable`. See [docs/planning/outboundQueueing.md](outboundQueueing.md).
 
 If an internal `klaxoffCore` topic has no matching route, just write to slog.
-
-The current code still uses the lowercase topic spelling `klaxoffcore.influent.<adapterName>` and `klaxoffcore.effluent.<adapterName>`. Changing that spelling belongs to the later implementation of this planning.
 
 ### Resolve after topic config is gone
 
@@ -111,15 +107,13 @@ Opting out of cross-topic consolidation is a flag in the level's definition. A o
 
 Keep the existing consolidation precedence: if the routing rule or schedule declares that it does not want cross-topic consolidation, use that schedule's own consolidation rule. If that schedule has no consolidation rule, there is no consolidation. Otherwise, if the target has a cross-topic consolidation rule, that rule overrides the schedule rule. Otherwise use the schedule's own consolidation rule if one is set.
 
-Held messages for consolidation live in `held_messages`, separate from scheduled messages, until the digest window ends. `held_messages` stores the target, the case, the held notice, and when the consolidation window ends.
+Held messages for consolidation live in `held_messages`, separate from scheduled messages, until the digest window ends. `held_messages` stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Digests keep each held notice's original held time via `held_at`.
 
 ### Resolution notices
 
 The resolution-notice opt-in is set for each target on each level, not on the target itself.
 
 A mute still blocks a resolution notice. An ack does not. Resolution notices still go through consolidation. When a case closes, resolution notices still use the opt-in flags on the case's current escalation level.
-
-The current code still reads a resolution-notice flag from the target definition itself. Moving that flag onto each target on each level belongs to the later implementation of this planning.
 
 ### Time zone
 
@@ -131,9 +125,9 @@ Open cases pick up a topic config change immediately. Core pushes the change. Sa
 
 The case's start time stays. Core recomputes the current escalation level from the new durations and rebuilds that case's pending scheduled messages. If the case stays on the same level, do not notify again right away; the next repeat uses the new interval. If the case moves to a different level, or a target is newly added to the current level, that target is notified immediately. Targets removed from the level lose their pending messages. Messages already in the outbox stay.
 
-The cases table does not store the topic today, so the topic should be stored on the case so core can find those open cases.
+The cases table stores the topic so core can find those open cases.
 
-If a topic or severity config no longer exists, close its open cases. Removing a topic from a config removes its cases. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes still send resolution notices.
+If a topic or severity config no longer exists, close its open cases. Removing a topic from a config removes its cases. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes, and closing because of a one-time routing rule, still send resolution notices when that target opted in.
 
 ### Table layout
 
@@ -153,13 +147,13 @@ The basic unit is a topic and severity level. Each level has a level value 0-255
 
 `case_acks`: live acks, one row per case and target, with the ack-received time. An ack still covers only the targets it names.
 
-`held_messages`: a held-messages table for consolidation, separate from scheduled messages. It stores the target, the case, the held notice, and when the consolidation window ends.
+`held_messages`: a held-messages table for consolidation, separate from scheduled messages. It stores the target, the case, the held notice, when the consolidation window ends, and `held_at`.
 
 Scheduled messages stay the durable queue of later sends. Add the adapter and target to each scheduled message, so each target on a level gets its own scheduled-message row.
 
 The queues, logs, adapter config, and settings tables stay as they are, with those scheduled-message columns added.
 
-Fold the old `topic_configuration` columns `configuration`, `escalations`, and `ack_limits`, and the old `mute_schedules` table, into this relational layout.
+Fold the old `topic_configuration` columns `configuration`, `escalations`, and `ack_limits`, and the old `mute_schedules` table, into this relational layout. Unused tables `topic_configuration` and `mute_schedules` were removed.
 
 ### How core uses the layout
 
@@ -169,17 +163,16 @@ When a notice arrives, core looks up the routing rule for that topic and severit
 
 Each step is one commit and one sub-issue. Mutes and escalation are in scope. Ack behavior stays in #19/#20. The outbound delivery queue and the slog effluent adapter stay in their later issues, so due messages remain in the scheduled-messages queue rather than being delivered.
 
-- 12.1 Topic configuration tables (#64): add the relational topic-configuration storage and launch-config seeding. `routing_rules` holds `topic`, `severity`, and `one_time`. `escalation_levels` holds `topic`, `severity`, `level` (0-255), `duration_seconds`, and `skip_cross_topic`. `level_targets` holds `topic`, `severity`, `level`, `adapter`, `target`, `repeat_seconds`, `ack_timeout_seconds`, `resolution_notice`, `consolidation_quantity`, and `consolidation_period_seconds`. One-time and repeat routes share this SQL structure. Do not require or consult `repeat_seconds` for one-time flagged schedules. `mute_rules` holds `topic`, `severity`, `level`, `adapter`, `target`, `position`, `days`, `start_time`, `end_time`, `date`, `from_at`, and `until_at`. `targets` is keyed by adapter and target name and holds the cross-topic consolidation limit the adapter publishes. `cases` gains the topic. `case_acks` stores live acks per case and target; ack behavior itself stays in #20. `held_messages` stores the target, the case, the held notice, and when the consolidation window ends. Scheduled messages gain adapter and target. Launch-config seeding only fills a topic that is not already stored. Remove any tables that are no longer used, including the old `topic_configuration` and `mute_schedules` tables. Before counting 12.1 done, run a full test of the storage package, covering fresh databases and migrations from the previous schema, because this is a large schema change. Keep the existing migration behavior: a fresh DB gets the current schema, the same version is validated, a newer DB errors, and an older DB is migrated on a temp copy.
+- 12.1 Topic configuration tables (#64): add the relational topic-configuration storage and launch-config seeding. `routing_rules` holds `topic`, `severity`, and `one_time`. `escalation_levels` holds `topic`, `severity`, `level` (0-255), `duration_seconds`, and `skip_cross_topic`. `level_targets` holds `topic`, `severity`, `level`, `adapter`, `target`, `repeat_seconds`, `ack_timeout_seconds`, `resolution_notice`, `consolidation_quantity`, and `consolidation_period_seconds`. One-time and repeat routes share this SQL structure. Do not require or consult `repeat_seconds` for one-time flagged schedules. `mute_rules` holds `topic`, `severity`, `level`, `adapter`, `target`, `position`, `days`, `start_time`, `end_time`, `date`, `from_at`, and `until_at`. `targets` is keyed by adapter and target name and holds the cross-topic consolidation limit the adapter publishes. `cases` gains the topic. `case_acks` stores live acks per case and target; ack behavior itself stays in #20. `held_messages` stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Scheduled messages gain adapter and target. Launch-config seeding only fills a topic that is not already stored. Remove any tables that are no longer used, including the old `topic_configuration` and `mute_schedules` tables. Before counting 12.1 done, run a full test of the storage package, covering fresh databases and migrations from the previous schema, because this is a large schema change. Keep the existing migration behavior: a fresh DB gets the current schema, the same version is validated, a newer DB errors, and an older DB is migrated on a temp copy.
 - 12.2 Routing (#65): look up the routing rule for each notice's topic and severity. Route one-time notices from level 0. Each target on a level gets its own scheduled-message row. Missing topic/severity config is logged and reported on `klaxoffCore.missingTopic` at warning severity; drop the notify and do not open a case. If an open case receives a higher severity whose config is missing, drop that notify, report `klaxoffCore.missingTopic`, and leave the open case on its current severity. If a level names a target its effluent adapter has not published, keep the saved config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. Use the capitalization `klaxoffCore` for all internal topics, including `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`. If an internal `klaxoffCore` topic has no matching route, write to slog. If a resolve arrives after its topic config is gone, log and ignore it. Move the resolution-notice opt-in onto each target of each level.
 - 12.3 Escalation (#66): advance levels by elapsed time since the case opened, schedule each target's repeats, and recover open cases after a restart. A blank level duration means no further escalation. On a severity change, delete pending scheduled messages for that case and start the new schedule. Leave outbox entries alone. The case start time stays.
 - 12.4 Mutes (#67): evaluate the range mute rules for each target on each level before a message is scheduled. Rules are evaluated in order until a match drops the message. Mutes use the stored server time zone. A mute blocks a resolution notice. When a mute ends, wait for the next scheduled repeat.
 - 12.5 Consolidation (#68): hold over-limit messages in `held_messages` and produce the digest when the window ends, following the agreed consolidation precedence.
-- 12.6 Config changes (#69): push a saved topic config to that topic's open cases through core. Keep the case start time. Recompute the current level and rebuild pending scheduled messages. If the level stays the same, do not notify again right away. If the level changes or a target is newly added, notify immediately. Removed targets lose pending messages. Outbox stays. If the topic or severity config no longer exists, close its open cases and do not send resolution notices. Normal case closes still send resolution notices.
+- 12.6 Config changes (#69): push a saved topic config to that topic's open cases through core. Keep the case start time. Recompute the current level and rebuild pending scheduled messages. If the level stays the same, do not notify again right away. If the level changes or a target is newly added, notify immediately. Removed targets lose pending messages. Outbox stays. If the topic or severity config no longer exists, close its open cases and do not send resolution notices. Normal case closes, and closing because of a one-time routing rule, still send resolution notices when that target opted in.
 
 ## Open questions
 
 These items are still undecided, or are left for later.
 
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
-- Architectures for message polling, including timers versus a polling process, will be discussed later.
 - Full table schemas will be handled later.

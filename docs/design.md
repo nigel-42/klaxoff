@@ -81,13 +81,13 @@ Users will need a resolved message type and an ack message type. The current nam
 
 #### Delivery record
 
-A delivery record is the outgoing log of a send. It holds the case, the target, the escalation level, the time, and the result (`sent`, `failed`, or dropped by a mute), plus a delivery receipt when the channel provides one. Delivery records are internal logs and do not need to follow CloudEvents.
+A delivery record is the outgoing log of a send. It holds the case, the target, the escalation level, the time, and the result (`sent`, `failed`, or dropped by a mute), plus a delivery receipt when the channel provides one. Every send attempt, including failures and retries, is written to the output log. Delivery records are internal logs and do not need to follow CloudEvents.
 
 The outgoing channel structure will likely depend on the channel.
 
 ### Incoming message kinds
 
-`klaxoff.notify` is a normal alert or reminder. If no case is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
+`klaxoff.notify` is a normal alert or reminder. If no case is open for its source and subject, it opens one, records a start timestamp, and starts routing and escalation. If one is already open, it is a repeat. A repeat only changes the underlying case row if the severity has changed. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
 When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log.
 
@@ -101,7 +101,7 @@ If a notify's topic and severity has no configuration, log the missing config an
 
 A one-time route is a topic and severity that declares the one-time flag and defines its targets on level 0. One-time routes use the same SQL data structure as repeat messages. Do not require or consult the repeat intervals on targets for one-time flagged schedules.
 
-What the durable save writes depends on the notice. A configured `klaxoff.notify` with no open case gets the input log entry, a new case, and a scheduled message due now for each target on the matching level. A notify whose topic and severity has no configuration is logged, dropped, reported on `klaxoffCore.missingTopic`, and does not open a case. If an open case receives a higher severity whose config is missing, that notify is dropped, `klaxoffCore.missingTopic` is reported, and the open case stays on its current severity. The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send. An unflagged repeat whose severity is less than or equal to the current case severity stops after the input log and does not reach the routing-rule or one-time decision. A one-time notice is not written to the cases table, and gets the log entry and a scheduled message for each target on level 0. If a case is already open and the matching routing rule is one-time, that open case is closed, including its pending scheduled messages and outbox entries. A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries. A resolve with no matching case is recorded and ignored. If a resolve arrives after its topic config is gone, log and ignore it.
+What the durable save writes depends on the notice. A configured `klaxoff.notify` with no open case gets the input log entry, a new case, and a scheduled message due now for each target on the matching level. A notify whose topic and severity has no configuration is logged, dropped, reported on `klaxoffCore.missingTopic`, and does not open a case. If an open case receives a higher severity whose config is missing, that notify is dropped, `klaxoffCore.missingTopic` is reported, and the open case stays on its current severity. The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send. An unflagged repeat whose severity is less than or equal to the current case severity stops after the input log and does not reach the routing-rule or one-time decision. A one-time notice is not written to the cases table, and gets the log entry and a scheduled message for each target on level 0. If a case is already open and the matching routing rule is one-time, that open case is closed, including its pending scheduled messages and outbox entries. A `klaxoff.resolve` closes the case and clears its pending messages, including outbox entries. A resolve with no matching case is recorded and ignored. If a resolve arrives after its topic config is gone, log and ignore it.
 
 User ack and user resolve are actions on a case. A user resolve closes the case. For example, a user may resolve a critical case that has since dropped to warning, and a later report opens a new case. Their architecture is TBD and is covered in #19.
 
@@ -137,17 +137,17 @@ Future UIs will offer inheritance and overrides as a convenience: settings on `w
 
 Topic configuration includes routing targets and escalation schedules. Each topic and subtopic stores its own full configuration definition in SQLite relational tables, not as a JSON document. A schedule is the topic + severity routing definition. Escalation definitions are per topic and per severity. The basic unit is a topic and severity level. Each level has a level value 0-255, a level duration, a cross-topic consolidation override, and a list of targets. Each target on that level has its own repeat interval, ack timeout, mutes, consolidation settings, and resolution-notice flag. Mutes are defined per effluent target at each schedule and escalation level. The mute sits on the target inside the level.
 
-Topic configuration can be seeded from the launch config. Seeding only fills a topic that is not already stored, the same way `setup_timezone` seeds only an empty database. Later launches do not overwrite a topic already stored. The launch config file stays YAML. Core writes those seed values into the relational rows. This replaces the earlier decision that stored topic configuration is JSON. See [docs/planning/topicConfigAndRouting.md](planning/topicConfigAndRouting.md).
+Topic configuration can be seeded from the launch config. Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored, the same way `setup_timezone` seeds only an empty database. Later launches do not overwrite a topic already stored. The launch config file stays YAML. Core writes those seed values into the relational rows. This replaces the earlier decision that stored topic configuration is JSON. Unused tables `topic_configuration` and `mute_schedules` were removed. See [docs/planning/topicConfigAndRouting.md](planning/topicConfigAndRouting.md).
 
 Level routes refer to effluent targets by a stable name. An effluent adapter publishes named targets. The reference is adapter-qualified, like `smtp/will`, so two adapters can both publish a target with the same name. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter.
 
 A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone. The one-time flag is on the topic and severity routing rule. A one-time route declares that flag and defines its targets on level 0. One-time routes use the same SQL data structure as repeat messages. Do not require or consult the repeat intervals on targets for one-time flagged schedules. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. The internal missing-config notice uses warning severity.
 
-Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`. `klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. If an internal `klaxoffCore` topic has no matching route, just write to slog.
+Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`. `klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. A give-up writes to `klaxoffCore.deliveryFailed`. Marking a target dead writes to `klaxoffCore.targetUnreachable`. If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
-Mutes and escalation are in scope for the topic-configuration plan and its implementation. Acks stay out of that implementation because acks have a user input that is not well defined. Ack transport and user resolve architecture remain for #19. The ack timeout configuration itself is stored on each target of each level.
+Mutes and escalation were in scope for topic configuration and routing, which is implemented. Acks stay out of that implementation because acks have a user input that is not well defined. Ack transport and user resolve architecture remain for #19. The ack timeout configuration itself is stored on each target of each level.
 
-Open cases pick up a topic config change immediately. Core pushes the change. Saving a topic's config and updating that topic's open cases happen together through core, so a later GUI cannot write the database behind core's back. The case's start time stays. Core recomputes the current escalation level from the new durations and rebuilds that case's pending scheduled messages. If the case stays on the same level, do not notify again right away; the next repeat uses the new interval. If the case moves to a different level, or a target is newly added to the current level, that target is notified immediately. Targets removed from the level lose their pending messages. Messages already in the outbox stay. The topic should be stored on the case so core can find those open cases. If a topic or severity config no longer exists, close its open cases. Removing a topic from a config removes its cases, so there should be no cases escalating without config. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes still send resolution notices.
+Open cases pick up a topic config change immediately. Core pushes the change. Saving a topic's config and updating that topic's open cases happen together through core, so a later GUI cannot write the database behind core's back. The case's start time stays. Core recomputes the current escalation level from the new durations and rebuilds that case's pending scheduled messages. If the case stays on the same level, do not notify again right away; the next repeat uses the new interval. If the case moves to a different level, or a target is newly added to the current level, that target is notified immediately. Targets removed from the level lose their pending messages. Messages already in the outbox stay. The topic is stored on the case so core can find those open cases. If a topic or severity config no longer exists, close its open cases. Removing a topic from a config removes its cases, so there should be no cases escalating without config. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes, and closing because of a one-time routing rule, still send resolution notices when that target opted in.
 
 ### Severity
 
@@ -155,7 +155,7 @@ Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `
 
 ### Severity changes
 
-The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
+The core message path stores the severity. A repeat only changes the underlying case row if the severity has changed. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send.
 
 An unflagged repeat can only raise a case's severity. A repeat at the same or a lower severity leaves the case unchanged. This prevents a badly behaved source, or out-of-order messages, from flip-flopping schedules, for example an info message for under 25% disk and a critical message for under 5%.
 
@@ -163,7 +163,7 @@ Incoming messages have a boolean `severitydecrease` flag, which defaults to fals
 
 When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log.
 
-The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation.
+The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`.
 
 When severity changes, the case's start timestamp stays the same. The case is placed on the new severity's schedule by the time elapsed since that start. Every pending scheduled message for that case is deleted, and the new severity's schedule is started. There is no grace window that keeps imminent scheduled messages. Messages already in the outbox are left alone. Existing acks on a case are cleared only when the case's severity goes up. A severity decrease keeps the existing ack.
 
@@ -195,7 +195,11 @@ Targets are mostly people and devices. The modular design should be able to reac
 
 The slog effluent channel, which writes notifications as log messages, is the first effluent channel to build, before SMTP. It is a debug and proof-of-concept channel, and quicker than SMTP for the alpha version.
 
-Each send is recorded as a delivery record. See [Internal message](#internal-message) and [Logs and history](#logs-and-history).
+Each send is recorded as a delivery record. Every send attempt, including failures and retries, is written to the output log. See [Internal message](#internal-message) and [Logs and history](#logs-and-history).
+
+Whether an effluent adapter supports delivery confirmation is declared by that adapter. All effluent adapters define backoff and give-up settings. The adapter declares the consecutive send-failure count that marks a target dead.
+
+Different targets can be sent concurrently. One target's messages stay in order. A server-level configurable cap limits sending concurrency and defaults to 10. Only running sends count against that cap.
 
 ### Plugin loading
 
@@ -219,25 +223,25 @@ Klaxoff stays a single Go executable with in-process adapters. Distributed plugi
 - SQLite is kept behind a Go interface so the store stays database-agnostic.
 - Settings specific to each plugin are stored as versioned JSON blobs in `influent_adapter_config` and `effluent_adapter_config`. Those tables were previously named `influent_channels` and `effluent_channels`. Storage exposes the save method. Before calling that save method, the core passes the new blob to the plugin for validation. Storage does not call the plugin. Both influent and effluent plugins validate this way. Because blobs are versioned, a plugin can migrate a stored blob when the plugin is newer than the blob. Storage has no method that asks the plugin to validate or migrate a blob. Mutable runtime adapter config is owned and validated by each adapter.
 - The storage package handles schema validation and migration. Storage operations include validate-schema and attempt-migration. A fresh database receives the current schema in one application. A same-version database is validated before launch. A database newer than this build fails launch. An older database is migrated on a temporary copy: the current schema's single ETL function upgrades from the database's source version, the temporary database is validated, and the original file is replaced only when that validation passes. If migration or validation fails, the original file is left untouched and launch exits with an error.
-- The cases table holds one open case per source and subject. Lookup of an open case uses source and subject. The case also stores the topic so a config change can find that topic's open cases. When a case is resolved, by a user or by the source, the case is removed from that table, along with any scheduled messages and outbox entries for that case.
-- The scheduled messages table is the durable queue of messages that are due to be sent later. That includes next escalation sends for a case and similar later sends. The message queue lives in the database. Routing and sending later work from that table. There is no separate inbox table.
+- The cases table holds one open case per source and subject. Lookup of an open case uses source and subject. The case also stores the topic so a config change can find that topic's open cases. Cases already store `next_escalation_at`. Index `next_escalation_at` so core can find cases whose level is due to change. When a case is resolved, by a user or by the source, the case is removed from that table, along with any scheduled messages and outbox entries for that case.
+- The scheduled messages table is the durable queue of messages that are due to be sent later. That includes next escalation sends for a case and similar later sends. The message queue lives in the database. Routing and sending later work from that table. There is no separate inbox table. Index `scheduled_messages` on `due_at`.
 - A single storage method performs all writes for an incoming notice in one database transaction: the input log entry, the case open, update, or close as applicable, and a scheduled message due now for each target on the matching level. Each scheduled message stores the adapter and target. All of those writes succeed, or none of them do.
-- The outbox table is adopted. It is different from scheduled messages. It holds messages that have been sent but whose delivery receipt has not been confirmed. Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
-- Receipt failure handling is statically defined for each effluent plugin. For example, a REST API may need exponential backoff, or handling based on the error code. The plugin determines the retry scheduling. Once the next attempt time is determined, the outbox entry is updated with the new timing.
-- A messaging process, or timers, finds scheduled messages that are due. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. Architectures for message polling, including timers versus a polling process, will be discussed later. The database entry is the source of truth.
+- The outbox table is adopted. It is different from scheduled messages. Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox.
+- All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. Once the next attempt time is determined, the outbox entry is updated with the new timing. A give-up writes to `klaxoffCore.deliveryFailed`. Core waits for up to the give-up time for the adapter, then moves on. That give-up time is one number, owned by the adapter.
+- Index `scheduled_messages` on `due_at`. Core uses one timer for the earliest due message. When that timer wakes, core checks that the row is still live before sending, then sets the timer for the next due message. The database entry is the source of truth. See [docs/planning/outboundQueueing.md](planning/outboundQueueing.md).
 - After a send that should happen again later, the next scheduled message is recorded.
 - A scheduled message that belongs to a case has a link to that case, and a due time is an obvious column. Each scheduled message also stores the adapter and target, so each target on a level gets its own scheduled-message row. The rest of the scheduled-messages schema is work in progress. Full table schemas will be handled later.
-- One-time notices have no case and no stored state for persistence, escalation, or user action. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message for each target on level 0. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
-- Topic configuration is stored in relational tables, not as a JSON document. Topics are stored by full dotted name and do not nest in storage. A schedule is the topic + severity routing definition. The old `topic_configuration` columns `configuration`, `escalations`, and `ack_limits`, and the old `mute_schedules` table, fold into this relational layout.
+- One-time notices have no case and no stored state for persistence, escalation, or user action. A one-time notice is not written to the cases table. It still gets the input log entry and a scheduled message for each target on level 0. Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings. A give-up writes to `klaxoffCore.deliveryFailed`.
+- Topic configuration is stored in relational tables, not as a JSON document. Topics are stored by full dotted name and do not nest in storage. A schedule is the topic + severity routing definition. The old `topic_configuration` columns `configuration`, `escalations`, and `ack_limits`, and the old `mute_schedules` table, fold into this relational layout. Unused tables `topic_configuration` and `mute_schedules` were removed.
 - `routing_rules`: one row is a topic and severity. Columns: `topic`, `severity`, `one_time`.
 - `escalation_levels`: one row is one level of that topic and severity. Columns: `topic`, `severity`, `level` (0-255), `duration_seconds`, `skip_cross_topic`. `duration_seconds` is blank when there is no further escalation. `skip_cross_topic` opts that level out of cross-topic consolidation.
 - `level_targets`: one row is one target on that level. Columns: `topic`, `severity`, `level`, `adapter`, `target`, `repeat_seconds`, `ack_timeout_seconds`, `resolution_notice`, `consolidation_quantity`, `consolidation_period_seconds`. One-time routes use this same SQL data structure as repeat messages. Do not require or consult `repeat_seconds` for one-time flagged schedules.
 - `mute_rules`: one row is one mute rule for that target on that level. Columns: `topic`, `severity`, `level`, `adapter`, `target`, `position`, `days`, `start_time`, `end_time`, `date`, `from_at`, `until_at`.
 - `targets` is kept as a separate table, keyed by adapter and target name. It holds the cross-topic consolidation limit the adapter publishes. A level target points at that name. The adapter's own target details stay in the adapter's config.
 - `case_acks` holds live acks, one row per case and target, with the ack-received time. An ack still covers only the targets it names.
-- `held_messages` holds consolidation messages, separate from scheduled messages, until the digest window ends. It stores the target, the case, the held notice, and when the consolidation window ends.
+- `held_messages` holds consolidation messages, separate from scheduled messages, until the digest window ends. It stores the target, the case, the held notice, when the consolidation window ends, and `held_at`, the held notice's original held time.
 - The queues, logs, adapter config, and settings tables stay as they are, with the adapter and target added to each scheduled message.
-- The cases table stores the topic so core can find a topic's open cases after a config change. Lookup of an open case still uses source and subject.
+- The cases table stores the topic so core can find a topic's open cases after a config change. Lookup of an open case still uses source and subject. Cases already store `next_escalation_at`.
 - Mutes are defined per effluent target at each schedule and escalation level. An effluent target is one person on one channel. The mute sits on the target inside the level.
 - Each defined escalation level contains its routes, the level duration, and the cross-topic consolidation override. A level duration is the number of seconds that the current level's routing rules are used, counted from case open or from when the previous level ended. If the duration is blank, there is no further escalation. Store durations as whole seconds. Each target on that level has its own repeat interval and ack timeout, stored in seconds. There is no shared level ack timeout.
 
@@ -267,7 +271,7 @@ The following live in SQLite, so a future GUI or config API project can edit the
 - recipient and channel targets
 - topic configuration, including routing rules, escalation levels, level targets, mute rules, and named targets, stored in relational tables
 - scheduled messages, the durable queue of later sends
-- outbox entries, for messages that have been sent but whose delivery receipt has not been confirmed
+- outbox entries, for due messages that have been moved from scheduled messages and are waiting for a successful send or a delivery receipt
 - server time zone
 - retention for input and output logs (`message_log_max_days` and `message_log_max_size`)
 
@@ -275,7 +279,7 @@ The ongoing configured state of the time zone and the log retention limits is th
 
 Launch inputs named `setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` are database setup values only. They seed an empty database on first launch, using the existing order: defaults, then the config file, then environment variables, then flags. An empty database is one that has just been created and has no previously stored setup. On later launches, when the database is not empty, those launch inputs do not change the stored time zone or log limits.
 
-Topic configuration can also be seeded from the launch config. Seeding only fills a topic that is not already stored. Later launches do not overwrite a topic already stored. The launch config file stays YAML. Core writes those seed values into the relational topic-configuration rows.
+Topic configuration can also be seeded from the launch config. Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored. Later launches do not overwrite a topic already stored. The launch config file stays YAML. Core writes those seed values into the relational topic-configuration rows.
 
 ### Reliability
 
@@ -292,19 +296,23 @@ If an acknowledgement is lost and the source retries, a one-time notice may be s
 
 Escalation alone is not enough to cover a failed send. A critical alert that repeats every hour could go unseen for a full hour if the first send failed.
 
-Channels with delivery receipt acknowledgement use the outbox: it holds messages that have been sent but whose delivery receipt has not been confirmed. Failed deliveries on those channels stay in the outbox and are retried with plugin-specific handling.
+Every due message goes to the outbox before the send, for all effluent adapters, to account for send failures. Move it in the same transaction that removes it from scheduled messages. A send fails when the effluent adapter returns an error. A best-effort adapter clears the outbox entry when the send succeeds. An adapter with delivery receipts leaves it until the receipt arrives. Whether an effluent adapter supports delivery confirmation is declared by that adapter. This is the same for one-time notices and for cases. This replaces the earlier decision that channels without delivery receipt acknowledgement do not go to the outbox. See [docs/planning/outboundQueueing.md](planning/outboundQueueing.md).
 
-Channels without delivery receipt acknowledgement do not go to the outbox, because there is no way to confirm delivery. Delivery on those channels is best effort only. This is the same for one-time notices and for cases.
+The adapter reports a delivery receipt back to core, and core then clears the outbox entry. A late receipt after core has given up is ignored. On restart, unconfirmed outbox entries are resent.
 
-Receipt failure handling is statically defined for each effluent plugin. Examples include exponential backoff for a REST API, or handling based on the error code. The plugin determines the retry scheduling. Once the next attempt time is determined, the outbox entry is updated with the new timing.
+All effluent adapters define backoff and give-up settings. Those apply to send failures, and to delivery receipts on adapters with receipts. A give-up writes to `klaxoffCore.deliveryFailed`. Core waits for up to the give-up time for the adapter, then moves on. That give-up time is one number, owned by the adapter. Once the next attempt time is determined, the outbox entry is updated with the new timing.
 
-A messaging process, or timers, finds entries that are due. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. Architectures for message polling, including timers versus a polling process, will be discussed later.
+Check mutes before reattempting outbox entries.
 
-A one-time notice has no case and no stored state for persistence, escalation, or user action. On channels that have delivery receipts, a failed one-time notice stays in the outbox, with plugin-specific handling, while it is retried. A discard timeout, statically defined per effluent channel, is a possibility, not a firm requirement.
+Index `scheduled_messages` on `due_at`. Core uses one timer for the earliest due message. When that timer wakes, core checks that the row is still live before sending, then sets the timer for the next due message. The database entry is the source of truth.
+
+A one-time notice has no case and no stored state for persistence, escalation, or user action. Every due message, including a one-time notice, goes to the outbox before the send. A failed send stays in the outbox while it is retried under that adapter's backoff and give-up settings. A give-up writes to `klaxoffCore.deliveryFailed`.
+
+A target that gets a declared number of consecutive send failures is marked dead, much like a dead adapter, and can be restarted like a dead adapter. The adapter declares that consecutive-failure count. Marking a target dead writes to `klaxoffCore.targetUnreachable`. A dead target stays dead across a Klaxoff restart until someone restarts that target. When a target dies, later messages for it are dropped and its scheduled messages are deleted. Only live targets are sent and consolidated. When a dead target is restarted, it waits for the next scheduled repeat.
 
 ### Logs and history
 
-Klaxoff records all inputs and all outputs. Outputs are delivery records.
+Klaxoff records all inputs and all outputs. Outputs are delivery records. Every send attempt, including failures and retries, is written to the output log.
 
 Records are pruned periodically so the logs do not grow without bound. Retention is a setting, and pruning runs on a schedule inside the core.
 
@@ -326,9 +334,9 @@ On a severity change, delete every pending scheduled message for that case and s
 
 Escalation definitions are per topic and per severity, and they live in the relational topic-configuration tables. As with topics, Klaxoff itself stays simple and reads these full definitions directly. Convenience features such as inheritance or overrides belong in a future UI.
 
-Stored timestamps let Klaxoff recover escalation state after a restart, because escalation position is based on elapsed time since the case start. Due work is found in the scheduled messages table. After a restart, open cases can be listed for recovery. How that recovery is implemented is left for later. Architectures for message polling, including timers versus a polling process, will be discussed later. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
+Stored timestamps let Klaxoff recover escalation state after a restart, because escalation position is based on elapsed time since the case start. Due work is found in the scheduled messages table. Cases already store `next_escalation_at`. Index `next_escalation_at` so core can find cases whose level is due to change. Optimize the escalation loop: only look up a case's pending messages if that case escalated. After a restart, open cases are listed and escalation is recomputed from elapsed time since each case opened. Index `scheduled_messages` on `due_at`. Core uses one timer for the earliest due message. When that timer wakes, core checks that the row is still live before sending, then sets the timer for the next due message. The database is the source of truth. On restart, unconfirmed outbox entries are resent.
 
-A configured `klaxoff.notify` opens a case when none is open for that source and subject. A notify whose topic and severity has no configuration does not open a case. A repeat only changes the underlying case row if the severity has changed. Severity change handling is in #9. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send. Source `klaxoff.resolve` closes the case. User resolve also closes the case. User ack and user resolve architecture is TBD and is covered in #19.
+A configured `klaxoff.notify` opens a case when none is open for that source and subject. A notify whose topic and severity has no configuration does not open a case. A repeat only changes the underlying case row if the severity has changed. Otherwise the repeat leaves the open case unchanged, writes only to the input log, and queues no new send. Source `klaxoff.resolve` closes the case. User resolve also closes the case. User ack and user resolve architecture is TBD and is covered in #19.
 
 Recipients acknowledge or resolve cases through influent plugins, such as a callback link or a chat bot reply. User acks and resolves must be authenticated. See [Authentication](#authentication).
 
@@ -356,7 +364,7 @@ Example mute rule shapes are `{"days": ["sat", "sun"]}`, `{"start": "22:00", "en
 
 There is no separate mute-override mechanism. A severity and escalation level that should not be muted simply has no mute set for that target.
 
-If the matching schedule and escalation level has a mute in effect for that target, no message is sent to that target.
+If the matching schedule and escalation level has a mute in effect for that target, no message is sent to that target. Check mutes before reattempting outbox entries.
 
 When a mute ends, Klaxoff waits for the next scheduled repeat, the same way it does when an ack expires.
 
@@ -374,11 +382,11 @@ Precedence: if the routing rule or schedule declares that it does not want cross
 
 Opting out of cross-topic consolidation is a flag in the level's definition. A one-time route defines its targets on level 0, so that level's flag lets a one-time route opt out. A higher severity does not skip consolidation automatically. It can be configured to skip by having no schedule-level consolidation and opting out of cross-topic consolidation.
 
-Messages beyond the density are held in `held_messages`, separate from scheduled messages, until the digest window ends, and a digest is produced. `held_messages` stores the target, the case, the held notice, and when the consolidation window ends. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Effluent adapters format the digest and split it for length or API limits.
+Messages beyond the density are held in `held_messages`, separate from scheduled messages, until the digest window ends, and a digest is produced. `held_messages` stores the target, the case, the held notice, when the consolidation window ends, and `held_at`. Digests keep each held notice's original held time via `held_at`. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Effluent adapters format the digest and split it for length or API limits.
 
 A consolidation window is a fixed window that starts with the first message to that target under that consolidation rule. The digest is sent when the consolidation window ends. The digest counts as one message in the next consolidation window. If only one held message is left when the consolidation window ends, it is sent as a normal message rather than as a digest.
 
-Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
+Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice. Only live targets are sent and consolidated.
 
 One-time notices go through consolidation. One-time remains a setting on the routing rule. A one-time route defines its targets on level 0. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message.
 
@@ -386,12 +394,11 @@ One-time notices go through consolidation. One-time remains a setting on the rou
 
 The resolution-notice opt-in is set for each target on each level, not on the target itself. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation.
 
-When a case closes, resolution notices use the opt-in flags on the case's current escalation level. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
+When a case closes, resolution notices use the opt-in flags on the case's current escalation level. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets. Closing a case because its topic or severity config no longer exists does not send resolution notices. Normal case closes still send resolution notices when that target opted in.
 
 ## Open questions
 
 These items are still undecided, or are left for later.
 
-- Architectures for message polling, including timers versus a polling process, will be discussed later. The scheduled messages table is the durable queue. If timers are used, a timer wakes, checks that the entry is still live in the database, and sends only if it is. The database is the source of truth.
 - Full table schemas will be handled later.
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
