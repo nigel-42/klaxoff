@@ -38,7 +38,7 @@ One-time remains a setting on the routing rule. An unconfigured topic and severi
 
 When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, processing stops there. It does not go on to the routing-rule or one-time decision. The repeat still writes only the input log. The one-time close above happens only when processing continues past this early exit.
 
-The current code treats any notify with an open case as a repeat and does not close that case for a one-time route. That handling belongs to the #9 implementation.
+The current code treats any notify with an open case as a repeat and does not close that case for a one-time route. That handling belongs to the #10 implementation.
 
 `klaxoff.resolve` is a source resolve. It closes the open case with the same source and subject, and clears that case's pending messages, including outbox entries. A resolve with no matching open case is recorded and ignored.
 
@@ -48,7 +48,7 @@ User ack and user resolve are actions on a case. A user resolve closes the case.
 
 Severity is a fixed ordered set owned by core, from lowest to highest: `info`, `warning`, `error`, `critical`. A notify whose severity is not one of these is invalid.
 
-The current code still accepts any non-empty severity string. Enforcing the fixed set belongs to the #9 implementation.
+The current code still accepts any non-empty severity string. Enforcing the fixed set belongs to the #10 implementation.
 
 ### Severity changes
 
@@ -125,6 +125,16 @@ One-time notices go through consolidation. One-time remains a setting on the rou
 Each target has a flag that opts it in to resolution notices. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation.
 
 When a case closes, resolution notices use the opt-in flags on the case's current escalation level. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
+
+## Implementation steps for #10
+
+Each step is one commit and one sub-issue. Leave mutes, acks, user resolves, and consolidation to their later issues. If a small storage field is needed so later work can honor an existing decision, keep it minimal.
+
+- 10.1 Fixed severity: accept only `info`, `warning`, `error`, and `critical`, lowest to highest. A notify whose severity is not one of these is invalid. Remove the `severity_decrease` alias from the HTTP adapter. The only field name is `severitydecrease`.
+- 10.2 Severity changes: raise an open case on a higher severity. Lower it only when `severitydecrease` is set and the new severity is lower. When an open case exists and the incoming notify's severity is less than or equal to the current case severity and `severitydecrease` is not set, stop after writing the input log. Do not go on to the routing-rule or one-time decision. Keep the case's start timestamp. If no case is open, a flagged notify opens one at its own severity. Do not use notify time to decide severity changes. Core adapter-failure notices use this same path, so a dead adapter's `critical` notice should raise an open `warning` case.
+- 10.3 One-time close: when an allowed notify matches a one-time routing rule and a case is open, close that case using the open-case lookup core already did. Clear that case's pending scheduled messages and outbox entries. The one-time notice is still logged and scheduled once. This happens only after the early exit in 10.2.
+- 10.4 Schedule placement: escalation levels are 0 through 255. Compute the current escalation level from the time elapsed since the case opened. Starting a level schedules a message immediately. On a severity change, delete every pending scheduled message for that case and start the new severity's schedule immediately. Leave messages already in the outbox alone. Until #11 defines the full schedule configuration, read only the minimum needed from the existing interim topic configuration, and a case with no schedule stays on level 0. Do not build the full escalation scheduler (#17/#18) or the full topic configuration (#11/#12).
+- 10.5 Resolution notices: each target has a flag that opts it in to resolution notices, off by default. When a source resolve or a one-time route closes a case, queue a resolution notice for the opted-in targets on the case's current escalation level. A held resolution notice carries a resolution-notice flag so closing the case does not drop it.
 
 ## Open questions
 

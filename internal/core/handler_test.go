@@ -48,7 +48,65 @@ func TestNewNotifyOpensCaseAndQueuesSend(t *testing.T) {
 	}
 }
 
-func TestRepeatLeavesOpenCaseUnchanged(t *testing.T) {
+func TestUnflaggedLowerOrEqualRepeatStopsAfterInputLog(t *testing.T) {
+	h, store := newTestHandler(t)
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations: map[string]string{
+			"info": `{"one_time":true}`,
+		},
+		AckLimits: "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, severity := range []string{"warning", "info"} {
+		repeat := testNotify("n-"+severity, severity)
+		repeat.Time = first.Time.Add(time.Minute)
+		if err := h.Submit(context.Background(), repeat); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	after, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.ID != opened.ID || after.Severity != "warning" {
+		t.Fatalf("case after unflagged repeat = %#v, want unchanged warning case", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed: %v -> %v", opened.StartedAt, after.StartedAt)
+	}
+
+	due, err := store.ListDueScheduledMessages(first.Time.Add(2 * time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 {
+		t.Fatalf("unflagged repeat queued another send: %#v", due)
+	}
+
+	logs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != 3 {
+		t.Fatalf("input log count = %d, want 3", len(logs))
+	}
+}
+
+func TestHigherSeverityRaisesOpenCase(t *testing.T) {
 	h, store := newTestHandler(t)
 	first := testNotify("n-1", "warning")
 	if err := h.Submit(context.Background(), first); err != nil {
@@ -59,9 +117,9 @@ func TestRepeatLeavesOpenCaseUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	repeat := testNotify("n-2", "critical")
-	repeat.Time = first.Time.Add(time.Minute)
-	if err := h.Submit(context.Background(), repeat); err != nil {
+	raise := testNotify("n-2", "critical")
+	raise.Time = first.Time.Add(-time.Hour) // notify time must not decide the change
+	if err := h.Submit(context.Background(), raise); err != nil {
 		t.Fatal(err)
 	}
 
@@ -69,24 +127,192 @@ func TestRepeatLeavesOpenCaseUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after == nil || after.ID != opened.ID || after.Severity != "warning" {
-		t.Fatalf("case after repeat = %#v, want unchanged warning case", after)
+	if after == nil || after.ID != opened.ID || after.Severity != "critical" {
+		t.Fatalf("case after raise = %#v, want critical", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed on raise: %v -> %v", opened.StartedAt, after.StartedAt)
+	}
+}
+
+func TestSeverityDecreaseLowersOnlyWhenLower(t *testing.T) {
+	h, store := newTestHandler(t)
+	first := testNotify("n-1", "error")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	due, err := store.ListDueScheduledMessages(repeat.Time.Add(time.Second))
+	same := testNotify("n-2", "error")
+	same.SeverityDecrease = true
+	if err := h.Submit(context.Background(), same); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.Severity != "error" {
+		t.Fatalf("flagged equal severity changed case: %#v", after)
+	}
+
+	lower := testNotify("n-3", "warning")
+	lower.SeverityDecrease = true
+	lower.Time = first.Time.Add(-time.Hour)
+	if err := h.Submit(context.Background(), lower); err != nil {
+		t.Fatal(err)
+	}
+	after, err = store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.ID != opened.ID || after.Severity != "warning" {
+		t.Fatalf("case after flagged lower = %#v, want warning", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed on lower: %v -> %v", opened.StartedAt, after.StartedAt)
+	}
+}
+
+func TestFlaggedNotifyOpensCaseWhenNoneOpen(t *testing.T) {
+	h, store := newTestHandler(t)
+	notice := testNotify("n-1", "info")
+	notice.SeverityDecrease = true
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(notice.Source, notice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened == nil || opened.Severity != "info" {
+		t.Fatalf("flagged notify with no case = %#v, want info case", opened)
+	}
+}
+
+func TestOpenCaseWithoutScheduleStaysOnLevelZero(t *testing.T) {
+	h, store := newTestHandler(t)
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(notice.Source, notice.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened == nil || opened.EscalationLevel != 0 {
+		t.Fatalf("unscheduled case = %#v, want level 0", opened)
+	}
+}
+
+func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
+	h, store := newTestHandler(t)
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations: map[string]string{
+			"warning":  `{"levels":[{"after":"10m"},{"after":"20m"}]}`,
+			"critical": `{"levels":[{"after":"5m"},{"after":"15m"}]}`,
+		},
+		AckLimits: "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened == nil || opened.EscalationLevel != 0 {
+		t.Fatalf("opened case = %#v", opened)
+	}
+
+	due, err := store.ListDueScheduledMessages(first.Time.Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(due) != 1 {
-		t.Fatalf("repeat queued another send: %#v", due)
+		t.Fatalf("scheduled after open = %#v", due)
+	}
+	if _, err := store.MoveScheduledMessageToOutbox(due[0].ID, first.Time); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
+		CaseID:  &opened.ID,
+		DueAt:   first.Time.Add(time.Minute),
+		Payload: "pending-repeat",
+	}); err != nil {
+		t.Fatal(err)
 	}
 
-	logs, err := store.ReadInputLog()
+	h.Now = func() time.Time { return first.Time.Add(12 * time.Minute) }
+	raise := testNotify("n-2", "critical")
+	raise.ReceivedAt = first.Time.Add(12 * time.Minute)
+	if err := h.Submit(context.Background(), raise); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := store.FindOpenCase(first.Source, first.Subject)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(logs) != 2 {
-		t.Fatalf("input log count = %d, want 2", len(logs))
+	if after == nil || after.Severity != "critical" || after.EscalationLevel != 1 {
+		t.Fatalf("case after raise = %#v, want critical on level 1", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed: %v -> %v", opened.StartedAt, after.StartedAt)
+	}
+
+	pending, err := store.ListDueScheduledMessages(raise.ReceivedAt.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].Payload == "pending-repeat" {
+		t.Fatalf("scheduled after severity change = %#v, want the immediate new send", pending)
+	}
+	outbox, err := store.ListDueOutboxEntries(raise.ReceivedAt.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox) != 1 {
+		t.Fatalf("outbox after severity change = %#v, want the earlier send left alone", outbox)
+	}
+}
+
+func TestDeadAdapterCriticalRaisesOpenWarningCase(t *testing.T) {
+	h, store := newTestHandler(t)
+	warning := AdapterFailureNotice(DirectionInfluent, "http", SeverityWarning, "failed", "panic")
+	if err := h.Submit(context.Background(), warning); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(warning.Source, warning.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened == nil || opened.Severity != "warning" {
+		t.Fatalf("failure case = %#v", opened)
+	}
+
+	dead := AdapterFailureNotice(DirectionInfluent, "http", SeverityCritical, "dead", "stopped")
+	if err := h.Submit(context.Background(), dead); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.FindOpenCase(warning.Source, warning.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.ID != opened.ID || after.Severity != "critical" {
+		t.Fatalf("dead adapter case = %#v, want raised critical", after)
+	}
+	if !after.StartedAt.Equal(opened.StartedAt) {
+		t.Fatalf("StartedAt changed on adapter raise: %v -> %v", opened.StartedAt, after.StartedAt)
 	}
 }
 
@@ -137,6 +363,122 @@ func TestOneTimeNoticeQueuesSendAndWritesNoCase(t *testing.T) {
 	}
 	if opened == nil {
 		t.Fatal("critical on the same topic should open a case")
+	}
+}
+
+func TestOneTimeRouteClosesOpenCaseAfterEarlyExit(t *testing.T) {
+	h, store := newTestHandler(t)
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations: map[string]string{
+			"info":     `{"one_time":true}`,
+			"warning":  `{"one_time":false}`,
+			"critical": `{"one_time":true}`,
+		},
+		AckLimits: "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	opened, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened == nil {
+		t.Fatal("expected an open warning case")
+	}
+	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
+		CaseID:  &opened.ID,
+		DueAt:   first.Time,
+		Payload: "pending-repeat",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dueBefore, err := store.ListDueScheduledMessages(first.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dueBefore) != 2 {
+		t.Fatalf("scheduled before one-time close = %#v", dueBefore)
+	}
+	if _, err := store.MoveScheduledMessageToOutbox(dueBefore[0].ID, first.Time); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unflagged lower one-time notify must stop at the early exit and leave the case.
+	early := testNotify("n-early", "info")
+	if err := h.Submit(context.Background(), early); err != nil {
+		t.Fatal(err)
+	}
+	still, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if still == nil || still.ID != opened.ID {
+		t.Fatalf("early-exit one-time notify closed the case: %#v", still)
+	}
+
+	closeNotice := testNotify("n-close", "critical")
+	if err := h.Submit(context.Background(), closeNotice); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found != nil {
+		t.Fatalf("one-time route left the case open: %#v", found)
+	}
+	due, err := store.ListDueScheduledMessages(closeNotice.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || due[0].CaseID != nil {
+		t.Fatalf("one-time close scheduled = %#v, want one send with no case", due)
+	}
+	outbox, err := store.ListDueOutboxEntries(closeNotice.Time.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outbox) != 0 {
+		t.Fatalf("one-time close left outbox entries: %#v", outbox)
+	}
+}
+
+func TestFlaggedEqualOneTimeRouteClosesOpenCase(t *testing.T) {
+	h, store := newTestHandler(t)
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations: map[string]string{
+			"warning": `{"one_time":true}`,
+		},
+		AckLimits: "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	flagged := testNotify("n-2", "warning")
+	flagged.SeverityDecrease = true
+	if err := h.Submit(context.Background(), flagged); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found != nil {
+		t.Fatalf("flagged equal one-time route left the case open: %#v", found)
 	}
 }
 
@@ -229,6 +571,89 @@ func TestResolveClosesCaseAndClearsPending(t *testing.T) {
 	}
 }
 
+func TestResolveQueuesResolutionNoticeForOptedInTargets(t *testing.T) {
+	h, store := newTestHandler(t)
+	opted, err := store.CreateTarget(storage.Target{Definition: `{"channel":"slog","recipient":"ops","resolution_notice":true}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateTarget(storage.Target{Definition: `{"channel":"slog","recipient":"dev"}`}); err != nil {
+		t.Fatal(err)
+	}
+
+	notice := testNotify("n-1", "critical")
+	if err := h.Submit(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+
+	resolve := Notice{
+		ID:      "r-1",
+		Source:  notice.Source,
+		Type:    TypeResolve,
+		Subject: notice.Subject,
+		Time:    notice.Time.Add(time.Minute),
+	}
+	if err := h.Submit(context.Background(), resolve); err != nil {
+		t.Fatal(err)
+	}
+
+	due, err := store.ListDueScheduledMessages(resolve.Time.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) != 1 || !due[0].ResolutionNotice || due[0].CaseID != nil {
+		t.Fatalf("resolution notices = %#v, want one held flag for target %d", due, opted.ID)
+	}
+}
+
+func TestOneTimeCloseQueuesResolutionNotice(t *testing.T) {
+	h, store := newTestHandler(t)
+	if _, err := store.CreateTarget(storage.Target{Definition: `{"resolution_notice":true}`}); err != nil {
+		t.Fatal(err)
+	}
+	first := testNotify("n-1", "warning")
+	if err := h.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddTopic(storage.TopicConfig{
+		Topic:         "infra.storage",
+		Configuration: "{}",
+		Escalations:   map[string]string{"critical": `{"one_time":true}`},
+		AckLimits:     "{}",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	closeNotice := testNotify("n-2", "critical")
+	if err := h.Submit(context.Background(), closeNotice); err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindOpenCase(first.Source, first.Subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found != nil {
+		t.Fatalf("one-time close left case open: %#v", found)
+	}
+	due, err := store.ListDueScheduledMessages(closeNotice.Time.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawOneTime, sawResolution bool
+	for _, msg := range due {
+		if msg.ResolutionNotice {
+			sawResolution = true
+			continue
+		}
+		if msg.CaseID == nil {
+			sawOneTime = true
+		}
+	}
+	if !sawOneTime || !sawResolution {
+		t.Fatalf("one-time close scheduled = %#v, want one-time send and resolution notice", due)
+	}
+}
+
 func TestResolveWithNoCaseIsRecordedAndIgnored(t *testing.T) {
 	h, store := newTestHandler(t)
 	resolve := Notice{
@@ -264,6 +689,12 @@ func TestSubmitReturnsWithoutErrorOnlyAfterSave(t *testing.T) {
 	err := h.Submit(context.Background(), notice)
 	if !IsInvalid(err) {
 		t.Fatalf("invalid notice err = %v", err)
+	}
+
+	badSeverity := testNotify("n-bad", "fatal")
+	err = h.Submit(context.Background(), badSeverity)
+	if !IsInvalid(err) {
+		t.Fatalf("invalid severity err = %v", err)
 	}
 	logs, err := store.ReadInputLog()
 	if err != nil {
