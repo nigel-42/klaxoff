@@ -19,6 +19,7 @@ type Storage interface {
 	ListOpenCases() ([]Case, error)
 	ListOpenCasesForTopic(topic string) ([]Case, error)
 	ListCasesDueForEscalation(now time.Time) ([]Case, error)
+	NextEscalationDueAt() (*time.Time, error)
 
 	AddScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
 	NextScheduledDueAt() (*time.Time, error)

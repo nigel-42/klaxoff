@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/nigel-42/klaxoff/internal/adaptercli"
 	"github.com/nigel-42/klaxoff/internal/config"
@@ -111,7 +110,7 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 	}
 	_ = supervisor
 	handler := &core.Handler{Store: store, Logger: logger}
-	go handler.RunEscalationLoop(ctx, time.Second)
+	go handler.RunDueMessageLoop(ctx)
 	<-ctx.Done()
 	stop()
 	return nil

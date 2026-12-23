@@ -154,6 +154,31 @@ func (s *Store) ListCasesDueForEscalation(now time.Time) ([]Case, error) {
 	return out, nil
 }
 
+// NextEscalationDueAt returns the earliest next_escalation_at among open cases.
+// A nil time means no open case has a next escalation time.
+func (s *Store) NextEscalationDueAt() (*time.Time, error) {
+	var due sql.NullString
+	err := s.db.QueryRow(`
+		SELECT next_escalation_at FROM cases
+		WHERE next_escalation_at IS NOT NULL AND next_escalation_at != ''
+		ORDER BY next_escalation_at, id LIMIT 1
+	`).Scan(&due)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("next escalation due time: %w", err)
+	}
+	if !due.Valid || due.String == "" {
+		return nil, nil
+	}
+	t, err := parseTime(due.String)
+	if err != nil {
+		return nil, fmt.Errorf("next escalation due time: %w", err)
+	}
+	return &t, nil
+}
+
 // ListOpenCasesForTopic returns open cases stored for one topic.
 func (s *Store) ListOpenCasesForTopic(topic string) ([]Case, error) {
 	rows, err := s.db.Query(`

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/storage"
@@ -21,6 +22,11 @@ type Handler struct {
 	Store  storage.Storage
 	Now    func() time.Time
 	Logger *slog.Logger
+
+	wakeMu sync.Mutex
+	wakeCh chan struct{}
+
+	sendScheduled func(ctx context.Context, msg storage.ScheduledMessage, now time.Time) error
 }
 
 type pendingReport struct {
@@ -72,6 +78,7 @@ func (h *Handler) Submit(ctx context.Context, notice Notice) error {
 	if err := h.Store.SaveIncomingNotice(write); err != nil {
 		return Temporary(err)
 	}
+	h.NotifyDueWork()
 	for _, report := range reports {
 		h.reportInternal(ctx, notice, report)
 	}
