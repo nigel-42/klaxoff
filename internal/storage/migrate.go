@@ -70,12 +70,12 @@ func applyCurrentSchema(db *sql.DB, version int) error {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			definition TEXT NOT NULL
 		)`,
-		`CREATE TABLE influent_channels (
+		`CREATE TABLE influent_adapter_config (
 			name TEXT PRIMARY KEY,
 			settings TEXT NOT NULL,
 			blob_version INTEGER NOT NULL
 		)`,
-		`CREATE TABLE effluent_channels (
+		`CREATE TABLE effluent_adapter_config (
 			name TEXT PRIMARY KEY,
 			settings TEXT NOT NULL,
 			blob_version INTEGER NOT NULL

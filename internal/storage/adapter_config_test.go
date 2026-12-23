@@ -2,60 +2,83 @@ package storage
 
 import "testing"
 
-func TestChannelSettingsBlobAndVersion(t *testing.T) {
+func TestAdapterConfigBlobAndVersion(t *testing.T) {
 	store := openTestStore(t)
 
-	if err := store.SetInfluentChannel(ChannelConfig{
+	if err := store.SaveInfluentAdapterConfig(AdapterConfig{
 		Name:        "http",
 		Settings:    `{"port":8080}`,
 		BlobVersion: 2,
 	}); err != nil {
-		t.Fatalf("SetInfluentChannel: %v", err)
+		t.Fatalf("SaveInfluentAdapterConfig: %v", err)
 	}
-	got, err := store.GetInfluentChannel("http")
+	got, err := store.GetInfluentAdapterConfig("http")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got == nil || got.Settings != `{"port":8080}` || got.BlobVersion != 2 {
-		t.Fatalf("GetInfluentChannel = %#v", got)
+		t.Fatalf("GetInfluentAdapterConfig = %#v", got)
 	}
 
-	if err := store.SaveEffluentChannel(ChannelConfig{
+	if err := store.SaveEffluentAdapterConfig(AdapterConfig{
 		Name:        "slog",
 		Settings:    `{"level":"info"}`,
 		BlobVersion: 1,
 	}); err != nil {
-		t.Fatalf("SaveEffluentChannel: %v", err)
+		t.Fatalf("SaveEffluentAdapterConfig: %v", err)
 	}
-	got, err = store.GetEffluentChannel("slog")
+	got, err = store.GetEffluentAdapterConfig("slog")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got == nil || got.Settings != `{"level":"info"}` || got.BlobVersion != 1 {
-		t.Fatalf("GetEffluentChannel = %#v", got)
+		t.Fatalf("GetEffluentAdapterConfig = %#v", got)
 	}
 
-	if err := store.SaveEffluentChannel(ChannelConfig{
+	if err := store.SaveEffluentAdapterConfig(AdapterConfig{
 		Name:        "slog",
 		Settings:    `{"level":"debug"}`,
 		BlobVersion: 3,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = store.GetEffluentChannel("slog")
+	got, err = store.GetEffluentAdapterConfig("slog")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Settings != `{"level":"debug"}` || got.BlobVersion != 3 {
-		t.Fatalf("updated effluent channel = %#v", got)
+		t.Fatalf("updated effluent adapter config = %#v", got)
 	}
 
-	listed, err := store.ListEffluentChannels()
+	listed, err := store.ListEffluentAdapterConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(listed) != 1 || listed[0].Name != "slog" {
-		t.Fatalf("ListEffluentChannels = %#v", listed)
+		t.Fatalf("ListEffluentAdapterConfig = %#v", listed)
+	}
+}
+
+func TestAdapterConfigTablesUseRenamedSchemaNames(t *testing.T) {
+	store := openTestStore(t)
+
+	for _, name := range []string{"influent_adapter_config", "effluent_adapter_config"} {
+		exists, err := tableExists(store.db, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Fatalf("missing table %s", name)
+		}
+	}
+	for _, name := range []string{"influent_channels", "effluent_channels"} {
+		exists, err := tableExists(store.db, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exists {
+			t.Fatalf("legacy table %s is still present", name)
+		}
 	}
 }
 

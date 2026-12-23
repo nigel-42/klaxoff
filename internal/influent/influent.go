@@ -3,9 +3,12 @@ package influent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"sync"
 
 	"github.com/nigel-42/klaxoff/internal/core"
+	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
 // Sink accepts a notice from an adapter. A nil error means it is safe to
@@ -15,10 +18,23 @@ type Sink interface {
 	Submit(ctx context.Context, notice core.Notice) error
 }
 
-// Adapter is one compiled-in input plugin. Start runs until ctx is cancelled.
+// Options are opaque launch inputs passed to an adapter. Core does not
+// interpret Config or Setup.
+type Options struct {
+	Config    json.RawMessage
+	Setup     json.RawMessage
+	LookupEnv func(string) (string, bool)
+	Store     storage.Storage
+}
+
+// Adapter is one compiled-in input plugin. Prepare runs before the run loop
+// so startup, config, and bind errors fail launch. Start runs until ctx is
+// cancelled. Health reports whether a running adapter is still healthy.
 type Adapter interface {
 	Name() string
+	Prepare(ctx context.Context, opts Options) error
 	Start(ctx context.Context, sink Sink) error
+	Health(ctx context.Context) error
 }
 
 // Registry holds compiled-in adapters. Only enabled names are returned.
@@ -37,6 +53,12 @@ func (r *Registry) Register(name string, factory func() Adapter) {
 		r.factories = map[string]func() Adapter{}
 	}
 	r.factories[name] = factory
+}
+
+// Lookup returns the factory for a compiled-in adapter.
+func (r *Registry) Lookup(name string) (func() Adapter, bool) {
+	factory, ok := r.factories[name]
+	return factory, ok
 }
 
 // Enable returns adapters for the enabled names, in the given order.
@@ -79,9 +101,24 @@ func (r *Registry) Available(names []string) []Adapter {
 	return out
 }
 
+var (
+	compiledMu       sync.Mutex
+	compiledRegistry = NewRegistry()
+)
+
+// RegisterCompiled adds an adapter factory to the production registry.
+// Adapter files call this from init() so adding a file does not require
+// editing core.
+func RegisterCompiled(name string, factory func() Adapter) {
+	compiledMu.Lock()
+	defer compiledMu.Unlock()
+	compiledRegistry.Register(name, factory)
+}
+
 // CompiledRegistry returns the influent adapters compiled into the production
-// binary. The HTTP adapter is added in a later step. Test adapters are not
-// registered here.
+// binary. Test adapters are not registered here.
 func CompiledRegistry() *Registry {
-	return NewRegistry()
+	compiledMu.Lock()
+	defer compiledMu.Unlock()
+	return compiledRegistry
 }

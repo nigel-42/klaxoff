@@ -41,10 +41,10 @@ var currentSchema = []tableSchema{
 	{name: "targets", columns: []string{
 		"id", "definition",
 	}},
-	{name: "influent_channels", columns: []string{
+	{name: "influent_adapter_config", columns: []string{
 		"name", "settings", "blob_version",
 	}},
-	{name: "effluent_channels", columns: []string{
+	{name: "effluent_adapter_config", columns: []string{
 		"name", "settings", "blob_version",
 	}},
 	{name: "settings", columns: []string{

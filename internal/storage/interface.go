@@ -54,11 +54,11 @@ type Storage interface {
 	CreateTarget(target Target) (*Target, error)
 	DeleteTarget(id int64) error
 
-	GetInfluentChannel(name string) (*ChannelConfig, error)
-	SetInfluentChannel(cfg ChannelConfig) error
-	GetEffluentChannel(name string) (*ChannelConfig, error)
-	SaveEffluentChannel(cfg ChannelConfig) error
-	ListEffluentChannels() ([]ChannelConfig, error)
+	GetInfluentAdapterConfig(name string) (*AdapterConfig, error)
+	SaveInfluentAdapterConfig(cfg AdapterConfig) error
+	GetEffluentAdapterConfig(name string) (*AdapterConfig, error)
+	SaveEffluentAdapterConfig(cfg AdapterConfig) error
+	ListEffluentAdapterConfig() ([]AdapterConfig, error)
 
 	GetTimezone() (string, error)
 	SetTimezone(timezone string) error
@@ -142,9 +142,9 @@ type Target struct {
 	Definition string
 }
 
-// ChannelConfig is a plugin settings blob and its version. Storage saves the
+// AdapterConfig is a plugin settings blob and its version. Storage saves the
 // blob as given; the core asks the plugin to validate before calling save.
-type ChannelConfig struct {
+type AdapterConfig struct {
 	Name        string
 	Settings    string
 	BlobVersion int

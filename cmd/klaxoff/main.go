@@ -10,18 +10,25 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/nigel-42/klaxoff/internal/adaptercli"
 	"github.com/nigel-42/klaxoff/internal/config"
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/influent"
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
+var stdout io.Writer = os.Stdout
+
 func main() {
-	os.Exit(run(os.Args[1:], os.LookupEnv, os.Stderr))
+	os.Exit(run(os.Args[1:], os.LookupEnv, os.Environ(), os.Stderr))
 }
 
-func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer) int {
-	cfg, _, err := config.Load(args, lookupEnv)
+func run(args []string, lookupEnv func(string) (string, bool), environ []string, stderr io.Writer) int {
+	if code, handled := dispatchAdapterCLI(args, stdout, stderr); handled {
+		return code
+	}
+
+	cfg, _, err := config.LoadEnviron(args, lookupEnv, environ)
 	if err != nil {
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		return 1
@@ -62,7 +69,7 @@ func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := serve(ctx, cfg, store, logger, influent.CompiledRegistry()); err != nil {
+	if err := serve(ctx, cfg, store, logger, influent.CompiledRegistry(), lookupEnv); err != nil {
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		logger.Error("klaxoff run failed", "err", err)
 		return 1
@@ -72,50 +79,89 @@ func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer)
 	return 0
 }
 
-func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry) error {
-	handler := &core.Handler{Store: store}
-	adapters := registry.Available(cfg.InfluentPlugins)
-	for _, name := range cfg.InfluentPlugins {
-		if !adapterStarted(adapters, name) {
-			logger.Info("influent plugin not available", "name", name)
-		}
+func dispatchAdapterCLI(args []string, stdout, stderr io.Writer) (int, bool) {
+	if len(args) < 3 || !adaptercli.IsDirection(args[0]) {
+		return 0, false
 	}
-
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	errCh := make(chan error, len(adapters))
-	var wg sync.WaitGroup
-	for _, adapter := range adapters {
-		logger.Info("starting influent adapter", "name", adapter.Name())
-		wg.Add(1)
-		go func(a influent.Adapter) {
-			defer wg.Done()
-			if err := a.Start(runCtx, handler); err != nil && runCtx.Err() == nil {
-				errCh <- fmt.Errorf("influent adapter %s: %w", a.Name(), err)
-				cancel()
-			}
-		}(adapter)
+	fn, ok := adaptercli.Lookup(args[0], args[1], args[2])
+	if !ok {
+		fmt.Fprintf(stderr, "klaxoff: unknown %s adapter command %s %s\n", args[0], args[1], args[2])
+		return 1, true
 	}
-
-	var runErr error
-	select {
-	case <-ctx.Done():
-	case runErr = <-errCh:
-	}
-	cancel()
-	wg.Wait()
-	for _, adapter := range adapters {
-		logger.Info("stopped influent adapter", "name", adapter.Name())
-	}
-	return runErr
+	return fn(args[3:], stdout, stderr), true
 }
 
-func adapterStarted(adapters []influent.Adapter, name string) bool {
-	for _, adapter := range adapters {
-		if adapter.Name() == name {
-			return true
-		}
+type preparedAdapter struct {
+	name    string
+	factory func() influent.Adapter
+	opts    influent.Options
+	adapter influent.Adapter
+}
+
+func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool)) error {
+	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv)
+	if err != nil {
+		return err
 	}
-	return false
+	_ = supervisor
+	<-ctx.Done()
+	stop()
+	return nil
+}
+
+func startSupervisor(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool)) (*Supervisor, func(), error) {
+	handler := &core.Handler{Store: store}
+
+	prepared, err := prepareAdapters(ctx, cfg, store, registry, lookupEnv)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	supervisor := newSupervisor(cfg, handler, logger)
+	runCtx, cancel := context.WithCancel(ctx)
+
+	var wg sync.WaitGroup
+	for _, item := range prepared {
+		logger.Info("starting influent adapter", "name", item.name)
+		supervised := supervisor.add(item)
+		wg.Add(1)
+		go func(supervised *supervisedAdapter) {
+			defer wg.Done()
+			supervisor.run(runCtx, supervised)
+			logger.Info("stopped influent adapter", "name", supervised.item.name)
+		}(supervised)
+	}
+
+	stop := func() {
+		cancel()
+		wg.Wait()
+	}
+	return supervisor, stop, nil
+}
+
+func prepareAdapters(ctx context.Context, cfg config.Config, store storage.Storage, registry *influent.Registry, lookupEnv func(string) (string, bool)) ([]preparedAdapter, error) {
+	seen := map[string]struct{}{}
+	out := make([]preparedAdapter, 0, len(cfg.InfluentPlugins))
+	for _, name := range cfg.InfluentPlugins {
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		factory, ok := registry.Lookup(name)
+		if !ok {
+			return nil, fmt.Errorf("unknown influent plugin %q", name)
+		}
+		opts := influent.Options{
+			Config:    cfg.InfluentConfig[name],
+			Setup:     cfg.InfluentSetup[name],
+			LookupEnv: config.ScopedInfluentLookup(name, lookupEnv),
+			Store:     store,
+		}
+		adapter := factory()
+		if err := adapter.Prepare(ctx, opts); err != nil {
+			return nil, fmt.Errorf("influent adapter %s: %w", name, err)
+		}
+		out = append(out, preparedAdapter{name: name, factory: factory, opts: opts, adapter: adapter})
+	}
+	return out, nil
 }

@@ -6,76 +6,76 @@ import (
 	"strconv"
 )
 
-// GetInfluentChannel returns an influent channel's settings blob and version.
-func (s *Store) GetInfluentChannel(name string) (*ChannelConfig, error) {
-	return getChannel(s.db, "influent_channels", name)
+// GetInfluentAdapterConfig returns an influent adapter's settings blob and version.
+func (s *Store) GetInfluentAdapterConfig(name string) (*AdapterConfig, error) {
+	return getAdapterConfig(s.db, "influent_adapter_config", name)
 }
 
-// SetInfluentChannel saves an influent channel settings blob and version.
+// SaveInfluentAdapterConfig saves an influent adapter settings blob and version.
 // The caller is responsible for plugin validation before this save.
-func (s *Store) SetInfluentChannel(cfg ChannelConfig) error {
-	return saveChannel(s.db, "influent_channels", cfg)
+func (s *Store) SaveInfluentAdapterConfig(cfg AdapterConfig) error {
+	return saveAdapterConfig(s.db, "influent_adapter_config", cfg)
 }
 
-// GetEffluentChannel returns an effluent channel's settings blob and version.
-func (s *Store) GetEffluentChannel(name string) (*ChannelConfig, error) {
-	return getChannel(s.db, "effluent_channels", name)
+// GetEffluentAdapterConfig returns an effluent adapter's settings blob and version.
+func (s *Store) GetEffluentAdapterConfig(name string) (*AdapterConfig, error) {
+	return getAdapterConfig(s.db, "effluent_adapter_config", name)
 }
 
-// SaveEffluentChannel saves an effluent channel settings blob and version.
+// SaveEffluentAdapterConfig saves an effluent adapter settings blob and version.
 // The caller is responsible for plugin validation before this save.
-func (s *Store) SaveEffluentChannel(cfg ChannelConfig) error {
-	return saveChannel(s.db, "effluent_channels", cfg)
+func (s *Store) SaveEffluentAdapterConfig(cfg AdapterConfig) error {
+	return saveAdapterConfig(s.db, "effluent_adapter_config", cfg)
 }
 
-// ListEffluentChannels returns configured effluent channels.
-func (s *Store) ListEffluentChannels() ([]ChannelConfig, error) {
-	rows, err := s.db.Query(`SELECT name, settings, blob_version FROM effluent_channels ORDER BY name`)
+// ListEffluentAdapterConfig returns configured effluent adapters.
+func (s *Store) ListEffluentAdapterConfig() ([]AdapterConfig, error) {
+	rows, err := s.db.Query(`SELECT name, settings, blob_version FROM effluent_adapter_config ORDER BY name`)
 	if err != nil {
-		return nil, fmt.Errorf("list effluent channels: %w", err)
+		return nil, fmt.Errorf("list effluent adapter config: %w", err)
 	}
 	defer rows.Close()
 
-	var out []ChannelConfig
+	var out []AdapterConfig
 	for rows.Next() {
-		var cfg ChannelConfig
+		var cfg AdapterConfig
 		if err := rows.Scan(&cfg.Name, &cfg.Settings, &cfg.BlobVersion); err != nil {
-			return nil, fmt.Errorf("list effluent channels: %w", err)
+			return nil, fmt.Errorf("list effluent adapter config: %w", err)
 		}
 		out = append(out, cfg)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list effluent channels: %w", err)
+		return nil, fmt.Errorf("list effluent adapter config: %w", err)
 	}
 	if out == nil {
-		out = []ChannelConfig{}
+		out = []AdapterConfig{}
 	}
 	return out, nil
 }
 
-func getChannel(db *sql.DB, table, name string) (*ChannelConfig, error) {
-	var cfg ChannelConfig
+func getAdapterConfig(db *sql.DB, table, name string) (*AdapterConfig, error) {
+	var cfg AdapterConfig
 	err := db.QueryRow(`SELECT name, settings, blob_version FROM `+table+` WHERE name = ?`, name).
 		Scan(&cfg.Name, &cfg.Settings, &cfg.BlobVersion)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("get channel %s: %w", name, err)
+		return nil, fmt.Errorf("get adapter config %s: %w", name, err)
 	}
 	return &cfg, nil
 }
 
-func saveChannel(db *sql.DB, table string, cfg ChannelConfig) error {
+func saveAdapterConfig(db *sql.DB, table string, cfg AdapterConfig) error {
 	if cfg.Name == "" {
-		return fmt.Errorf("save channel: name is required")
+		return fmt.Errorf("save adapter config: name is required")
 	}
 	_, err := db.Exec(`
 		INSERT INTO `+table+` (name, settings, blob_version) VALUES (?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET settings = excluded.settings, blob_version = excluded.blob_version
 	`, cfg.Name, cfg.Settings, cfg.BlobVersion)
 	if err != nil {
-		return fmt.Errorf("save channel %s: %w", cfg.Name, err)
+		return fmt.Errorf("save adapter config %s: %w", cfg.Name, err)
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDefaults(t *testing.T) {
@@ -29,6 +30,21 @@ func TestDefaults(t *testing.T) {
 	}
 	if cfg.LogLevel != "error" {
 		t.Fatalf("log_level default = %q, want error", cfg.LogLevel)
+	}
+	if cfg.SupervisionHealthPollInterval != time.Second {
+		t.Fatalf("supervision_health_poll_interval default = %s, want 1s", cfg.SupervisionHealthPollInterval)
+	}
+	if cfg.SupervisionHealthFailureThreshold != 3 {
+		t.Fatalf("supervision_health_failure_threshold default = %d, want 3", cfg.SupervisionHealthFailureThreshold)
+	}
+	if cfg.SupervisionRestartBackoffInitial != 200*time.Millisecond {
+		t.Fatalf("supervision_restart_backoff_initial default = %s, want 200ms", cfg.SupervisionRestartBackoffInitial)
+	}
+	if cfg.SupervisionRestartBackoffMax != 5*time.Second {
+		t.Fatalf("supervision_restart_backoff_max default = %s, want 5s", cfg.SupervisionRestartBackoffMax)
+	}
+	if cfg.SupervisionDeadAfterFailures != 10 {
+		t.Fatalf("supervision_dead_after_failures default = %d, want 10", cfg.SupervisionDeadAfterFailures)
 	}
 }
 
@@ -327,5 +343,201 @@ func TestSlogLevelDefaultIsError(t *testing.T) {
 	}
 	if level.String() != "ERROR" {
 		t.Fatalf("default slog level = %s, want ERROR", level)
+	}
+}
+
+func TestLoadYAMLOpaqueInfluentConfigAndSetup(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\ninfluent_config:\n  http:\n    listen: \":9090\"\ninfluent_setup:\n  http:\n    keys:\n      - key: secret\n        sources:\n          - src\n")
+
+	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":9090"}` {
+		t.Fatalf("influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+	if string(cfg.InfluentSetup["http"]) != `{"keys":[{"key":"secret","sources":["src"]}]}` {
+		t.Fatalf("influent_setup.http = %s", cfg.InfluentSetup["http"])
+	}
+}
+
+func TestOpaqueAdapterConfigEnvAndFlagPrecedence(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\ninfluent_config:\n  http:\n    listen: \":8081\"\ninfluent_setup:\n  http:\n    keys: []\n")
+	setupFile := filepath.Join(t.TempDir(), "setup.json")
+	if err := os.WriteFile(setupFile, []byte(`{"keys":[{"key":"from-file","sources":["src"]}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":8082"}`,
+		"KLAXOFF_INFLUENT_SETUP_HTTP":  `{"keys":[{"key":"from-env","sources":["src"]}]}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":8082"}` {
+		t.Fatalf("env influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+	if string(cfg.InfluentSetup["http"]) != `{"keys":[{"key":"from-env","sources":["src"]}]}` {
+		t.Fatalf("env influent_setup.http = %s", cfg.InfluentSetup["http"])
+	}
+
+	cfg, _, err = Load([]string{
+		"--config", path,
+		"--influent-config", `http={"listen":":8083"}`,
+		"--influent-setup", "http=@" + setupFile,
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":8082"}`,
+		"KLAXOFF_INFLUENT_SETUP_HTTP":  `{"keys":[{"key":"from-env","sources":["src"]}]}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":8083"}` {
+		t.Fatalf("flag influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+	if string(cfg.InfluentSetup["http"]) != `{"keys":[{"key":"from-file","sources":["src"]}]}` {
+		t.Fatalf("flag influent_setup.http = %s", cfg.InfluentSetup["http"])
+	}
+}
+
+func TestOpaqueAdapterConfigFromEnvFileReference(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	configFile := filepath.Join(t.TempDir(), "http.json")
+	if err := os.WriteFile(configFile, []byte(`{"listen":":9091"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _, err := Load([]string{
+		"--config", missing,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": "@" + configFile,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":9091"}` {
+		t.Fatalf("influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+}
+
+func TestLoadEnvironDiscoversAdapterConfigNames(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	cfg, _, err := LoadEnviron([]string{
+		"--config", missing,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":7070"}`,
+	}), []string{"KLAXOFF_INFLUENT_CONFIG_HTTP={\"listen\":\":7070\"}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":7070"}` {
+		t.Fatalf("influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+}
+
+func TestScopedEnvLookupUsesPluginPrefix(t *testing.T) {
+	lookup := ScopedInfluentLookup("http", envMap(map[string]string{
+		"KLAXOFF_INFLUENT_HTTP_LISTEN": ":9191",
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":8080"}`,
+	}))
+	got, ok := lookup("LISTEN")
+	if !ok || got != ":9191" {
+		t.Fatalf("scoped LISTEN = %q ok=%v", got, ok)
+	}
+	if _, ok := lookup("CONFIG_HTTP"); ok {
+		t.Fatal("scoped lookup should not see unscoped config keys")
+	}
+
+	effluent := ScopedEffluentLookup("slog", envMap(map[string]string{
+		"KLAXOFF_EFFLUENT_SLOG_LEVEL": "debug",
+	}))
+	got, ok = effluent("level")
+	if !ok || got != "debug" {
+		t.Fatalf("scoped effluent level = %q ok=%v", got, ok)
+	}
+}
+
+func TestInvalidOpaqueAdapterJSONFails(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	_, _, err := Load([]string{
+		"--config", missing,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": "not-json",
+	}))
+	if err == nil {
+		t.Fatal("expected invalid JSON to fail")
+	}
+}
+
+func TestSupervisionConfigPrecedenceAndValidation(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\nsupervision_health_poll_interval: 2s\nsupervision_health_failure_threshold: 4\nsupervision_restart_backoff_initial: 300ms\nsupervision_restart_backoff_max: 6s\nsupervision_dead_after_failures: 11\n")
+
+	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
+		"KLAXOFF_SUPERVISION_HEALTH_POLL_INTERVAL":     "3s",
+		"KLAXOFF_SUPERVISION_HEALTH_FAILURE_THRESHOLD": "5",
+		"KLAXOFF_SUPERVISION_RESTART_BACKOFF_INITIAL":  "400ms",
+		"KLAXOFF_SUPERVISION_RESTART_BACKOFF_MAX":      "7s",
+		"KLAXOFF_SUPERVISION_DEAD_AFTER_FAILURES":      "12",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SupervisionHealthPollInterval != 3*time.Second || cfg.SupervisionHealthFailureThreshold != 5 {
+		t.Fatalf("env supervision = %#v", cfg)
+	}
+
+	cfg, _, err = Load([]string{
+		"--config", path,
+		"--supervision-health-poll-interval", "4s",
+		"--supervision-health-failure-threshold", "6",
+		"--supervision-restart-backoff-initial", "500ms",
+		"--supervision-restart-backoff-max", "8s",
+		"--supervision-dead-after-failures", "13",
+	}, envMap(map[string]string{
+		"KLAXOFF_SUPERVISION_HEALTH_POLL_INTERVAL":     "3s",
+		"KLAXOFF_SUPERVISION_HEALTH_FAILURE_THRESHOLD": "5",
+		"KLAXOFF_SUPERVISION_RESTART_BACKOFF_INITIAL":  "400ms",
+		"KLAXOFF_SUPERVISION_RESTART_BACKOFF_MAX":      "7s",
+		"KLAXOFF_SUPERVISION_DEAD_AFTER_FAILURES":      "12",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SupervisionHealthPollInterval != 4*time.Second {
+		t.Fatalf("flag poll interval = %s", cfg.SupervisionHealthPollInterval)
+	}
+	if cfg.SupervisionHealthFailureThreshold != 6 {
+		t.Fatalf("flag health threshold = %d", cfg.SupervisionHealthFailureThreshold)
+	}
+	if cfg.SupervisionRestartBackoffInitial != 500*time.Millisecond {
+		t.Fatalf("flag backoff initial = %s", cfg.SupervisionRestartBackoffInitial)
+	}
+	if cfg.SupervisionRestartBackoffMax != 8*time.Second {
+		t.Fatalf("flag backoff max = %s", cfg.SupervisionRestartBackoffMax)
+	}
+	if cfg.SupervisionDeadAfterFailures != 13 {
+		t.Fatalf("flag dead after = %d", cfg.SupervisionDeadAfterFailures)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg.InfluentPlugins = []string{"http"}
+	cfg.EffluentPlugins = []string{"slog"}
+	cfg.SupervisionDeadAfterFailures = 0
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected zero dead-after-failures to fail validation")
+	}
+	cfg.SupervisionDeadAfterFailures = 10
+	cfg.SupervisionHealthPollInterval = -time.Second
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected negative poll interval to fail validation")
 	}
 }
