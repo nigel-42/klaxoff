@@ -48,7 +48,7 @@ A successful healthcheck resets the consecutive-failure count and resets backoff
 
 `Supervisor.Restart` clears the failure counter and backoff, clears the dead state, and starts the adapter again, including a dead one. Restarting an adapter that is currently running stops it and starts it again. There is no UI or HTTP admin endpoint for this yet.
 
-Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffcore`, the subject is `influent/<adapterName>`, and the topic is `klaxoffcore.influent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. The helpers take a direction so effluent can later use `klaxoffcore.effluent.<adapterName>`. Failure to write an internal notice is logged and supervision continues.
+Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffCore`, the subject is `influent/<adapterName>`, and the topic is `klaxoffCore.influent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve` for that same source and subject. The helpers take a direction so effluent can later use `klaxoffCore.effluent.<adapterName>`. Failure to write an internal notice is logged and supervision continues. If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
 ### Opaque adapter config
 
