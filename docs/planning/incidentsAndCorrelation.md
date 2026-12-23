@@ -62,7 +62,7 @@ When an open case exists and the incoming notify's severity is less than or equa
 
 The current HTTP adapter still accepts the `severity_decrease` alias. Removing that alias belongs to implementation.
 
-When severity changes, the case's start timestamp stays the same. The case is placed on the new severity's schedule by the time elapsed since that start. Every pending scheduled message for that case is deleted, and the new severity's schedule is started. There is no grace window that keeps imminent scheduled messages. Existing acks on a case are cleared only when the case's severity goes up. A severity decrease keeps the existing ack.
+When severity changes, the case's start timestamp stays the same. The case is placed on the new severity's schedule by the time elapsed since that start. Every pending scheduled message for that case is deleted, and the new severity's schedule is started. There is no grace window that keeps imminent scheduled messages. Messages already in the outbox are left alone. Existing acks on a case are cleared only when the case's severity goes up. A severity decrease keeps the existing ack.
 
 The current code stores severity on a new case and leaves a repeat's case row unchanged. Repeat severity-change handling is not implemented yet.
 
@@ -74,7 +74,7 @@ Escalation levels are 0 through 255. A schedule is the topic + severity routing 
 
 Klaxoff computes the current escalation level from the time elapsed since the case opened. When a schedule for an escalation level is started, it schedules a message immediately, unless a mute is in effect or a live ack blocks that target. After that it repeats at the defined intervals. This immediate start applies to opening a case, advancing to the next escalation level, and both severity upgrades and downgrades.
 
-On a severity change, delete every pending scheduled message for that case and start the new severity's schedule. There is no grace window that keeps imminent scheduled messages. The case start timestamp still stays the same on a severity change, and the case is placed on the new severity's schedule by elapsed time since that start.
+On a severity change, delete every pending scheduled message for that case and start the new severity's schedule. There is no grace window that keeps imminent scheduled messages. Messages already in the outbox are left alone. The case start timestamp still stays the same on a severity change, and the case is placed on the new severity's schedule by elapsed time since that start.
 
 ### Mutes
 
@@ -86,6 +86,8 @@ There is no separate mute-override mechanism. A severity and escalation level th
 
 If the matching schedule and escalation level has a mute in effect for that target, no message is sent to that target.
 
+When a mute ends, Klaxoff waits for the next scheduled repeat, the same way it does when an ack expires.
+
 The time zone is stored in SQLite and can be overridden per schedule.
 
 ### Acks
@@ -94,7 +96,7 @@ Users will be able to send acks to Klaxoff. The ack transport is still TBD in #1
 
 An ack covers only the case that was acked, on the effluent targets it names. It can name specific effluent targets or all effluent targets for that case. A topic can have many open cases. A case is still identified by source + subject.
 
-Store an ack-received timestamp with the case for each acked target. The ack timeout is configured per escalation level. When the ack is older than that timeout, the ack is ignored and cleared. A timeout of 0 means acks are ignored on that level.
+Store an ack-received timestamp with the case for each acked target. An ack for a target that already has a live ack is ignored. The ack timeout is configured per escalation level. When the ack is older than that timeout, the ack is ignored and cleared. A timeout of 0 means acks are ignored on that level.
 
 When an ack expires, Klaxoff waits for the next scheduled repeat. It does not notify immediately. Messages that would have been sent during a live ack are dropped and are not placed in a digest.
 
@@ -112,7 +114,7 @@ The routing rule itself can opt out of cross-topic consolidation, so a one-time 
 
 Messages beyond the density are held, and a digest is produced. Duplicate messages in a digest are written once, with all of their timestamps noted. Core owns the density decision and holds the messages. Effluent adapters format the digest and split it for length or API limits.
 
-The digest is sent when the consolidation window ends. The digest counts as one message in the next consolidation window.
+A consolidation window is a fixed window that starts with the first message to that target under that consolidation rule. The digest is sent when the consolidation window ends. The digest counts as one message in the next consolidation window. If only one held message is left when the consolidation window ends, it is sent as a normal message rather than as a digest.
 
 Held messages are dropped if the target is muted, if the target is acked, or if the case is closed. A held message can carry a resolution-notice flag. Closing the case does not drop a held resolution notice.
 
@@ -122,7 +124,7 @@ One-time notices go through consolidation. One-time remains a setting on the rou
 
 Each target has a flag that opts it in to resolution notices. A mute blocks a resolution notice. An ack does not. Resolution notices go through consolidation.
 
-Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
+When a case closes, resolution notices use the opt-in flags on the case's current escalation level. Closing an open case because of a one-time routing rule sends the resolution notice to opted-in targets.
 
 ## Open questions
 
@@ -130,10 +132,5 @@ These items are still undecided, or are left for later.
 
 - Repeat severity-change handling, including raise, `severitydecrease` lower, the unflagged lower-or-equal early exit, one-time close of an open case, and schedule placement by elapsed time, is not yet implemented.
 - User ack transport, and user resolve architecture, are TBD and covered in #19.
-- Whether a later ack for an already-acked target refreshes the ack-received timestamp.
-- Whether the end of a mute waits for the next scheduled repeat.
-- Which escalation level's opt-in flags are used for resolution notices. The proposed default is the case's current escalation level.
-- The exact consolidation window model. The proposed model is a fixed window that starts with the first message to that target under that rule.
-- Whether messages already in the outbox are left alone on a severity change.
 - Architectures for message polling, including timers versus a polling process, will be discussed later.
 - Full table schemas will be handled later.
