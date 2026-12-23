@@ -18,7 +18,7 @@ import (
 
 func TestRunMissingRequiredSettingWritesError(t *testing.T) {
 	var stderr bytes.Buffer
-	code := run(nil, func(string) (string, bool) { return "", false }, &stderr)
+	code := run(nil, func(string) (string, bool) { return "", false }, nil, &stderr)
 	if code == 0 {
 		t.Fatal("expected nonzero status when required plugin lists are missing")
 	}

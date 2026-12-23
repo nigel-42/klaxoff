@@ -329,3 +329,133 @@ func TestSlogLevelDefaultIsError(t *testing.T) {
 		t.Fatalf("default slog level = %s, want ERROR", level)
 	}
 }
+
+func TestLoadYAMLOpaqueInfluentConfigAndSetup(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\ninfluent_config:\n  http:\n    listen: \":9090\"\ninfluent_setup:\n  http:\n    keys:\n      - key: secret\n        sources:\n          - src\n")
+
+	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":9090"}` {
+		t.Fatalf("influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+	if string(cfg.InfluentSetup["http"]) != `{"keys":[{"key":"secret","sources":["src"]}]}` {
+		t.Fatalf("influent_setup.http = %s", cfg.InfluentSetup["http"])
+	}
+}
+
+func TestOpaqueAdapterConfigEnvAndFlagPrecedence(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\ninfluent_config:\n  http:\n    listen: \":8081\"\ninfluent_setup:\n  http:\n    keys: []\n")
+	setupFile := filepath.Join(t.TempDir(), "setup.json")
+	if err := os.WriteFile(setupFile, []byte(`{"keys":[{"key":"from-file","sources":["src"]}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":8082"}`,
+		"KLAXOFF_INFLUENT_SETUP_HTTP":  `{"keys":[{"key":"from-env","sources":["src"]}]}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":8082"}` {
+		t.Fatalf("env influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+	if string(cfg.InfluentSetup["http"]) != `{"keys":[{"key":"from-env","sources":["src"]}]}` {
+		t.Fatalf("env influent_setup.http = %s", cfg.InfluentSetup["http"])
+	}
+
+	cfg, _, err = Load([]string{
+		"--config", path,
+		"--influent-config", `http={"listen":":8083"}`,
+		"--influent-setup", "http=@" + setupFile,
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":8082"}`,
+		"KLAXOFF_INFLUENT_SETUP_HTTP":  `{"keys":[{"key":"from-env","sources":["src"]}]}`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":8083"}` {
+		t.Fatalf("flag influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+	if string(cfg.InfluentSetup["http"]) != `{"keys":[{"key":"from-file","sources":["src"]}]}` {
+		t.Fatalf("flag influent_setup.http = %s", cfg.InfluentSetup["http"])
+	}
+}
+
+func TestOpaqueAdapterConfigFromEnvFileReference(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	configFile := filepath.Join(t.TempDir(), "http.json")
+	if err := os.WriteFile(configFile, []byte(`{"listen":":9091"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _, err := Load([]string{
+		"--config", missing,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": "@" + configFile,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":9091"}` {
+		t.Fatalf("influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+}
+
+func TestLoadEnvironDiscoversAdapterConfigNames(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	cfg, _, err := LoadEnviron([]string{
+		"--config", missing,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":7070"}`,
+	}), []string{"KLAXOFF_INFLUENT_CONFIG_HTTP={\"listen\":\":7070\"}"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(cfg.InfluentConfig["http"]) != `{"listen":":7070"}` {
+		t.Fatalf("influent_config.http = %s", cfg.InfluentConfig["http"])
+	}
+}
+
+func TestScopedEnvLookupUsesPluginPrefix(t *testing.T) {
+	lookup := ScopedInfluentLookup("http", envMap(map[string]string{
+		"KLAXOFF_INFLUENT_HTTP_LISTEN": ":9191",
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":8080"}`,
+	}))
+	got, ok := lookup("LISTEN")
+	if !ok || got != ":9191" {
+		t.Fatalf("scoped LISTEN = %q ok=%v", got, ok)
+	}
+	if _, ok := lookup("CONFIG_HTTP"); ok {
+		t.Fatal("scoped lookup should not see unscoped config keys")
+	}
+
+	effluent := ScopedEffluentLookup("slog", envMap(map[string]string{
+		"KLAXOFF_EFFLUENT_SLOG_LEVEL": "debug",
+	}))
+	got, ok = effluent("level")
+	if !ok || got != "debug" {
+		t.Fatalf("scoped effluent level = %q ok=%v", got, ok)
+	}
+}
+
+func TestInvalidOpaqueAdapterJSONFails(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	_, _, err := Load([]string{
+		"--config", missing,
+		"--influent-plugins", "http",
+		"--effluent-plugins", "slog",
+	}, envMap(map[string]string{
+		"KLAXOFF_INFLUENT_CONFIG_HTTP": "not-json",
+	}))
+	if err == nil {
+		t.Fatal("expected invalid JSON to fail")
+	}
+}

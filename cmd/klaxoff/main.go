@@ -17,11 +17,11 @@ import (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.LookupEnv, os.Stderr))
+	os.Exit(run(os.Args[1:], os.LookupEnv, os.Environ(), os.Stderr))
 }
 
-func run(args []string, lookupEnv func(string) (string, bool), stderr io.Writer) int {
-	cfg, _, err := config.Load(args, lookupEnv)
+func run(args []string, lookupEnv func(string) (string, bool), environ []string, stderr io.Writer) int {
+	cfg, _, err := config.LoadEnviron(args, lookupEnv, environ)
 	if err != nil {
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		return 1

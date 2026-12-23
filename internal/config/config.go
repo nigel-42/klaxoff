@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -39,6 +40,13 @@ type Config struct {
 	SetupMessageLogMaxSize int64    `yaml:"setup_message_log_max_size"`
 	DatabasePath           string   `yaml:"database_path"`
 	LogLevel               string   `yaml:"log_level"`
+
+	// InfluentConfig holds opaque launch-only adapter config keyed by plugin
+	// name. Core does not parse adapter schemas.
+	InfluentConfig map[string]json.RawMessage `yaml:"-"`
+	// InfluentSetup holds opaque runtime adapter setup keyed by plugin name.
+	// Values seed an empty SQLite row on first launch.
+	InfluentSetup map[string]json.RawMessage `yaml:"-"`
 }
 
 type parsedFlags struct {
@@ -58,6 +66,8 @@ type parsedFlags struct {
 	databasePathSet           bool
 	logLevel                  string
 	logLevelSet               bool
+	influentConfig            namedJSONFlags
+	influentSetup             namedJSONFlags
 }
 
 // Defaults returns the built-in core settings. Plugin lists have no default.
@@ -83,6 +93,10 @@ func parseFlags(args []string) (parsedFlags, error) {
 	setupMessageLogMaxSize := fs.String("setup-message-log-max-size", "", "database setup log retention size used only to seed an empty database")
 	databasePath := fs.String("database-path", "", "SQLite file path")
 	logLevel := fs.String("log-level", "", "operational log level")
+	var influentConfig namedJSONFlags
+	var influentSetup namedJSONFlags
+	fs.Var(&influentConfig, "influent-config", "opaque influent launch config as <name>=<json|@file>")
+	fs.Var(&influentSetup, "influent-setup", "opaque influent setup as <name>=<json|@file>")
 
 	if err := fs.Parse(args); err != nil {
 		return parsedFlags{}, err
@@ -97,6 +111,8 @@ func parseFlags(args []string) (parsedFlags, error) {
 		setupMessageLogMaxSize: *setupMessageLogMaxSize,
 		databasePath:           *databasePath,
 		logLevel:               *logLevel,
+		influentConfig:         influentConfig,
+		influentSetup:          influentSetup,
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -244,6 +260,13 @@ func parseInt64(value string) (int64, error) {
 // Load resolves config in order: built-in defaults, config file, environment
 // variables, then runtime flags. A missing config file is not an error.
 func Load(args []string, lookupEnv func(string) (string, bool)) (Config, string, error) {
+	return LoadEnviron(args, lookupEnv, nil)
+}
+
+// LoadEnviron is Load with an optional environment listing used to discover
+// opaque adapter config names from KLAXOFF_INFLUENT_CONFIG_* and
+// KLAXOFF_INFLUENT_SETUP_*.
+func LoadEnviron(args []string, lookupEnv func(string) (string, bool), environ []string) (Config, string, error) {
 	parsed, err := parseFlags(args)
 	if err != nil {
 		return Config{}, "", err
@@ -257,7 +280,7 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, string,
 		if !errors.Is(err, os.ErrNotExist) {
 			return Config{}, path, fmt.Errorf("read config file %s: %w", path, err)
 		}
-	} else if err := yaml.Load(data, &cfg); err != nil {
+	} else if err := loadConfigFile(data, &cfg); err != nil {
 		return Config{}, path, fmt.Errorf("parse config file %s: %w", path, err)
 	}
 
@@ -267,7 +290,34 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, string,
 	if err := applyFlags(&cfg, parsed); err != nil {
 		return Config{}, path, err
 	}
+	if err := applyAdapterEnv(&cfg, lookupEnv, environ); err != nil {
+		return Config{}, path, err
+	}
+	if err := applyAdapterFlags(&cfg, parsed); err != nil {
+		return Config{}, path, err
+	}
 	return cfg, path, nil
+}
+
+func loadConfigFile(data []byte, cfg *Config) error {
+	if err := yaml.Load(data, cfg); err != nil {
+		return err
+	}
+	var raw map[string]any
+	if err := yaml.Load(data, &raw); err != nil {
+		return err
+	}
+	configMap, err := yamlSubtreeToJSONMap(raw["influent_config"])
+	if err != nil {
+		return fmt.Errorf("influent_config: %w", err)
+	}
+	setupMap, err := yamlSubtreeToJSONMap(raw["influent_setup"])
+	if err != nil {
+		return fmt.Errorf("influent_setup: %w", err)
+	}
+	cfg.InfluentConfig = configMap
+	cfg.InfluentSetup = setupMap
+	return nil
 }
 
 // Validate checks that required settings are present after all layers resolve.
