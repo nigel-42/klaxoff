@@ -18,7 +18,6 @@ func TestNotifyAndResolveUseInternalFormat(t *testing.T) {
 		Data: NoticeData{
 			Title: "Disk low",
 			Body:  "disk6 is under 5%",
-			Extra: map[string]any{"host": "hypervisor1"},
 		},
 	}
 	if err := notify.Validate(); err != nil {

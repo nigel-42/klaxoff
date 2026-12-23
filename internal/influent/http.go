@@ -40,7 +40,6 @@ type httpNoticeJSON struct {
 	SeverityDecrease bool            `json:"severitydecrease"`
 	Title            string          `json:"title"`
 	Body             string          `json:"body"`
-	Extra            map[string]any  `json:"extra"`
 	Data             core.NoticeData `json:"data"`
 }
 
@@ -51,6 +50,19 @@ type httpAdapter struct {
 	keys     HTTPRuntimeConfig
 	listener net.Listener
 	server   *http.Server
+	sink     Sink
+}
+
+func (a *httpAdapter) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
+	cfg, err := parseHTTPRuntimeConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	normalized, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return normalized, nil
 }
 
 func (a *httpAdapter) Name() string { return httpAdapterName }
@@ -67,6 +79,9 @@ func (a *httpAdapter) Prepare(ctx context.Context, opts Options) error {
 	if err != nil {
 		return err
 	}
+	if err := publishHTTPSources(ctx, opts, keys); err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", listen)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", listen, err)
@@ -76,6 +91,7 @@ func (a *httpAdapter) Prepare(ctx context.Context, opts Options) error {
 	a.listen = listen
 	a.keys = keys
 	a.listener = ln
+	a.sink = opts.Sink
 	a.mu.Unlock()
 	return nil
 }
@@ -99,13 +115,17 @@ func resolveHTTPListen(opts Options) (string, error) {
 	return listen, nil
 }
 
-func (a *httpAdapter) Start(ctx context.Context, sink Sink) error {
+func (a *httpAdapter) Start(ctx context.Context) error {
 	a.mu.Lock()
 	ln := a.listener
 	keys := a.keys
+	sink := a.sink
 	a.mu.Unlock()
 	if ln == nil {
 		return fmt.Errorf("http adapter is not prepared")
+	}
+	if sink == nil {
+		return fmt.Errorf("http adapter sink is not prepared")
 	}
 
 	mux := http.NewServeMux()
@@ -133,7 +153,9 @@ func (a *httpAdapter) Start(ctx context.Context, sink Sink) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		server.SetKeepAlivesEnabled(false)
 		_ = server.Shutdown(shutdownCtx)
+		_ = server.Close()
 		<-errCh
 		a.mu.Lock()
 		a.server = nil
@@ -265,9 +287,6 @@ func decodeNoticeJSON(body []byte) (core.Notice, error) {
 	if data.Body == "" {
 		data.Body = raw.Body
 	}
-	if data.Extra == nil {
-		data.Extra = raw.Extra
-	}
 	return core.Notice{
 		ID:               raw.ID,
 		Source:           raw.Source,
@@ -289,6 +308,36 @@ func keyMatchesAny(keys HTTPRuntimeConfig, token string) bool {
 		}
 	}
 	return matched
+}
+
+func publishHTTPSources(ctx context.Context, opts Options, keys HTTPRuntimeConfig) error {
+	sources := sourcesFromKeys(keys)
+	if opts.SourcePublisher != nil {
+		return opts.SourcePublisher.PublishSources(ctx, sources)
+	}
+	if opts.Store != nil {
+		return opts.Store.PublishSources(ctx, httpAdapterName, sources)
+	}
+	return nil
+}
+
+func sourcesFromKeys(keys HTTPRuntimeConfig) []string {
+	seen := map[string]struct{}{}
+	var sources []string
+	for _, key := range keys.Keys {
+		for _, source := range key.Sources {
+			source = strings.TrimSpace(source)
+			if source == "" {
+				continue
+			}
+			if _, ok := seen[source]; ok {
+				continue
+			}
+			seen[source] = struct{}{}
+			sources = append(sources, source)
+		}
+	}
+	return sources
 }
 
 func matchAPIKey(keys HTTPRuntimeConfig, token, source string) (bool, bool) {

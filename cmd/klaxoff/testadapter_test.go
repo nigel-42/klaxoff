@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -33,10 +34,17 @@ func newTestAdapter() *testAdapter {
 func (a *testAdapter) Name() string { return testAdapterName }
 
 func (a *testAdapter) Prepare(ctx context.Context, opts influent.Options) error {
+	a.mu.Lock()
+	a.sink = opts.Sink
+	a.mu.Unlock()
 	return a.prepareErr
 }
 
-func (a *testAdapter) Start(ctx context.Context, sink influent.Sink) error {
+func (a *testAdapter) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
+	return raw, nil
+}
+
+func (a *testAdapter) Start(ctx context.Context) error {
 	a.startCount.Add(1)
 	a.mu.Lock()
 	panicOnStart := a.panicOnStart
@@ -58,7 +66,6 @@ func (a *testAdapter) Start(ctx context.Context, sink influent.Sink) error {
 	}
 
 	a.mu.Lock()
-	a.sink = sink
 	started := a.started
 	a.mu.Unlock()
 

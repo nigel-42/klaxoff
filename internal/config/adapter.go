@@ -10,6 +10,8 @@ import (
 const (
 	influentConfigEnvPrefix = "KLAXOFF_INFLUENT_CONFIG_"
 	influentSetupEnvPrefix  = "KLAXOFF_INFLUENT_SETUP_"
+	effluentConfigEnvPrefix = "KLAXOFF_EFFLUENT_CONFIG_"
+	effluentSetupEnvPrefix  = "KLAXOFF_EFFLUENT_SETUP_"
 )
 
 // namedJSONFlags collects repeatable --influent-config and --influent-setup values.
@@ -104,19 +106,34 @@ func applyAdapterEnv(cfg *Config, lookupEnv func(string) (string, bool), environ
 	if lookupEnv == nil {
 		return nil
 	}
-	names := adapterConfigNames(cfg, environ)
-	for _, name := range names {
-		if err := applyNamedAdapterEnv(cfg, lookupEnv, influentConfigEnvPrefix, name, true); err != nil {
+	for _, name := range influentConfigNames(cfg, environ) {
+		if err := applyNamedAdapterEnv(cfg, lookupEnv, influentConfigEnvPrefix, name, true, true); err != nil {
 			return err
 		}
-		if err := applyNamedAdapterEnv(cfg, lookupEnv, influentSetupEnvPrefix, name, false); err != nil {
+		if err := applyNamedAdapterEnv(cfg, lookupEnv, influentSetupEnvPrefix, name, false, true); err != nil {
+			return err
+		}
+	}
+	for _, name := range effluentConfigNames(cfg, environ) {
+		if err := applyNamedAdapterEnv(cfg, lookupEnv, effluentConfigEnvPrefix, name, true, false); err != nil {
+			return err
+		}
+		if err := applyNamedAdapterEnv(cfg, lookupEnv, effluentSetupEnvPrefix, name, false, false); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func adapterConfigNames(cfg *Config, environ []string) []string {
+func influentConfigNames(cfg *Config, environ []string) []string {
+	return adapterConfigNames(cfg.InfluentPlugins, cfg.InfluentConfig, cfg.InfluentSetup, environ, influentConfigEnvPrefix, influentSetupEnvPrefix)
+}
+
+func effluentConfigNames(cfg *Config, environ []string) []string {
+	return adapterConfigNames(cfg.EffluentPlugins, cfg.EffluentConfig, cfg.EffluentSetup, environ, effluentConfigEnvPrefix, effluentSetupEnvPrefix)
+}
+
+func adapterConfigNames(plugins []string, configMap, setupMap map[string]json.RawMessage, environ []string, configPrefix, setupPrefix string) []string {
 	seen := map[string]struct{}{}
 	var names []string
 	add := func(name string) {
@@ -130,13 +147,13 @@ func adapterConfigNames(cfg *Config, environ []string) []string {
 		seen[name] = struct{}{}
 		names = append(names, name)
 	}
-	for _, name := range cfg.InfluentPlugins {
+	for _, name := range plugins {
 		add(name)
 	}
-	for name := range cfg.InfluentConfig {
+	for name := range configMap {
 		add(name)
 	}
-	for name := range cfg.InfluentSetup {
+	for name := range setupMap {
 		add(name)
 	}
 	for _, item := range environ {
@@ -144,11 +161,11 @@ func adapterConfigNames(cfg *Config, environ []string) []string {
 		if !ok {
 			continue
 		}
-		if suffix, found := strings.CutPrefix(key, influentConfigEnvPrefix); found {
+		if suffix, found := strings.CutPrefix(key, configPrefix); found {
 			add(envNameToPlugin(suffix))
 			continue
 		}
-		if suffix, found := strings.CutPrefix(key, influentSetupEnvPrefix); found {
+		if suffix, found := strings.CutPrefix(key, setupPrefix); found {
 			add(envNameToPlugin(suffix))
 		}
 	}
@@ -159,7 +176,7 @@ func envNameToPlugin(upper string) string {
 	return strings.ToLower(upper)
 }
 
-func applyNamedAdapterEnv(cfg *Config, lookupEnv func(string) (string, bool), prefix, name string, launchConfig bool) error {
+func applyNamedAdapterEnv(cfg *Config, lookupEnv func(string) (string, bool), prefix, name string, launchConfig, influent bool) error {
 	key := prefix + EnvName(name)
 	value, ok := lookupEnv(key)
 	if !ok {
@@ -169,28 +186,24 @@ func applyNamedAdapterEnv(cfg *Config, lookupEnv func(string) (string, bool), pr
 	if err != nil {
 		return fmt.Errorf("invalid %s: %w", key, err)
 	}
-	if launchConfig {
-		if cfg.InfluentConfig == nil {
-			cfg.InfluentConfig = map[string]json.RawMessage{}
-		}
-		cfg.InfluentConfig[name] = raw
-		return nil
-	}
-	if cfg.InfluentSetup == nil {
-		cfg.InfluentSetup = map[string]json.RawMessage{}
-	}
-	cfg.InfluentSetup[name] = raw
+	storeAdapterBlob(cfg, name, raw, launchConfig, influent)
 	return nil
 }
 
 func applyAdapterFlags(cfg *Config, parsed parsedFlags) error {
-	if err := applyNamedAdapterFlags(cfg, parsed.influentConfig, "--influent-config", true); err != nil {
+	if err := applyNamedAdapterFlags(cfg, parsed.influentConfig, "--influent-config", true, true); err != nil {
 		return err
 	}
-	return applyNamedAdapterFlags(cfg, parsed.influentSetup, "--influent-setup", false)
+	if err := applyNamedAdapterFlags(cfg, parsed.influentSetup, "--influent-setup", false, true); err != nil {
+		return err
+	}
+	if err := applyNamedAdapterFlags(cfg, parsed.effluentConfig, "--effluent-config", true, false); err != nil {
+		return err
+	}
+	return applyNamedAdapterFlags(cfg, parsed.effluentSetup, "--effluent-setup", false, false)
 }
 
-func applyNamedAdapterFlags(cfg *Config, values namedJSONFlags, flagName string, launchConfig bool) error {
+func applyNamedAdapterFlags(cfg *Config, values namedJSONFlags, flagName string, launchConfig, influent bool) error {
 	for _, item := range values {
 		name, value, ok := strings.Cut(item, "=")
 		name = strings.TrimSpace(name)
@@ -201,19 +214,37 @@ func applyNamedAdapterFlags(cfg *Config, values namedJSONFlags, flagName string,
 		if err != nil {
 			return fmt.Errorf("invalid %s %s: %w", flagName, name, err)
 		}
+		storeAdapterBlob(cfg, name, raw, launchConfig, influent)
+	}
+	return nil
+}
+
+func storeAdapterBlob(cfg *Config, name string, raw json.RawMessage, launchConfig, influent bool) {
+	if influent {
 		if launchConfig {
 			if cfg.InfluentConfig == nil {
 				cfg.InfluentConfig = map[string]json.RawMessage{}
 			}
 			cfg.InfluentConfig[name] = raw
-			continue
+			return
 		}
 		if cfg.InfluentSetup == nil {
 			cfg.InfluentSetup = map[string]json.RawMessage{}
 		}
 		cfg.InfluentSetup[name] = raw
+		return
 	}
-	return nil
+	if launchConfig {
+		if cfg.EffluentConfig == nil {
+			cfg.EffluentConfig = map[string]json.RawMessage{}
+		}
+		cfg.EffluentConfig[name] = raw
+		return
+	}
+	if cfg.EffluentSetup == nil {
+		cfg.EffluentSetup = map[string]json.RawMessage{}
+	}
+	cfg.EffluentSetup[name] = raw
 }
 
 func parseOpaqueJSON(value string) (json.RawMessage, error) {
@@ -249,6 +280,16 @@ func InfluentConfigEnvKey(name string) string {
 // InfluentSetupEnvKey is KLAXOFF_INFLUENT_SETUP_<UPPER_NAME>.
 func InfluentSetupEnvKey(name string) string {
 	return influentSetupEnvPrefix + EnvName(name)
+}
+
+// EffluentConfigEnvKey is KLAXOFF_EFFLUENT_CONFIG_<UPPER_NAME>.
+func EffluentConfigEnvKey(name string) string {
+	return effluentConfigEnvPrefix + EnvName(name)
+}
+
+// EffluentSetupEnvKey is KLAXOFF_EFFLUENT_SETUP_<UPPER_NAME>.
+func EffluentSetupEnvKey(name string) string {
+	return effluentSetupEnvPrefix + EnvName(name)
 }
 
 // ScopedInfluentLookup returns a lookup for KLAXOFF_INFLUENT_<UPPER_NAME>_.

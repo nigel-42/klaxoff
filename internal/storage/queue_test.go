@@ -11,14 +11,14 @@ func TestDueScheduledMessagesAndOutboxEntriesAreFound(t *testing.T) {
 
 	due, err := store.AddScheduledMessage(ScheduledMessage{
 		DueAt:   now.Add(-time.Minute),
-		Payload: "due-now",
+		Title: "due-now",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	later, err := store.AddScheduledMessage(ScheduledMessage{
 		DueAt:   now.Add(time.Hour),
-		Payload: "later",
+		Title: "later",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestDueScheduledMessagesAndOutboxEntriesAreFound(t *testing.T) {
 
 	next, err := store.RecordNextScheduledMessage(ScheduledMessage{
 		DueAt:   now.Add(2 * time.Hour),
-		Payload: "next-after-send",
+		Title: "next-after-send",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestResolveCaseClearsScheduledMessagesAndOutbox(t *testing.T) {
 	scheduled, err := store.AddScheduledMessage(ScheduledMessage{
 		CaseID:  &opened.ID,
 		DueAt:   now,
-		Payload: "escalate",
+		Title: "escalate",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -132,7 +132,7 @@ func TestResolveCaseClearsScheduledMessagesAndOutbox(t *testing.T) {
 	keep, err := store.AddScheduledMessage(ScheduledMessage{
 		CaseID:  &other.ID,
 		DueAt:   now,
-		Payload: "keep",
+		Title: "keep",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -144,7 +144,7 @@ func TestResolveCaseClearsScheduledMessagesAndOutbox(t *testing.T) {
 	extra, err := store.AddScheduledMessage(ScheduledMessage{
 		CaseID:  &opened.ID,
 		DueAt:   now.Add(time.Hour),
-		Payload: "later-escalate",
+		Title: "later-escalate",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestResolveCaseClearsScheduledMessagesAndOutbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	outScheduled, err := store.AddScheduledMessage(ScheduledMessage{CaseID: &outboxCase.ID, DueAt: now, Payload: "receipt"})
+	outScheduled, err := store.AddScheduledMessage(ScheduledMessage{CaseID: &outboxCase.ID, DueAt: now, Title: "receipt"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestMoveScheduledMessageToOutboxIsAtomic(t *testing.T) {
 	now := time.Date(2026, 12, 20, 17, 0, 0, 0, time.UTC)
 	scheduled, err := store.AddScheduledMessage(ScheduledMessage{
 		DueAt:   now,
-		Payload: "send-me",
+		Title: "send-me",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -260,8 +260,8 @@ func TestMoveScheduledMessageToOutboxIsAtomic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(dueOutbox) != 1 || dueOutbox[0].ID != moved.ID || dueOutbox[0].Payload != "send-me" {
-		t.Fatalf("outbox after move = %#v, want moved payload", dueOutbox)
+	if len(dueOutbox) != 1 || dueOutbox[0].ID != moved.ID || dueOutbox[0].Title != "send-me" {
+		t.Fatalf("outbox after move = %#v, want moved title", dueOutbox)
 	}
 
 	var scheduledCount, outboxCount int

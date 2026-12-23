@@ -63,6 +63,13 @@ type Config struct {
 	// Values seed an empty SQLite row on first launch.
 	InfluentSetup map[string]json.RawMessage `yaml:"-"`
 
+	// EffluentConfig holds opaque launch-only adapter config keyed by plugin
+	// name. Core does not parse adapter schemas.
+	EffluentConfig map[string]json.RawMessage `yaml:"-"`
+	// EffluentSetup holds opaque runtime adapter setup keyed by plugin name.
+	// Values seed effluent_adapter_config only when that adapter has no stored row.
+	EffluentSetup map[string]json.RawMessage `yaml:"-"`
+
 	// SetupTopics seeds topic configuration for topics that are not already stored.
 	SetupTopics map[string]TopicSeed `yaml:"setup_topics"`
 }
@@ -129,6 +136,8 @@ type parsedFlags struct {
 	logLevelSet               bool
 	influentConfig            namedJSONFlags
 	influentSetup             namedJSONFlags
+	effluentConfig            namedJSONFlags
+	effluentSetup             namedJSONFlags
 
 	supervisionHealthPollInterval        string
 	supervisionHealthPollIntervalSet     bool
@@ -178,6 +187,10 @@ func parseFlags(args []string) (parsedFlags, error) {
 	var influentSetup namedJSONFlags
 	fs.Var(&influentConfig, "influent-config", "opaque influent launch config as <name>=<json|@file>")
 	fs.Var(&influentSetup, "influent-setup", "opaque influent setup as <name>=<json|@file>")
+	var effluentConfig namedJSONFlags
+	var effluentSetup namedJSONFlags
+	fs.Var(&effluentConfig, "effluent-config", "opaque effluent launch config as <name>=<json|@file>")
+	fs.Var(&effluentSetup, "effluent-setup", "opaque effluent setup as <name>=<json|@file>")
 	supervisionHealthPollInterval := fs.String("supervision-health-poll-interval", "", "adapter health poll interval")
 	supervisionHealthFailureThreshold := fs.String("supervision-health-failure-threshold", "", "consecutive healthcheck failures before restart")
 	supervisionRestartBackoffInitial := fs.String("supervision-restart-backoff-initial", "", "initial adapter restart backoff")
@@ -200,6 +213,8 @@ func parseFlags(args []string) (parsedFlags, error) {
 		logLevel:               *logLevel,
 		influentConfig:         influentConfig,
 		influentSetup:          influentSetup,
+		effluentConfig:         effluentConfig,
+		effluentSetup:          effluentSetup,
 
 		supervisionHealthPollInterval:     *supervisionHealthPollInterval,
 		supervisionHealthFailureThreshold: *supervisionHealthFailureThreshold,
@@ -443,6 +458,16 @@ func loadConfigFile(data []byte, cfg *Config) error {
 	}
 	cfg.InfluentConfig = configMap
 	cfg.InfluentSetup = setupMap
+	effluentConfigMap, err := yamlSubtreeToJSONMap(raw["effluent_config"])
+	if err != nil {
+		return fmt.Errorf("effluent_config: %w", err)
+	}
+	effluentSetupMap, err := yamlSubtreeToJSONMap(raw["effluent_setup"])
+	if err != nil {
+		return fmt.Errorf("effluent_setup: %w", err)
+	}
+	cfg.EffluentConfig = effluentConfigMap
+	cfg.EffluentSetup = effluentSetupMap
 	return nil
 }
 

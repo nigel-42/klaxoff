@@ -8,11 +8,13 @@ import (
 
 const timeLayout = "2006-01-02T15:04:05.000000000Z"
 
+const caseColumns = `id, source, subject, topic, severity, escalation_level, next_escalation_at, started_at, notice_id, "time", received_at, title, body`
+
 // FindOpenCase looks up the open case for a source and subject.
 // A missing case returns (nil, nil).
 func (s *Store) FindOpenCase(source, subject string) (*Case, error) {
 	row := s.db.QueryRow(`
-		SELECT id, source, subject, topic, severity, escalation_level, next_escalation_at, started_at
+		SELECT `+caseColumns+`
 		FROM cases
 		WHERE source = ? AND subject = ?
 	`, source, subject)
@@ -35,9 +37,9 @@ func (s *Store) OpenCase(c Case) (*Case, error) {
 		c.StartedAt = time.Now().UTC()
 	}
 	res, err := s.db.Exec(`
-		INSERT INTO cases (source, subject, topic, severity, escalation_level, next_escalation_at, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, c.Source, c.Subject, c.Topic, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), formatTime(c.StartedAt))
+		INSERT INTO cases (source, subject, topic, severity, escalation_level, next_escalation_at, started_at, notice_id, "time", received_at, title, body)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, c.Source, c.Subject, c.Topic, c.Severity, c.EscalationLevel, formatTime(c.NextEscalationAt), formatTime(c.StartedAt), c.NoticeID, formatTime(c.Time), formatTime(c.ReceivedAt), c.Title, c.Body)
 	if err != nil {
 		return nil, fmt.Errorf("open case: %w", err)
 	}
@@ -97,7 +99,7 @@ func (s *Store) RemoveCase(id int64) error {
 // ListOpenCases returns every open case, for recovery after a restart.
 func (s *Store) ListOpenCases() ([]Case, error) {
 	rows, err := s.db.Query(`
-		SELECT id, source, subject, topic, severity, escalation_level, next_escalation_at, started_at
+		SELECT ` + caseColumns + `
 		FROM cases
 		ORDER BY id
 	`)
@@ -127,7 +129,7 @@ func (s *Store) ListOpenCases() ([]Case, error) {
 // at or before now. Cases with no next escalation time are left out.
 func (s *Store) ListCasesDueForEscalation(now time.Time) ([]Case, error) {
 	rows, err := s.db.Query(`
-		SELECT id, source, subject, topic, severity, escalation_level, next_escalation_at, started_at
+		SELECT `+caseColumns+`
 		FROM cases
 		WHERE next_escalation_at IS NOT NULL AND next_escalation_at != '' AND next_escalation_at <= ?
 		ORDER BY next_escalation_at, id
@@ -182,7 +184,7 @@ func (s *Store) NextEscalationDueAt() (*time.Time, error) {
 // ListOpenCasesForTopic returns open cases stored for one topic.
 func (s *Store) ListOpenCasesForTopic(topic string) ([]Case, error) {
 	rows, err := s.db.Query(`
-		SELECT id, source, subject, topic, severity, escalation_level, next_escalation_at, started_at
+		SELECT `+caseColumns+`
 		FROM cases
 		WHERE topic = ?
 		ORDER BY id
@@ -217,7 +219,8 @@ func scanCase(row caseScanner) (*Case, error) {
 	var c Case
 	var next sql.NullString
 	var started string
-	if err := row.Scan(&c.ID, &c.Source, &c.Subject, &c.Topic, &c.Severity, &c.EscalationLevel, &next, &started); err != nil {
+	var noticeTime, receivedAt sql.NullString
+	if err := row.Scan(&c.ID, &c.Source, &c.Subject, &c.Topic, &c.Severity, &c.EscalationLevel, &next, &started, &c.NoticeID, &noticeTime, &receivedAt, &c.Title, &c.Body); err != nil {
 		return nil, err
 	}
 	startedAt, err := parseTime(started)
@@ -232,6 +235,16 @@ func scanCase(row caseScanner) (*Case, error) {
 		}
 		c.NextEscalationAt = nextAt
 	}
+	t, err := scanOptionalTime(noticeTime)
+	if err != nil {
+		return nil, err
+	}
+	c.Time = t
+	received, err := scanOptionalTime(receivedAt)
+	if err != nil {
+		return nil, err
+	}
+	c.ReceivedAt = received
 	return &c, nil
 }
 
