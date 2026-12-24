@@ -53,6 +53,37 @@ func TestSlogValidateConfigAppliesDefaultFileLimit(t *testing.T) {
 	}
 }
 
+func TestSlogLogsAckAndResolveActionsWhenPresent(t *testing.T) {
+	text, err := formatSlogDelivery(Delivery{
+		ID: "n-1", Title: "Disk low",
+		AckActions:     []string{"http://ack.example/v1/ack/a"},
+		ResolveActions: []string{"http://ack.example/v1/resolve/r"},
+	}, "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "ack=http://ack.example/v1/ack/a") || !strings.Contains(text, "resolve=http://ack.example/v1/resolve/r") {
+		t.Fatalf("text actions = %q", text)
+	}
+
+	digest, err := formatSlogDelivery(Delivery{
+		Kind: storage.KindDigest,
+		Digest: []DigestItem{
+			{ID: "a", Title: "one"},
+			{ID: "b", Title: "two", AckActions: []string{"http://ack.example/v1/ack/b"}, ResolveActions: []string{"http://ack.example/v1/resolve/s"}},
+		},
+	}, "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(digest, "title=one ack=") {
+		t.Fatalf("older digest item logged actions: %q", digest)
+	}
+	if !strings.Contains(digest, "ack=http://ack.example/v1/ack/b") {
+		t.Fatalf("newest digest item missing actions: %q", digest)
+	}
+}
+
 func TestSlogFormatsNoticeAndDigestWithMessageBreaks(t *testing.T) {
 	when := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	text, err := formatSlogDelivery(Delivery{

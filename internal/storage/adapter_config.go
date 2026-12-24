@@ -222,3 +222,10 @@ func (s *Store) saveSetting(key, value string) error {
 	}
 	return nil
 }
+
+func (s *Store) deleteSetting(key string) error {
+	if _, err := s.db.Exec(`DELETE FROM settings WHERE key = ?`, key); err != nil {
+		return fmt.Errorf("delete setting %s: %w", key, err)
+	}
+	return nil
+}

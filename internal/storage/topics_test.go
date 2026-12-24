@@ -10,13 +10,14 @@ func TestTopicConfigurationAddEditListDelete(t *testing.T) {
 		Routes: []RoutingRule{{
 			Severity: "warning",
 			Levels: []EscalationLevel{{
-				Level: 0,
+				Level:             0,
+				AckTimeoutSeconds: 3600,
+				AckSources:        []string{"http-ack/web"},
 				Targets: []LevelTarget{{
-					Adapter:           "smtp",
-					Target:            "will",
-					RepeatSeconds:     &repeat,
-					AckTimeoutSeconds: 3600,
-					ResolutionNotice:  true,
+					Adapter:          "smtp",
+					Target:           "will",
+					RepeatSeconds:    &repeat,
+					ResolutionNotice: true,
 					Mutes: []MuteRule{{
 						Days: []string{"sat", "sun"},
 					}},
@@ -92,7 +93,7 @@ func TestTopicConfigurationAddEditListDelete(t *testing.T) {
 		t.Fatalf("ListTopics after delete = %#v", topics)
 	}
 
-	for _, table := range []string{"routing_rules", "escalation_levels", "level_targets", "mute_rules"} {
+	for _, table := range []string{"routing_rules", "escalation_levels", "level_ack_sources", "level_targets", "mute_rules"} {
 		var remaining int
 		if err := store.db.QueryRow(`SELECT COUNT(*) FROM `+table+` WHERE topic = ?`, cfg.Topic).Scan(&remaining); err != nil {
 			t.Fatal(err)

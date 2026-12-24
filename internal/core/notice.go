@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"strings"
 	"time"
 )
@@ -10,6 +11,10 @@ const (
 	TypeNotify = "klaxoff.notify"
 	// TypeResolve is a source resolve. It is its own message type.
 	TypeResolve = "klaxoff.resolve"
+	// TypeAck is a user acknowledgement.
+	TypeAck = "klaxoff.ack"
+	// TypeUserResolve is a user resolve.
+	TypeUserResolve = "klaxoff.userresolve"
 
 	// SeverityInfo is the lowest severity.
 	SeverityInfo = "info"
@@ -58,6 +63,35 @@ type Notice struct {
 type NoticeData struct {
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
+}
+
+const (
+	// ActionKindAck is a user acknowledgement.
+	ActionKindAck = "ack"
+	// ActionKindResolve is a user resolve.
+	ActionKindResolve = "resolve"
+)
+
+// UserAction is a recipient ack or resolve.
+type UserAction struct {
+	Kind  string
+	Token string
+	Actor string
+}
+
+// ActionFormatRequest is the input to FormatAction at delivery time.
+type ActionFormatRequest struct {
+	Kind      string
+	Token     string
+	AckSource string
+	CaseID    int64
+	Adapter   string
+	Target    string
+}
+
+// UserActionAdapter formats ack and resolve action strings.
+type UserActionAdapter interface {
+	FormatAction(ctx context.Context, req ActionFormatRequest) (string, error)
 }
 
 // Validate rejects a notice that is missing a required field.

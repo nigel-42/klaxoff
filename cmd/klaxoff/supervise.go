@@ -28,7 +28,18 @@ func influentItem(item preparedAdapter, sink influent.Sink) supervise.Item {
 			return item.factory()
 		},
 		Prepare: func(ctx context.Context, adapter supervise.Adapter) error {
-			return adapter.(influent.Adapter).Prepare(ctx, opts)
+			live := adapter.(influent.Adapter)
+			if err := live.Prepare(ctx, opts); err != nil {
+				return err
+			}
+			if handler, ok := sink.(*core.Handler); ok {
+				if user, ok := live.(influent.UserActionAdapter); ok {
+					handler.SetInfluentAdapter(item.name, user)
+				} else {
+					handler.SetInfluentAdapter(item.name, nil)
+				}
+			}
+			return nil
 		},
 		Adapter: item.adapter,
 	}

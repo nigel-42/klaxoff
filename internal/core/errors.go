@@ -1,6 +1,25 @@
 package core
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrInvalidActionToken means the ack or resolve token is missing, unknown, or expired.
+var ErrInvalidActionToken = errors.New("invalid action token")
+
+// ErrCaseAlreadyClosed means the action token named a case that is no longer open.
+var ErrCaseAlreadyClosed = errors.New("case already closed")
+
+// IsInvalidActionToken reports whether err is an invalid or expired action token.
+func IsInvalidActionToken(err error) bool {
+	return errors.Is(err, ErrInvalidActionToken)
+}
+
+// IsCaseAlreadyClosed reports whether err is an already-closed case.
+func IsCaseAlreadyClosed(err error) bool {
+	return errors.Is(err, ErrCaseAlreadyClosed)
+}
 
 // InvalidError means the notice must be rejected. Retrying will not help.
 type InvalidError struct {

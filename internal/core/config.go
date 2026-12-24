@@ -105,6 +105,10 @@ func (h *Handler) rebuildCaseForConfig(open storage.Case, rule storage.RoutingRu
 		if err != nil {
 			return err
 		}
+		acked, err := h.targetAcked(open.ID, target.Adapter, target.Target, level.AckTimeoutSeconds, now)
+		if err != nil {
+			return err
+		}
 		key := target.Adapter + "/" + target.Target
 		_, existed := had[key]
 		immediate := place.Level != open.EscalationLevel || !existed
@@ -114,7 +118,7 @@ func (h *Handler) rebuildCaseForConfig(open storage.Case, rule storage.RoutingRu
 				due = now.Add(time.Duration(*target.RepeatSeconds) * time.Second)
 			}
 		}
-		if muted {
+		if muted || acked {
 			if target.RepeatSeconds != nil && *target.RepeatSeconds > 0 {
 				due = now.Add(time.Duration(*target.RepeatSeconds) * time.Second)
 			} else {
