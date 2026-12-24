@@ -14,7 +14,7 @@ This step records the #19 decisions below. It replaces the earlier decisions tha
 
 The matching implementation is #20. The current schema version is 1. Until Klaxoff 1.0, schema changes stay at version 1. Do not bump the schema version. See [docs/planning/storage.md](storage.md).
 
-Standing influent adapter requirements are collected in [docs/influent-adapter-requirements.md](../influent-adapter-requirements.md). Standing effluent adapter requirements are collected in [docs/effluent-adapter-requirements.md](../effluent-adapter-requirements.md). Architecture decisions are also recorded in [docs/design.md](../design.md).
+Influent adapter contracts are collected in [docs/reference/influent-adapter-interface.md](../reference/influent-adapter-interface.md). Effluent adapter contracts are collected in [docs/reference/effluent-adapter-interface.md](../reference/effluent-adapter-interface.md). Architecture decisions are also recorded in [docs/design.md](../design.md).
 
 ### Ack lifecycle, escalation timeouts, and severity changes
 
