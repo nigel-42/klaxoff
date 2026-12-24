@@ -215,7 +215,6 @@ func (h *Handler) RecordTargetRepeat(open storage.Case, adapter, target string, 
 	return nil
 }
 
-
 // RunEscalationLoop advances due cases until ctx is cancelled. Due messages
 // use the scheduled-message timer in RunDueMessageLoop.
 func (h *Handler) RunEscalationLoop(ctx context.Context, interval time.Duration) {

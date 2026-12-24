@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -358,6 +359,38 @@ func TestPublishHandlersReplaceLists(t *testing.T) {
 	}
 	if got == nil {
 		t.Fatal("published target missing")
+	}
+	if err := h.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+		t.Fatal(err)
+	}
+	ackSources, err := store.ListAckSources("http-ack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ackSources) != 1 || ackSources[0] != "web" {
+		t.Fatalf("ack sources = %#v", ackSources)
+	}
+}
+
+func TestPublishAckSourcesFailureEmitsWarning(t *testing.T) {
+	h, store := newTestHandler(t)
+	err := BoundAckSourcePublisher{Handler: h, Adapter: ""}.PublishAckSources(context.Background(), []string{"web"})
+	if err == nil {
+		t.Fatal("expected publish ack sources to fail")
+	}
+	logs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, entry := range logs {
+		if strings.Contains(entry.Payload, ackSourceUpdateFailure) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected %s warning in input log, got %#v", ackSourceUpdateFailure, logs)
 	}
 }
 

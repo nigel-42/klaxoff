@@ -86,7 +86,6 @@ func (h *Handler) RunDueMessageLoop(ctx context.Context) {
 	}
 }
 
-
 func (h *Handler) nextDueWait(now time.Time) time.Duration {
 	var next *time.Time
 	if due, err := h.Store.NextScheduledDueAt(); err != nil {

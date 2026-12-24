@@ -23,15 +23,56 @@ type SourcePublisher interface {
 	PublishSources(ctx context.Context, sources []string) error
 }
 
+// AckSourcePublisher replaces the adapter's published ack-source list.
+type AckSourcePublisher interface {
+	PublishAckSources(ctx context.Context, ackSources []string) error
+}
+
+const (
+	// ActionKindAck is a user acknowledgement.
+	ActionKindAck = "ack"
+	// ActionKindResolve is a user resolve.
+	ActionKindResolve = "resolve"
+)
+
+// UserAction is a recipient ack or resolve submitted through ActionSink.
+type UserAction struct {
+	Kind  string
+	Token string
+	Actor string
+}
+
+// ActionSink accepts a user ack or resolve from an adapter.
+type ActionSink interface {
+	SubmitAction(ctx context.Context, action UserAction) error
+}
+
+// ActionFormatRequest is the input to FormatAction at delivery time.
+type ActionFormatRequest struct {
+	Kind      string
+	Token     string
+	AckSource string
+	CaseID    int64
+	Adapter   string
+	Target    string
+}
+
+// UserActionAdapter is the optional influent interface for user actions.
+type UserActionAdapter interface {
+	FormatAction(ctx context.Context, req ActionFormatRequest) (string, error)
+}
+
 // Options are opaque launch inputs passed to an adapter. Core does not
 // interpret Config or Setup.
 type Options struct {
-	Config          json.RawMessage
-	Setup           json.RawMessage
-	LookupEnv       func(string) (string, bool)
-	Store           storage.Storage
-	Sink            Sink
-	SourcePublisher SourcePublisher
+	Config             json.RawMessage
+	Setup              json.RawMessage
+	LookupEnv          func(string) (string, bool)
+	Store              storage.Storage
+	Sink               Sink
+	SourcePublisher    SourcePublisher
+	ActionSink         ActionSink
+	AckSourcePublisher AckSourcePublisher
 }
 
 // Adapter is one compiled-in input plugin. Prepare runs before the run loop

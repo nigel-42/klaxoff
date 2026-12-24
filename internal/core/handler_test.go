@@ -257,9 +257,9 @@ func TestSeverityChangeRestartsScheduleAndLeavesOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
-		CaseID:  &opened.ID,
-		DueAt:   first.Time.Add(time.Minute),
-		Title: "pending-repeat",
+		CaseID: &opened.ID,
+		DueAt:  first.Time.Add(time.Minute),
+		Title:  "pending-repeat",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -403,9 +403,9 @@ func TestOneTimeRouteClosesOpenCaseAfterEarlyExit(t *testing.T) {
 		t.Fatal("expected an open warning case")
 	}
 	if _, err := store.AddScheduledMessage(storage.ScheduledMessage{
-		CaseID:  &opened.ID,
-		DueAt:   first.Time,
-		Title: "pending-repeat",
+		CaseID: &opened.ID,
+		DueAt:  first.Time,
+		Title:  "pending-repeat",
 	}); err != nil {
 		t.Fatal(err)
 	}

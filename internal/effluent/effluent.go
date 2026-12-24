@@ -24,6 +24,8 @@ type DigestItem struct {
 	Body             string
 	ResolutionNotice bool
 	Times            []time.Time
+	AckActions       []string
+	ResolveActions   []string
 }
 
 // Delivery is one outbound send. Core fills this after the scheduled message
@@ -45,6 +47,8 @@ type Delivery struct {
 	ResolutionNotice bool
 	Kind             string
 	Digest           []DigestItem
+	AckActions       []string
+	ResolveActions   []string
 }
 
 // Receipt is a delivery confirmation reported by an adapter.
