@@ -21,12 +21,13 @@ const (
 
 // Handler is the core sink for notify and resolve notices.
 type Handler struct {
-	Store           storage.Storage
-	Now             func() time.Time
-	Logger          *slog.Logger
-	Adapters        map[string]effluent.Adapter
-	SendConcurrency int
-	adapterMu       sync.RWMutex
+	Store            storage.Storage
+	Now              func() time.Time
+	Logger           *slog.Logger
+	Adapters         map[string]effluent.Adapter
+	InfluentAdapters map[string]UserActionAdapter
+	SendConcurrency  int
+	adapterMu        sync.RWMutex
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}

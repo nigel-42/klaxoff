@@ -30,17 +30,13 @@ type AckSourcePublisher interface {
 
 const (
 	// ActionKindAck is a user acknowledgement.
-	ActionKindAck = "ack"
+	ActionKindAck = core.ActionKindAck
 	// ActionKindResolve is a user resolve.
-	ActionKindResolve = "resolve"
+	ActionKindResolve = core.ActionKindResolve
 )
 
 // UserAction is a recipient ack or resolve submitted through ActionSink.
-type UserAction struct {
-	Kind  string
-	Token string
-	Actor string
-}
+type UserAction = core.UserAction
 
 // ActionSink accepts a user ack or resolve from an adapter.
 type ActionSink interface {
@@ -48,19 +44,10 @@ type ActionSink interface {
 }
 
 // ActionFormatRequest is the input to FormatAction at delivery time.
-type ActionFormatRequest struct {
-	Kind      string
-	Token     string
-	AckSource string
-	CaseID    int64
-	Adapter   string
-	Target    string
-}
+type ActionFormatRequest = core.ActionFormatRequest
 
 // UserActionAdapter is the optional influent interface for user actions.
-type UserActionAdapter interface {
-	FormatAction(ctx context.Context, req ActionFormatRequest) (string, error)
-}
+type UserActionAdapter = core.UserActionAdapter
 
 // Options are opaque launch inputs passed to an adapter. Core does not
 // interpret Config or Setup.

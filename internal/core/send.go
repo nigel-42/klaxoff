@@ -84,7 +84,9 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 		}
 	}
 
-	err = adapter.Send(ctx, deliveryFromOutbox(entry))
+	delivery := deliveryFromOutbox(entry)
+	h.attachActionStrings(ctx, &delivery, entry, now)
+	err = adapter.Send(ctx, delivery)
 	if err != nil {
 		if shutdownInterrupted(ctx, err) {
 			return nil
@@ -318,6 +320,29 @@ func (h *Handler) effluentAdapter(name string) effluent.Adapter {
 		return nil
 	}
 	return h.Adapters[name]
+}
+
+// SetInfluentAdapter records a live user-action influent adapter.
+func (h *Handler) SetInfluentAdapter(name string, adapter UserActionAdapter) {
+	h.adapterMu.Lock()
+	defer h.adapterMu.Unlock()
+	if h.InfluentAdapters == nil {
+		h.InfluentAdapters = map[string]UserActionAdapter{}
+	}
+	if adapter == nil {
+		delete(h.InfluentAdapters, name)
+		return
+	}
+	h.InfluentAdapters[name] = adapter
+}
+
+func (h *Handler) influentActionAdapter(name string) UserActionAdapter {
+	h.adapterMu.RLock()
+	defer h.adapterMu.RUnlock()
+	if h.InfluentAdapters == nil {
+		return nil
+	}
+	return h.InfluentAdapters[name]
 }
 
 // SetEffluentAdapter records the live effluent adapter used for sends.
