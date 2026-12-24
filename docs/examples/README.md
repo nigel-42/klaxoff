@@ -38,3 +38,28 @@ klaxoff
 ```
 
 That loop keeps the JSON quotes. Plain `source` drops them, and `klaxoff` then rejects the setup values as invalid JSON.
+
+## Test notice
+
+Send a critical notice to the seeded `example` topic through `http-ack` on `:8081`:
+
+```bash
+curl -i -X POST http://127.0.0.1:8081/v1/notices \
+  -H 'Authorization: Bearer example-api-key' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "id": "test-1",
+    "source": "example",
+    "type": "klaxoff.notify",
+    "subject": "test-alert",
+    "time": "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'",
+    "topic": "example",
+    "severity": "critical",
+    "data": {
+      "title": "Test critical alert",
+      "body": "Testing the example topic."
+    }
+  }'
+```
+
+A successful request returns `202` (`{"status":"accepted"}`) and logs the notice to `stderr` via `slog`.
