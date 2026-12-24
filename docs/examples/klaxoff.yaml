@@ -1,0 +1,21 @@
+influent_plugins:
+  - http-ack
+effluent_plugins:
+  - slog
+
+influent_setup:
+  http-ack:
+    keys:
+      - key: example-api-key
+        sources:
+          - example
+    ack_sources:
+      ops:
+        base_url: http://127.0.0.1:8081
+
+effluent_setup:
+  slog:
+    targets:
+      stderr:
+        output: stderr
+        format: text
