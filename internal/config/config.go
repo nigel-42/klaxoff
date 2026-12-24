@@ -89,10 +89,12 @@ type RouteSeed struct {
 
 // LevelSeed is one escalation level in launch config.
 type LevelSeed struct {
-	Level           int          `yaml:"level"`
-	DurationSeconds *int         `yaml:"duration_seconds"`
-	SkipCrossTopic  bool         `yaml:"skip_cross_topic"`
-	Targets         []TargetSeed `yaml:"targets"`
+	Level             int          `yaml:"level"`
+	DurationSeconds   *int         `yaml:"duration_seconds"`
+	SkipCrossTopic    bool         `yaml:"skip_cross_topic"`
+	AckTimeoutSeconds int          `yaml:"ack_timeout_seconds"`
+	AckSources        []string     `yaml:"ack_sources"`
+	Targets           []TargetSeed `yaml:"targets"`
 }
 
 // TargetSeed is one level target in launch config.
@@ -100,7 +102,6 @@ type TargetSeed struct {
 	Adapter                    string     `yaml:"adapter"`
 	Target                     string     `yaml:"target"`
 	RepeatSeconds              *int       `yaml:"repeat_seconds"`
-	AckTimeoutSeconds          int        `yaml:"ack_timeout_seconds"`
 	ResolutionNotice           bool       `yaml:"resolution_notice"`
 	ConsolidationQuantity      *int       `yaml:"consolidation_quantity"`
 	ConsolidationPeriodSeconds *int       `yaml:"consolidation_period_seconds"`

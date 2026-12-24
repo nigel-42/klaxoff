@@ -18,7 +18,7 @@ func TestSaveIncomingNoticeWritesSucceedTogether(t *testing.T) {
 			StartedAt: now,
 		},
 		Scheduled: []ScheduledMessage{{
-			DueAt:   now,
+			DueAt: now,
 			Title: "send-1",
 		}},
 	})
@@ -76,7 +76,7 @@ func TestSaveIncomingNoticeMidwayFailureLeavesNothingBehind(t *testing.T) {
 			StartedAt: now,
 		},
 		Scheduled: []ScheduledMessage{{
-			DueAt:   now,
+			DueAt: now,
 			Title: "should-not-exist",
 		}},
 	})
@@ -156,9 +156,9 @@ func TestSaveIncomingNoticeResolveClearsPendingInSameTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.AddScheduledMessage(ScheduledMessage{
-		CaseID:  &opened.ID,
-		DueAt:   now,
-		Title: "pending-send",
+		CaseID: &opened.ID,
+		DueAt:  now,
+		Title:  "pending-send",
 	}); err != nil {
 		t.Fatal(err)
 	}

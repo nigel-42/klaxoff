@@ -66,6 +66,11 @@ func (s *Store) SaveIncomingNotice(write IncomingNoticeWrite) error {
 			return fmt.Errorf("save incoming notice: %w", err)
 		}
 	}
+	if write.ClearAcksForCase != nil {
+		if _, err := tx.Exec(`DELETE FROM case_acks WHERE case_id = ?`, *write.ClearAcksForCase); err != nil {
+			return fmt.Errorf("save incoming notice: %w", err)
+		}
+	}
 
 	if write.CloseCase != nil {
 		id := *write.CloseCase
@@ -195,6 +200,9 @@ func closeCasePending(tx execer, id int64) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM case_acks WHERE case_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM action_tokens WHERE case_id = ?`, id); err != nil {
 		return err
 	}
 	return nil

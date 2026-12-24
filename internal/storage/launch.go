@@ -102,7 +102,16 @@ func currentSchemaStatements() []string {
 			level INTEGER NOT NULL CHECK (level >= 0 AND level <= 255),
 			duration_seconds INTEGER,
 			skip_cross_topic INTEGER NOT NULL DEFAULT 0,
+			ack_timeout_seconds INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (topic, severity, level)
+		)`,
+		`CREATE TABLE level_ack_sources (
+			topic TEXT NOT NULL,
+			severity TEXT NOT NULL,
+			level INTEGER NOT NULL,
+			adapter TEXT NOT NULL,
+			name TEXT NOT NULL,
+			PRIMARY KEY (topic, severity, level, adapter, name)
 		)`,
 		`CREATE TABLE level_targets (
 			topic TEXT NOT NULL,
@@ -111,7 +120,6 @@ func currentSchemaStatements() []string {
 			adapter TEXT NOT NULL,
 			target TEXT NOT NULL,
 			repeat_seconds INTEGER,
-			ack_timeout_seconds INTEGER NOT NULL DEFAULT 0,
 			resolution_notice INTEGER NOT NULL DEFAULT 0,
 			consolidation_quantity INTEGER,
 			consolidation_period_seconds INTEGER,
@@ -172,6 +180,20 @@ func currentSchemaStatements() []string {
 			name TEXT NOT NULL,
 			PRIMARY KEY (adapter, name)
 		)`,
+		`CREATE TABLE ack_sources (
+			adapter TEXT NOT NULL,
+			name TEXT NOT NULL,
+			PRIMARY KEY (adapter, name)
+		)`,
+		`CREATE TABLE action_tokens (
+			token_hash TEXT PRIMARY KEY,
+			salt TEXT NOT NULL,
+			case_id INTEGER NOT NULL REFERENCES cases(id),
+			adapter TEXT NOT NULL,
+			target TEXT NOT NULL,
+			action_kind TEXT NOT NULL,
+			created_at TEXT NOT NULL
+		)`,
 		`CREATE TABLE influent_adapter_config (
 			name TEXT PRIMARY KEY,
 			settings TEXT NOT NULL,
@@ -207,6 +229,9 @@ func currentIndexStatements() []string {
 	return []string{
 		`CREATE INDEX IF NOT EXISTS scheduled_messages_due_at ON scheduled_messages (due_at)`,
 		`CREATE INDEX IF NOT EXISTS cases_next_escalation_at ON cases (next_escalation_at)`,
+		`CREATE INDEX IF NOT EXISTS action_tokens_case_id ON action_tokens (case_id)`,
+		`CREATE INDEX IF NOT EXISTS action_tokens_target ON action_tokens (adapter, target)`,
+		`CREATE INDEX IF NOT EXISTS action_tokens_retention ON action_tokens (case_id, adapter, target, action_kind, created_at)`,
 	}
 }
 

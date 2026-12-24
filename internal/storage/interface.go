@@ -83,10 +83,21 @@ type Storage interface {
 	ListSources(adapter string) ([]string, error)
 	PublishSources(ctx context.Context, adapter string, sources []string) error
 
+	ListAckSources(adapter string) ([]string, error)
+	PublishAckSources(ctx context.Context, adapter string, ackSources []string) error
+	AckSourcePublished(adapter, name string) (bool, error)
+
 	GetCaseAck(caseID int64, adapter, target string) (*CaseAck, error)
 	SaveCaseAck(ack CaseAck) error
 	ListCaseAcks(caseID int64) ([]CaseAck, error)
 	DeleteCaseAcksForCase(caseID int64) error
+
+	MintActionToken(token ActionToken) (plaintext string, err error)
+	LookupActionToken(plaintext string, now time.Time) (*ActionToken, error)
+	ListActionTokens() ([]ActionToken, error)
+	DeleteActionTokensForCase(caseID int64) error
+	DeleteActionTokensForTarget(adapter, target string) error
+	PruneExpiredActionTokens(now time.Time) error
 
 	AddHeldMessage(msg HeldMessage) (*HeldMessage, error)
 	ListHeldMessages() ([]HeldMessage, error)
@@ -108,6 +119,8 @@ type Storage interface {
 	SaveRetentionSettings(settings RetentionSettings) error
 	SetMessageLogMaxDays(days int) error
 	SetMessageLogMaxSize(size int64) error
+	GetActionTokenRetention() (ActionTokenRetention, error)
+	SaveActionTokenRetention(settings ActionTokenRetention) error
 	SeedSetupIfEmpty(setup SetupValues) error
 
 	AppendInputLog(entry InputLogEntry) (*InputLogEntry, error)
@@ -215,10 +228,12 @@ type RoutingRule struct {
 
 // EscalationLevel is one level of a topic and severity schedule.
 type EscalationLevel struct {
-	Level           int
-	DurationSeconds *int
-	SkipCrossTopic  bool
-	Targets         []LevelTarget
+	Level             int
+	DurationSeconds   *int
+	SkipCrossTopic    bool
+	AckTimeoutSeconds int
+	AckSources        []string
+	Targets           []LevelTarget
 }
 
 // LevelTarget is one effluent target on one escalation level.
@@ -226,7 +241,6 @@ type LevelTarget struct {
 	Adapter                    string
 	Target                     string
 	RepeatSeconds              *int
-	AckTimeoutSeconds          int
 	ResolutionNotice           bool
 	ConsolidationQuantity      *int
 	ConsolidationPeriodSeconds *int
@@ -262,6 +276,31 @@ type CaseAck struct {
 	AckedAt time.Time
 }
 
+const (
+	// ActionKindAck is an acknowledgement action token.
+	ActionKindAck = "ack"
+	// ActionKindResolve is a user-resolve action token.
+	ActionKindResolve = "resolve"
+)
+
+// ActionToken is a stored hashed action token. Plaintext is never stored.
+type ActionToken struct {
+	TokenHash  string
+	Salt       string
+	CaseID     int64
+	Adapter    string
+	Target     string
+	ActionKind string
+	CreatedAt  time.Time
+}
+
+// ActionTokenRetention is mutually exclusive count or TTL retention.
+// Count mode is the default. MaxPerTarget 0 with a zero TTL means the default cap.
+type ActionTokenRetention struct {
+	MaxPerTarget int
+	TTL          time.Duration
+}
+
 // HeldMessage is a consolidation hold until the digest window ends.
 type HeldMessage struct {
 	ID               int64
@@ -290,12 +329,15 @@ type RetentionSettings struct {
 }
 
 const (
-	DefaultTimezone          = "UTC"
-	DefaultMessageLogMaxDays = 30
-	DefaultMessageLogMaxSize = 32 << 20
-	settingTimezone          = "timezone"
-	settingMessageLogMaxDays = "message_log_max_days"
-	settingMessageLogMaxSize = "message_log_max_size"
+	DefaultTimezone                = "UTC"
+	DefaultMessageLogMaxDays       = 30
+	DefaultMessageLogMaxSize       = 32 << 20
+	DefaultActionTokenMaxPerTarget = 10
+	settingTimezone                = "timezone"
+	settingMessageLogMaxDays       = "message_log_max_days"
+	settingMessageLogMaxSize       = "message_log_max_size"
+	settingActionTokenMaxPerTarget = "action_token_max_per_target"
+	settingActionTokenTTL          = "action_token_ttl"
 )
 
 // SetupValues are database setup values used only to seed an empty database.
@@ -321,6 +363,7 @@ type IncomingNoticeWrite struct {
 	UpdateCase            *Case
 	CloseCase             *int64
 	ClearScheduledForCase *int64
+	ClearAcksForCase      *int64
 	Scheduled             []ScheduledMessage
 	ResolutionNotices     []ScheduledMessage
 	Held                  []HeldMessage
