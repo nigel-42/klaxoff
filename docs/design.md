@@ -49,7 +49,7 @@ The HTTP adapter is named `http`. It remains source-only. It serves plain HTTP o
 
 The `http-ack` adapter is a separate dual influent adapter. It implements `UserActionAdapter` and publishes both `sources` and `ackSources`. The default listen address is `:8081`. Each `ackSource` has a `base_url` so `FormatAction` builds full action URLs. It keeps `POST /v1/notices` and `GET /healthz` like `http`. `GET /v1/ack/{token}` and `GET /v1/resolve/{token}` render a small HTML confirmation page that submits `POST /v1/ack/{token}` or `POST /v1/resolve/{token}`, so link-preview bots do not mutate state on `GET`. Those `POST` routes can also be called directly.
 
-Standing requirements for influent adapters are collected in [docs/influent-adapter-requirements.md](influent-adapter-requirements.md). Standing requirements for effluent adapters are collected in [docs/effluent-adapter-requirements.md](effluent-adapter-requirements.md).
+Influent adapter contracts are in [docs/reference/influent-adapter-interface.md](reference/influent-adapter-interface.md). Effluent adapter contracts are in [docs/reference/effluent-adapter-interface.md](reference/effluent-adapter-interface.md). Built-in adapters are in [docs/reference/builtin-adapters.md](reference/builtin-adapters.md). The reference index is [docs/reference/README.md](reference/README.md).
 
 ### Internal message
 
