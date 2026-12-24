@@ -17,6 +17,8 @@ const (
 	missingTopic        = "klaxoffCore.missingTopic"
 	missingTarget       = "klaxoffCore.missingTarget"
 	targetUnreachable   = "klaxoffCore.targetUnreachable"
+	logPruningFailed    = "klaxoffCore.logPruningFailed"
+	logPruningSubject   = "logPruning"
 )
 
 // Handler is the core sink for notify and resolve notices.
@@ -29,6 +31,10 @@ type Handler struct {
 	SendConcurrency  int
 	adapterMu        sync.RWMutex
 
+	SupervisionRestartBackoffInitial time.Duration
+	SupervisionRestartBackoffMax     time.Duration
+	SupervisionDeadAfterFailures     int
+
 	wakeMu sync.Mutex
 	wakeCh chan struct{}
 
@@ -36,6 +42,9 @@ type Handler struct {
 
 	failMu         sync.Mutex
 	targetFailures map[string]int
+
+	logPruneWait        func(context.Context, time.Duration) bool
+	logPruneBackoffWait func(context.Context, time.Duration) bool
 }
 
 type pendingReport struct {

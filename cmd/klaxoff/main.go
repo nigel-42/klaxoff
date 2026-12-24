@@ -114,7 +114,14 @@ type preparedEffluent struct {
 }
 
 func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool)) error {
-	handler := &core.Handler{Store: store, Logger: logger, SendConcurrency: cfg.SendConcurrencyCap}
+	handler := &core.Handler{
+		Store:                            store,
+		Logger:                           logger,
+		SendConcurrency:                  cfg.SendConcurrencyCap,
+		SupervisionRestartBackoffInitial: cfg.SupervisionRestartBackoffInitial,
+		SupervisionRestartBackoffMax:     cfg.SupervisionRestartBackoffMax,
+		SupervisionDeadAfterFailures:     cfg.SupervisionDeadAfterFailures,
+	}
 	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv, handler)
 	if err != nil {
 		return err
@@ -125,9 +132,15 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 		defer close(loopDone)
 		handler.RunDueMessageLoop(ctx)
 	}()
+	pruneDone := make(chan struct{})
+	go func() {
+		defer close(pruneDone)
+		handler.RunLogPruner(ctx)
+	}()
 	<-ctx.Done()
 	stop()
 	<-loopDone
+	<-pruneDone
 	return nil
 }
 
