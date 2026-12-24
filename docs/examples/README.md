@@ -1,0 +1,40 @@
+# Deployment examples
+
+Minimal launch setup for the `http-ack` influent adapter and the `slog` effluent adapter. Both files enable those plugins and seed one source (`example`), one ack source (`ops`), one target (`stderr`), and one topic (`example`) with a single `critical` route, level `0`, and that `slog`/`stderr` target repeating every `1800` seconds. Settings that already have defaults are omitted.
+
+Seeded `influent_setup` and `effluent_setup` values apply only when that adapter has no stored SQLite row. That is the case on an empty database. `setup_topics` seeds a topic only when that topic is not already stored. Later launches leave stored adapter config and stored topics unchanged.
+
+`setup_topics` is YAML-only. There is no `KLAXOFF_SETUP_TOPICS` environment variable or flag. `klaxoff.env` sets `KLAXOFF_CONFIG` to `docs/examples/klaxoff.yaml` so an environment-file launch still seeds the example topic. That path is relative to the process working directory.
+
+Replace `example-api-key` before using this outside a local trial. Launch keys, environment names, and adapter schemas are in [server-cli-and-config.md](../reference/server-cli-and-config.md) and [builtin-adapters.md](../reference/builtin-adapters.md). Topic seed shape is in the `setup_topics` section of the server CLI manual.
+
+## Config file
+
+```
+klaxoff --config docs/examples/klaxoff.yaml
+```
+
+A file named `./klaxoff.yaml` is also loaded when `--config` and `KLAXOFF_CONFIG` are unset.
+
+## Environment file
+
+`klaxoff.env` is `KEY=VALUE` lines for `docker --env-file`, systemd `EnvironmentFile`, or a shell. Keep `docs/examples/klaxoff.yaml` readable at the `KLAXOFF_CONFIG` path, or change that path to the mounted YAML file.
+
+```
+docker run --env-file docs/examples/klaxoff.env ...
+```
+
+```
+# systemd unit
+EnvironmentFile=/etc/klaxoff/klaxoff.env
+```
+
+```
+while IFS= read -r line || [ -n "$line" ]; do
+  case $line in ''|\#*) continue ;; esac
+  export "$line"
+done < docs/examples/klaxoff.env
+klaxoff
+```
+
+That loop keeps the JSON quotes. Plain `source` drops them, and `klaxoff` then rejects the setup values as invalid JSON.
