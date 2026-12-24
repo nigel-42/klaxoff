@@ -202,17 +202,21 @@ func (h *Handler) planResolve(write *storage.IncomingNoticeWrite, notice Notice)
 	if open == nil {
 		return nil
 	}
+	return h.closeCase(write, *open, notice.ReceivedAt, notice.Source, notice.Subject)
+}
+
+func (h *Handler) closeCase(write *storage.IncomingNoticeWrite, open storage.Case, dueAt time.Time, source, subject string) error {
 	rule, err := h.lookupRule(open.Topic, open.Severity)
 	if err != nil {
 		return err
 	}
 	if rule == nil {
-		h.log().Info("ignoring resolve after topic config is gone", "source", notice.Source, "subject", notice.Subject, "topic", open.Topic, "severity", open.Severity)
+		h.log().Info("ignoring resolve after topic config is gone", "source", source, "subject", subject, "topic", open.Topic, "severity", open.Severity)
 		return nil
 	}
 	id := open.ID
 	write.CloseCase = &id
-	return h.resolutionNotices(write, *open, notice.ReceivedAt)
+	return h.resolutionNotices(write, open, dueAt)
 }
 
 func (h *Handler) lookupRule(topic, severity string) (*storage.RoutingRule, error) {

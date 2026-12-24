@@ -11,6 +11,10 @@ const (
 	TypeNotify = "klaxoff.notify"
 	// TypeResolve is a source resolve. It is its own message type.
 	TypeResolve = "klaxoff.resolve"
+	// TypeAck is a user acknowledgement.
+	TypeAck = "klaxoff.ack"
+	// TypeUserResolve is a user resolve.
+	TypeUserResolve = "klaxoff.userresolve"
 
 	// SeverityInfo is the lowest severity.
 	SeverityInfo = "info"
