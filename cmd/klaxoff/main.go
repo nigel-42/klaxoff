@@ -59,9 +59,10 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 	defer store.Close()
 
 	if err := store.SeedSetupIfEmpty(storage.SetupValues{
-		Timezone:          cfg.SetupTimezone,
-		MessageLogMaxDays: cfg.SetupMessageLogMaxDays,
-		MessageLogMaxSize: cfg.SetupMessageLogMaxSize,
+		Timezone:                       cfg.SetupTimezone,
+		MessageLogMaxDays:              cfg.SetupMessageLogMaxDays,
+		MessageLogMaxSize:              cfg.SetupMessageLogMaxSize,
+		MessageLogPruneIntervalSeconds: cfg.SetupMessageLogPruneIntervalSeconds,
 	}); err != nil {
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		logger.Error("storage setup failed", "err", err)

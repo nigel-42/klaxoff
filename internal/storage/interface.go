@@ -119,6 +119,8 @@ type Storage interface {
 	SaveRetentionSettings(settings RetentionSettings) error
 	SetMessageLogMaxDays(days int) error
 	SetMessageLogMaxSize(size int64) error
+	GetMessageLogPruneIntervalSeconds() (int, error)
+	SetMessageLogPruneIntervalSeconds(seconds int) error
 	GetActionTokenRetention() (ActionTokenRetention, error)
 	SaveActionTokenRetention(settings ActionTokenRetention) error
 	SeedSetupIfEmpty(setup SetupValues) error
@@ -329,13 +331,18 @@ type RetentionSettings struct {
 }
 
 const (
-	DefaultTimezone                = "UTC"
-	DefaultMessageLogMaxDays       = 30
-	DefaultMessageLogMaxSize       = 32 << 20
+	DefaultTimezone                       = "UTC"
+	DefaultMessageLogMaxDays              = 30
+	DefaultMessageLogMaxSize              = 32 << 20
+	DefaultMessageLogPruneIntervalSeconds = 3600
+	// MaxMessageLogMaxDays is the largest whole number of days for which
+	// time.Duration(days)*24h does not overflow a signed 64-bit duration.
+	MaxMessageLogMaxDays           = 106751
 	DefaultActionTokenMaxPerTarget = 10
 	settingTimezone                = "timezone"
 	settingMessageLogMaxDays       = "message_log_max_days"
 	settingMessageLogMaxSize       = "message_log_max_size"
+	settingMessageLogPruneInterval = "message_log_prune_interval_seconds"
 	settingActionTokenMaxPerTarget = "action_token_max_per_target"
 	settingActionTokenTTL          = "action_token_ttl"
 )
@@ -343,9 +350,10 @@ const (
 // SetupValues are database setup values used only to seed an empty database.
 // They are not the ongoing configured state of timezone or log retention.
 type SetupValues struct {
-	Timezone          string
-	MessageLogMaxDays int
-	MessageLogMaxSize int64
+	Timezone                       string
+	MessageLogMaxDays              int
+	MessageLogMaxSize              int64
+	MessageLogPruneIntervalSeconds int
 }
 
 // InputLogEntry is one stored incoming notice or user action.

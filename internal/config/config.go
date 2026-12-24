@@ -20,11 +20,15 @@ const (
 	// DefaultConfigPath is used when neither --config nor KLAXOFF_CONFIG is set.
 	DefaultConfigPath = "./klaxoff.yaml"
 
-	DefaultSetupTimezone          = "UTC"
-	DefaultSetupMessageLogMaxDays = 30
-	DefaultSetupMessageLogMaxSize = 32 << 20
-	DefaultDatabasePath           = "./klaxoff.db"
-	DefaultLogLevel               = "error"
+	DefaultSetupTimezone                       = "UTC"
+	DefaultSetupMessageLogMaxDays              = 30
+	DefaultSetupMessageLogMaxSize              = 32 << 20
+	DefaultSetupMessageLogPruneIntervalSeconds = 3600
+	// MaxMessageLogMaxDays is the largest whole number of days for which
+	// time.Duration(days)*24h does not overflow a signed 64-bit duration.
+	MaxMessageLogMaxDays = 106751
+	DefaultDatabasePath  = "./klaxoff.db"
+	DefaultLogLevel      = "error"
 
 	DefaultSupervisionHealthPollInterval     = time.Second
 	DefaultSupervisionHealthFailureThreshold = 3
@@ -37,17 +41,19 @@ const (
 // Config holds the core Klaxoff settings. The config file path is not a field
 // of this model; it is resolved separately.
 //
-// SetupTimezone, SetupMessageLogMaxDays, and SetupMessageLogMaxSize are
-// database setup values. They seed an empty database on first launch and are
-// not the ongoing configured state of those settings.
+// SetupTimezone, SetupMessageLogMaxDays, SetupMessageLogMaxSize, and
+// SetupMessageLogPruneIntervalSeconds are database setup values. They seed an
+// empty database on first launch and are not the ongoing configured state of
+// those settings.
 type Config struct {
-	InfluentPlugins        []string `yaml:"influent_plugins"`
-	EffluentPlugins        []string `yaml:"effluent_plugins"`
-	SetupTimezone          string   `yaml:"setup_timezone"`
-	SetupMessageLogMaxDays int      `yaml:"setup_message_log_max_days"`
-	SetupMessageLogMaxSize int64    `yaml:"setup_message_log_max_size"`
-	DatabasePath           string   `yaml:"database_path"`
-	LogLevel               string   `yaml:"log_level"`
+	InfluentPlugins                     []string `yaml:"influent_plugins"`
+	EffluentPlugins                     []string `yaml:"effluent_plugins"`
+	SetupTimezone                       string   `yaml:"setup_timezone"`
+	SetupMessageLogMaxDays              int      `yaml:"setup_message_log_max_days"`
+	SetupMessageLogMaxSize              int64    `yaml:"setup_message_log_max_size"`
+	SetupMessageLogPruneIntervalSeconds int      `yaml:"setup_message_log_prune_interval_seconds"`
+	DatabasePath                        string   `yaml:"database_path"`
+	LogLevel                            string   `yaml:"log_level"`
 
 	SupervisionHealthPollInterval     time.Duration `yaml:"supervision_health_poll_interval"`
 	SupervisionHealthFailureThreshold int           `yaml:"supervision_health_failure_threshold"`
@@ -119,26 +125,28 @@ type MuteSeed struct {
 }
 
 type parsedFlags struct {
-	configPath                string
-	configPathSet             bool
-	influentPlugins           string
-	influentSet               bool
-	effluentPlugins           string
-	effluentSet               bool
-	setupTimezone             string
-	setupTimezoneSet          bool
-	setupMessageLogMaxDays    string
-	setupMessageLogMaxDaysSet bool
-	setupMessageLogMaxSize    string
-	setupMessageLogMaxSizeSet bool
-	databasePath              string
-	databasePathSet           bool
-	logLevel                  string
-	logLevelSet               bool
-	influentConfig            namedJSONFlags
-	influentSetup             namedJSONFlags
-	effluentConfig            namedJSONFlags
-	effluentSetup             namedJSONFlags
+	configPath                             string
+	configPathSet                          bool
+	influentPlugins                        string
+	influentSet                            bool
+	effluentPlugins                        string
+	effluentSet                            bool
+	setupTimezone                          string
+	setupTimezoneSet                       bool
+	setupMessageLogMaxDays                 string
+	setupMessageLogMaxDaysSet              bool
+	setupMessageLogMaxSize                 string
+	setupMessageLogMaxSizeSet              bool
+	setupMessageLogPruneIntervalSeconds    string
+	setupMessageLogPruneIntervalSecondsSet bool
+	databasePath                           string
+	databasePathSet                        bool
+	logLevel                               string
+	logLevelSet                            bool
+	influentConfig                         namedJSONFlags
+	influentSetup                          namedJSONFlags
+	effluentConfig                         namedJSONFlags
+	effluentSetup                          namedJSONFlags
 
 	supervisionHealthPollInterval        string
 	supervisionHealthPollIntervalSet     bool
@@ -157,11 +165,12 @@ type parsedFlags struct {
 // Defaults returns the built-in core settings. Plugin lists have no default.
 func Defaults() Config {
 	return Config{
-		SetupTimezone:          DefaultSetupTimezone,
-		SetupMessageLogMaxDays: DefaultSetupMessageLogMaxDays,
-		SetupMessageLogMaxSize: DefaultSetupMessageLogMaxSize,
-		DatabasePath:           DefaultDatabasePath,
-		LogLevel:               DefaultLogLevel,
+		SetupTimezone:                       DefaultSetupTimezone,
+		SetupMessageLogMaxDays:              DefaultSetupMessageLogMaxDays,
+		SetupMessageLogMaxSize:              DefaultSetupMessageLogMaxSize,
+		SetupMessageLogPruneIntervalSeconds: DefaultSetupMessageLogPruneIntervalSeconds,
+		DatabasePath:                        DefaultDatabasePath,
+		LogLevel:                            DefaultLogLevel,
 
 		SupervisionHealthPollInterval:     DefaultSupervisionHealthPollInterval,
 		SupervisionHealthFailureThreshold: DefaultSupervisionHealthFailureThreshold,
@@ -182,6 +191,7 @@ func parseFlags(args []string) (parsedFlags, error) {
 	setupTimezone := fs.String("setup-timezone", "", "database setup time zone used only to seed an empty database")
 	setupMessageLogMaxDays := fs.String("setup-message-log-max-days", "", "database setup log retention days used only to seed an empty database")
 	setupMessageLogMaxSize := fs.String("setup-message-log-max-size", "", "database setup log retention size used only to seed an empty database")
+	setupMessageLogPruneIntervalSeconds := fs.String("setup-message-log-prune-interval-seconds", "", "database setup log prune interval used only to seed an empty database")
 	databasePath := fs.String("database-path", "", "SQLite file path")
 	logLevel := fs.String("log-level", "", "operational log level")
 	var influentConfig namedJSONFlags
@@ -204,18 +214,19 @@ func parseFlags(args []string) (parsedFlags, error) {
 	}
 
 	parsed := parsedFlags{
-		configPath:             *configPath,
-		influentPlugins:        *influentPlugins,
-		effluentPlugins:        *effluentPlugins,
-		setupTimezone:          *setupTimezone,
-		setupMessageLogMaxDays: *setupMessageLogMaxDays,
-		setupMessageLogMaxSize: *setupMessageLogMaxSize,
-		databasePath:           *databasePath,
-		logLevel:               *logLevel,
-		influentConfig:         influentConfig,
-		influentSetup:          influentSetup,
-		effluentConfig:         effluentConfig,
-		effluentSetup:          effluentSetup,
+		configPath:                          *configPath,
+		influentPlugins:                     *influentPlugins,
+		effluentPlugins:                     *effluentPlugins,
+		setupTimezone:                       *setupTimezone,
+		setupMessageLogMaxDays:              *setupMessageLogMaxDays,
+		setupMessageLogMaxSize:              *setupMessageLogMaxSize,
+		setupMessageLogPruneIntervalSeconds: *setupMessageLogPruneIntervalSeconds,
+		databasePath:                        *databasePath,
+		logLevel:                            *logLevel,
+		influentConfig:                      influentConfig,
+		influentSetup:                       influentSetup,
+		effluentConfig:                      effluentConfig,
+		effluentSetup:                       effluentSetup,
 
 		supervisionHealthPollInterval:     *supervisionHealthPollInterval,
 		supervisionHealthFailureThreshold: *supervisionHealthFailureThreshold,
@@ -238,6 +249,8 @@ func parseFlags(args []string) (parsedFlags, error) {
 			parsed.setupMessageLogMaxDaysSet = true
 		case "setup-message-log-max-size":
 			parsed.setupMessageLogMaxSizeSet = true
+		case "setup-message-log-prune-interval-seconds":
+			parsed.setupMessageLogPruneIntervalSecondsSet = true
 		case "database-path":
 			parsed.databasePathSet = true
 		case "log-level":
@@ -327,6 +340,13 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 		}
 		cfg.SetupMessageLogMaxSize = n
 	}
+	if value, ok := lookupEnv("KLAXOFF_SETUP_MESSAGE_LOG_PRUNE_INTERVAL_SECONDS"); ok {
+		n, err := parseInt(value)
+		if err != nil {
+			return fmt.Errorf("invalid KLAXOFF_SETUP_MESSAGE_LOG_PRUNE_INTERVAL_SECONDS %q", value)
+		}
+		cfg.SetupMessageLogPruneIntervalSeconds = n
+	}
 	if value, ok := lookupEnv("KLAXOFF_DATABASE_PATH"); ok {
 		cfg.DatabasePath = value
 	}
@@ -369,6 +389,13 @@ func applyFlags(cfg *Config, parsed parsedFlags) error {
 			return fmt.Errorf("invalid --setup-message-log-max-size %q", parsed.setupMessageLogMaxSize)
 		}
 		cfg.SetupMessageLogMaxSize = n
+	}
+	if parsed.setupMessageLogPruneIntervalSecondsSet {
+		n, err := parseInt(parsed.setupMessageLogPruneIntervalSeconds)
+		if err != nil {
+			return fmt.Errorf("invalid --setup-message-log-prune-interval-seconds %q", parsed.setupMessageLogPruneIntervalSeconds)
+		}
+		cfg.SetupMessageLogPruneIntervalSeconds = n
 	}
 	if parsed.databasePathSet {
 		cfg.DatabasePath = parsed.databasePath
@@ -489,6 +516,25 @@ func (c Config) Validate() error {
 	}
 	if c.SendConcurrencyCap <= 0 {
 		return fmt.Errorf("invalid send_concurrency_cap %d", c.SendConcurrencyCap)
+	}
+	if err := validateMessageLogMaxDays("setup_message_log_max_days", c.SetupMessageLogMaxDays); err != nil {
+		return err
+	}
+	if c.SetupMessageLogMaxSize < 0 {
+		return fmt.Errorf("invalid setup_message_log_max_size %d", c.SetupMessageLogMaxSize)
+	}
+	if c.SetupMessageLogPruneIntervalSeconds < 1 {
+		return fmt.Errorf("invalid setup_message_log_prune_interval_seconds %d", c.SetupMessageLogPruneIntervalSeconds)
+	}
+	return nil
+}
+
+func validateMessageLogMaxDays(name string, days int) error {
+	if days < 0 {
+		return fmt.Errorf("invalid %s %d", name, days)
+	}
+	if days > MaxMessageLogMaxDays {
+		return fmt.Errorf("invalid %s %d", name, days)
 	}
 	return nil
 }
