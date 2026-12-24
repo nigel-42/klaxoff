@@ -58,6 +58,27 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 			}
 			return nil
 		}
+		if !entry.ResolutionNotice && entry.CaseID != nil {
+			open, err := h.caseByID(*entry.CaseID)
+			if err != nil {
+				return err
+			}
+			if open != nil {
+				acked, err := h.caseTargetAcked(*open, entry.Adapter, entry.Target, now)
+				if err != nil {
+					return err
+				}
+				if acked {
+					if err := h.writeOutputLog(entry, now, "dropped", ""); err != nil {
+						return err
+					}
+					if err := h.Store.AcknowledgeReceipt(entry.ID); err != nil {
+						return Temporary(err)
+					}
+					return h.afterSuccessfulSend(entry, now)
+				}
+			}
+		}
 		if h.giveUpDue(adapter, entry, now) {
 			return h.giveUpDelivery(ctx, entry, now)
 		}

@@ -150,6 +150,9 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 			write.UpdateCase = &updated
 			id := open.ID
 			write.ClearScheduledForCase = &id
+			if SeverityRank(next) > SeverityRank(open.Severity) {
+				write.ClearAcksForCase = &id
+			}
 			reports, err := h.scheduleLevel(write, *nextRule, place.Level, &id, notice.ReceivedAt, contentFromNotice(notice), false)
 			if err != nil {
 				return nil, err
@@ -263,7 +266,14 @@ func (h *Handler) scheduleLevel(write *storage.IncomingNoticeWrite, rule storage
 		if err != nil {
 			return nil, err
 		}
-		if muted {
+		acked := false
+		if caseID != nil && (write.ClearAcksForCase == nil || *write.ClearAcksForCase != *caseID) {
+			acked, err = h.targetAcked(*caseID, target.Adapter, target.Target, level.AckTimeoutSeconds, dueAt)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if muted || acked {
 			if !oneTime && target.RepeatSeconds != nil && *target.RepeatSeconds > 0 {
 				write.Scheduled = append(write.Scheduled, storage.ScheduledMessage{
 					CaseID:          caseID,

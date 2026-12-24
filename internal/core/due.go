@@ -37,6 +37,13 @@ func (h *Handler) ProcessDueScheduledMessages(ctx context.Context, now time.Time
 			}
 			continue
 		}
+		skipped, err := h.skipAckedScheduledMessage(msg, now)
+		if err != nil {
+			return err
+		}
+		if skipped {
+			continue
+		}
 		live = append(live, msg)
 	}
 	return h.sendScheduledConcurrently(ctx, live, now)

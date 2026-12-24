@@ -151,7 +151,11 @@ func (h *Handler) scheduleMissingRepeats(open storage.Case, rule storage.Routing
 		if err != nil {
 			return err
 		}
-		if muted {
+		acked, err := h.targetAcked(open.ID, target.Adapter, target.Target, levelByNumber(rule, open.EscalationLevel).AckTimeoutSeconds, due)
+		if err != nil {
+			return err
+		}
+		if muted || acked {
 			continue
 		}
 		published, err := h.Store.GetTarget(target.Adapter, target.Target)
