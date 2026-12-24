@@ -148,7 +148,7 @@ Level routes refer to effluent targets by a stable name. An effluent adapter pub
 
 A routing rule is a topic + severity combination. One-time versus case is set per routing rule, not per topic alone. The one-time flag is on the topic and severity routing rule. A one-time route declares that flag and defines its targets on level 0. One-time routes use the same SQL data structure as repeat messages. Do not require or consult the repeat intervals on targets for one-time flagged schedules. If a notify's topic and severity has no configuration, log the missing config and write a message to `klaxoffCore.missingTopic`. Do not open a case. Drop the message. The internal missing-config notice uses warning severity.
 
-Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`. `klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. A give-up writes to `klaxoffCore.deliveryFailed` at warning severity. Marking a target dead writes to `klaxoffCore.targetUnreachable` at critical severity, like a dead adapter. A failed effluent target config save writes to `klaxoffCore.targetUpdateFailure` at warning severity, with a subject matching the adapter and target name. A failed influent source config save writes to `klaxoffCore.sourceUpdateFailure` at warning severity, with a subject matching the adapter and source name. A failed influent `ackSources` publish writes to `klaxoffCore.ackSourceUpdateFailure` at warning severity. If an internal `klaxoffCore` topic has no matching route, just write to slog.
+Use the capitalization `klaxoffCore` for all internal topics, including the existing adapter topics, so those become `klaxoffCore.influent.<adapterName>` and `klaxoffCore.effluent.<adapterName>`. `klaxoffCore.missingTopic` reports missing topic/severity configuration. If a level names a target its effluent adapter has not published, save that config and write to `klaxoffCore.missingTarget` when attempting to use that adapter. A give-up writes to `klaxoffCore.deliveryFailed` at warning severity. Marking a target dead writes to `klaxoffCore.targetUnreachable` at critical severity, like a dead adapter. A failed effluent target config save writes to `klaxoffCore.targetUpdateFailure` at warning severity, with a subject matching the adapter and target name. A failed influent source config save writes to `klaxoffCore.sourceUpdateFailure` at warning severity, with a subject matching the adapter and source name. A failed influent `ackSources` publish writes to `klaxoffCore.ackSourceUpdateFailure` at warning severity. A log prune failure, or a supervised restart of the log-pruner goroutine after a panic or crash, writes to `klaxoffCore.logPruningFailed` at warning severity. If the supervisor exhausts retries and stops the pruner, `klaxoffCore.logPruningFailed` uses critical severity. If an internal `klaxoffCore` topic has no matching route, just write to slog.
 
 Mutes and escalation were in scope for topic configuration and routing, which is implemented. Ack behavior, user resolve, action tokens, and `ackSources` are recorded in #19. Each escalation level defines an `ack_timeout`. `ackSources` are associated at the escalation level. See [docs/planning/acks.md](planning/acks.md).
 
@@ -303,11 +303,14 @@ The following live in SQLite, so a future GUI or config API project can edit the
 - outbox entries, for due messages that have been moved from scheduled messages and are waiting for a successful send or a delivery receipt
 - server time zone
 - retention for input and output logs (`message_log_max_days` and `message_log_max_size`)
+- log prune interval (`message_log_prune_interval_seconds`, default `3600`, must be `>= 1`)
 - action token retention (`action_token_max_per_target` or `action_token_ttl`, mutually exclusive)
 
-The ongoing configured state of the time zone and the log retention limits is the SQLite settings table. Pruning uses those stored log limits.
+The ongoing configured state of the time zone, the log retention limits, and the log prune interval is the SQLite settings table. Pruning uses those stored log limits and re-reads the stored interval so a runtime change takes effect without restart.
 
-Launch inputs named `setup_timezone`, `setup_message_log_max_days`, and `setup_message_log_max_size` are database setup values only. They seed an empty database on first launch, using the existing order: defaults, then the config file, then environment variables, then flags. An empty database is one that has just been created and has no previously stored setup. On later launches, when the database is not empty, those launch inputs do not change the stored time zone or log limits.
+Launch inputs named `setup_timezone`, `setup_message_log_max_days`, `setup_message_log_max_size`, and `setup_message_log_prune_interval_seconds` are database setup values only. They seed an empty database on first launch, using the existing order: defaults, then the config file, then environment variables, then flags. An empty database is one that has just been created and has no previously stored setup. On later launches, when the database is not empty, those launch inputs do not change the stored time zone, log limits, or prune interval. When `message_log_prune_interval_seconds` is unset, read the default `3600`.
+
+Validate log retention and the prune interval at launch (`config.Validate`) and at storage save time. Reject negative `message_log_max_days` and `message_log_max_size`. Reject `message_log_prune_interval_seconds < 1`. Reject `message_log_max_days` above `106751`, the largest whole number of days for which `time.Duration(days) * 24h` does not overflow. Accept `0` for `message_log_max_days` and `message_log_max_size`.
 
 Topic configuration can also be seeded from the launch config. Launch config `setup_topics.<topic>.routes` seeds only a topic that is not already stored. Later launches do not overwrite a topic already stored. The launch config file stays YAML. Core writes those seed values into the relational topic-configuration rows.
 
@@ -344,9 +347,17 @@ A target that gets a declared number of consecutive send failures is marked dead
 
 Klaxoff records all inputs and all outputs. Outputs are delivery records. Every send attempt, including failures and retries, is written to the output log. The output log records one row for each send attempt, including when the delivery is a digest that covers several cases. A digest's output-log row leaves `case_id` empty. A send interrupted by shutdown does not write a failed output-log row.
 
-Records are pruned periodically so the logs do not grow without bound. Retention is a setting, and pruning runs on a schedule inside the core.
+Records are pruned periodically so the logs do not grow without bound. Retention is a setting, and pruning runs on a schedule inside the core. See [docs/planning/logPruning.md](planning/logPruning.md).
 
-These logs are diagnostic in the current design and do not drive case matching, so pruning does not affect escalation.
+The prune interval is the SQLite setting `message_log_prune_interval_seconds` (default `3600`, must be `>= 1`). Launch input `setup_message_log_prune_interval_seconds` seeds that setting only on an empty database. Re-read the stored interval on each cycle so a runtime change takes effect without restart. Run one prune pass immediately on startup, then repeat on the configured interval. Pruning runs in its own dedicated goroutine, supervised by reusing or mirroring core's supervisor restart and backoff pattern. Graceful shutdown on context cancellation waits for any in-progress pass to finish.
+
+`PruneInputLog` and `PruneOutputLog` run independently on each pass, so a failure on one does not skip the other. Each pass also calls `PruneExpiredActionTokens` for TTL-mode action tokens. A prune error, or a supervised restart after a panic or crash, writes `klaxoffCore.logPruningFailed` at warning severity. If the supervisor exhausts retries and stops the pruner, that topic uses critical severity. An unrouted `klaxoffCore.logPruningFailed` falls back to slog.
+
+Age pruning runs first (`now - message_log_max_days * 24h`), then size pruning (`message_log_max_size`, per log, measured as the sum of byte lengths across all columns via `length(CAST(col AS BLOB))`, oldest rows first with `id` tie-breaking). Accept `0` for `message_log_max_days` and `message_log_max_size`: `0` wipes the log on every prune pass and does not disable log writes. When `message_log_max_size > 0`, always keep the single newest row even if it alone exceeds `message_log_max_size`, matching slog file pruning. When `message_log_max_size == 0`, wipe all rows on every pass.
+
+Add composite indexes on `input_log(received_at, id)` and `output_log(recorded_at, id)` with `CREATE INDEX IF NOT EXISTS`. Storage schema version stays at `1`. Wrap each log's age and size delete in a single transaction so a failure in the size step does not leave age deletes committed. Stick with SQLite's normal freelist reuse and do not `VACUUM` during pruning. No foreign keys reference `input_log` or `output_log`.
+
+These logs are diagnostic in the current design and do not drive case matching, so pruning does not affect escalation. Rows tied to open cases are pruned normally.
 
 History of resolved cases lives in these input and output logs.
 
@@ -436,5 +447,4 @@ When a case closes, resolution notices use the opt-in flags on the case's curren
 
 These items are still undecided, or are left for later.
 
-- Full table schemas will be handled later.
 - Configurable "this target vs. all targets" acks are deferred to post-1.0.
