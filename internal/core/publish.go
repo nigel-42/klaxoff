@@ -5,8 +5,9 @@ import (
 )
 
 const (
-	sourceUpdateFailure = "klaxoffCore.sourceUpdateFailure"
-	targetUpdateFailure = "klaxoffCore.targetUpdateFailure"
+	sourceUpdateFailure    = "klaxoffCore.sourceUpdateFailure"
+	targetUpdateFailure    = "klaxoffCore.targetUpdateFailure"
+	ackSourceUpdateFailure = "klaxoffCore.ackSourceUpdateFailure"
 )
 
 // PublishSources replaces one influent adapter's published source list.
@@ -22,6 +23,15 @@ func (h *Handler) PublishSources(ctx context.Context, adapter string, sources []
 func (h *Handler) PublishTargets(ctx context.Context, adapter string, targets []string) error {
 	if err := h.Store.PublishTargets(ctx, adapter, targets); err != nil {
 		h.reportPublishFailure(ctx, targetUpdateFailure, adapter, firstName(targets, adapter), err)
+		return err
+	}
+	return nil
+}
+
+// PublishAckSources replaces one influent adapter's published ack-source list.
+func (h *Handler) PublishAckSources(ctx context.Context, adapter string, ackSources []string) error {
+	if err := h.Store.PublishAckSources(ctx, adapter, ackSources); err != nil {
+		h.reportPublishFailure(ctx, ackSourceUpdateFailure, adapter, firstName(ackSources, adapter), err)
 		return err
 	}
 	return nil
@@ -73,4 +83,15 @@ type BoundTargetPublisher struct {
 // PublishTargets publishes targets for the bound adapter.
 func (p BoundTargetPublisher) PublishTargets(ctx context.Context, targets []string) error {
 	return p.Handler.PublishTargets(ctx, p.Adapter, targets)
+}
+
+// BoundAckSourcePublisher binds PublishAckSources to one influent adapter name.
+type BoundAckSourcePublisher struct {
+	Handler *Handler
+	Adapter string
+}
+
+// PublishAckSources publishes ack sources for the bound adapter.
+func (p BoundAckSourcePublisher) PublishAckSources(ctx context.Context, ackSources []string) error {
+	return p.Handler.PublishAckSources(ctx, p.Adapter, ackSources)
 }

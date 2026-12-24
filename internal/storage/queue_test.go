@@ -10,14 +10,14 @@ func TestDueScheduledMessagesAndOutboxEntriesAreFound(t *testing.T) {
 	now := time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC)
 
 	due, err := store.AddScheduledMessage(ScheduledMessage{
-		DueAt:   now.Add(-time.Minute),
+		DueAt: now.Add(-time.Minute),
 		Title: "due-now",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	later, err := store.AddScheduledMessage(ScheduledMessage{
-		DueAt:   now.Add(time.Hour),
+		DueAt: now.Add(time.Hour),
 		Title: "later",
 	})
 	if err != nil {
@@ -84,7 +84,7 @@ func TestDueScheduledMessagesAndOutboxEntriesAreFound(t *testing.T) {
 	}
 
 	next, err := store.RecordNextScheduledMessage(ScheduledMessage{
-		DueAt:   now.Add(2 * time.Hour),
+		DueAt: now.Add(2 * time.Hour),
 		Title: "next-after-send",
 	})
 	if err != nil {
@@ -122,17 +122,17 @@ func TestResolveCaseClearsScheduledMessagesAndOutbox(t *testing.T) {
 	}
 
 	scheduled, err := store.AddScheduledMessage(ScheduledMessage{
-		CaseID:  &opened.ID,
-		DueAt:   now,
-		Title: "escalate",
+		CaseID: &opened.ID,
+		DueAt:  now,
+		Title:  "escalate",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	keep, err := store.AddScheduledMessage(ScheduledMessage{
-		CaseID:  &other.ID,
-		DueAt:   now,
-		Title: "keep",
+		CaseID: &other.ID,
+		DueAt:  now,
+		Title:  "keep",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -142,9 +142,9 @@ func TestResolveCaseClearsScheduledMessagesAndOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	extra, err := store.AddScheduledMessage(ScheduledMessage{
-		CaseID:  &opened.ID,
-		DueAt:   now.Add(time.Hour),
-		Title: "later-escalate",
+		CaseID: &opened.ID,
+		DueAt:  now.Add(time.Hour),
+		Title:  "later-escalate",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestMoveScheduledMessageToOutboxIsAtomic(t *testing.T) {
 	store := openTestStore(t)
 	now := time.Date(2026, 12, 20, 17, 0, 0, 0, time.UTC)
 	scheduled, err := store.AddScheduledMessage(ScheduledMessage{
-		DueAt:   now,
+		DueAt: now,
 		Title: "send-me",
 	})
 	if err != nil {

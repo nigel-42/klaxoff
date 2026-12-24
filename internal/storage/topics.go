@@ -210,6 +210,18 @@ func validateRoutingRule(topic string, rule RoutingRule) error {
 			return fmt.Errorf("topic %q severity %s has duplicate level %d", topic, rule.Severity, level.Level)
 		}
 		seen[level.Level] = struct{}{}
+		if level.AckTimeoutSeconds < 0 {
+			return fmt.Errorf("topic %q severity %s level %d ack timeout cannot be negative", topic, rule.Severity, level.Level)
+		}
+		for _, ackSource := range level.AckSources {
+			adapter, name, ok := splitQualifiedName(ackSource)
+			if !ok {
+				return fmt.Errorf("topic %q severity %s level %d ack source %q must be adapter-qualified", topic, rule.Severity, level.Level, ackSource)
+			}
+			if adapter == "" || name == "" {
+				return fmt.Errorf("topic %q severity %s level %d ack source needs adapter and name", topic, rule.Severity, level.Level)
+			}
+		}
 		for _, target := range level.Targets {
 			if target.Adapter == "" || target.Target == "" {
 				return fmt.Errorf("topic %q severity %s level %d target needs adapter and name", topic, rule.Severity, level.Level)
@@ -233,19 +245,37 @@ func insertRoutingRule(tx *sql.Tx, rule RoutingRule) error {
 	}
 	for _, level := range rule.Levels {
 		if _, err := tx.Exec(`
-			INSERT INTO escalation_levels (topic, severity, level, duration_seconds, skip_cross_topic)
-			VALUES (?, ?, ?, ?, ?)
-		`, rule.Topic, rule.Severity, level.Level, nullableInt(level.DurationSeconds), boolToInt(level.SkipCrossTopic)); err != nil {
+			INSERT INTO escalation_levels (topic, severity, level, duration_seconds, skip_cross_topic, ack_timeout_seconds)
+			VALUES (?, ?, ?, ?, ?, ?)
+		`, rule.Topic, rule.Severity, level.Level, nullableInt(level.DurationSeconds), boolToInt(level.SkipCrossTopic), level.AckTimeoutSeconds); err != nil {
 			return err
+		}
+		seenAck := map[string]struct{}{}
+		for _, ackSource := range level.AckSources {
+			adapter, name, ok := splitQualifiedName(ackSource)
+			if !ok {
+				return fmt.Errorf("ack source %q must be adapter-qualified", ackSource)
+			}
+			key := adapter + "/" + name
+			if _, dup := seenAck[key]; dup {
+				continue
+			}
+			seenAck[key] = struct{}{}
+			if _, err := tx.Exec(`
+				INSERT INTO level_ack_sources (topic, severity, level, adapter, name)
+				VALUES (?, ?, ?, ?, ?)
+			`, rule.Topic, rule.Severity, level.Level, adapter, name); err != nil {
+				return err
+			}
 		}
 		for _, target := range level.Targets {
 			if _, err := tx.Exec(`
 				INSERT INTO level_targets (
-					topic, severity, level, adapter, target, repeat_seconds, ack_timeout_seconds,
+					topic, severity, level, adapter, target, repeat_seconds,
 					resolution_notice, consolidation_quantity, consolidation_period_seconds
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 			`, rule.Topic, rule.Severity, level.Level, target.Adapter, target.Target,
-				nullableInt(target.RepeatSeconds), target.AckTimeoutSeconds, boolToInt(target.ResolutionNotice),
+				nullableInt(target.RepeatSeconds), boolToInt(target.ResolutionNotice),
 				nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds)); err != nil {
 				return err
 			}
@@ -278,6 +308,7 @@ func deleteTopicRows(tx *sql.Tx, topic string) error {
 	stmts := []string{
 		`DELETE FROM mute_rules WHERE topic = ?`,
 		`DELETE FROM level_targets WHERE topic = ?`,
+		`DELETE FROM level_ack_sources WHERE topic = ?`,
 		`DELETE FROM escalation_levels WHERE topic = ?`,
 		`DELETE FROM routing_rules WHERE topic = ?`,
 	}
@@ -326,7 +357,7 @@ func (s *Store) listRoutingRulesForTopic(topic string) ([]RoutingRule, error) {
 
 func (s *Store) loadLevels(topic, severity string) ([]EscalationLevel, error) {
 	rows, err := s.db.Query(`
-		SELECT level, duration_seconds, skip_cross_topic
+		SELECT level, duration_seconds, skip_cross_topic, ack_timeout_seconds
 		FROM escalation_levels
 		WHERE topic = ? AND severity = ?
 		ORDER BY level
@@ -341,7 +372,7 @@ func (s *Store) loadLevels(topic, severity string) ([]EscalationLevel, error) {
 		var level EscalationLevel
 		var duration sql.NullInt64
 		var skip int
-		if err := rows.Scan(&level.Level, &duration, &skip); err != nil {
+		if err := rows.Scan(&level.Level, &duration, &skip, &level.AckTimeoutSeconds); err != nil {
 			return nil, err
 		}
 		if duration.Valid {
@@ -355,6 +386,11 @@ func (s *Store) loadLevels(topic, severity string) ([]EscalationLevel, error) {
 		return nil, err
 	}
 	for i := range levels {
+		ackSources, err := s.loadLevelAckSources(topic, severity, levels[i].Level)
+		if err != nil {
+			return nil, err
+		}
+		levels[i].AckSources = ackSources
 		targets, err := s.loadLevelTargets(topic, severity, levels[i].Level)
 		if err != nil {
 			return nil, err
@@ -369,7 +405,7 @@ func (s *Store) loadLevels(topic, severity string) ([]EscalationLevel, error) {
 
 func (s *Store) loadLevelTargets(topic, severity string, level int) ([]LevelTarget, error) {
 	rows, err := s.db.Query(`
-		SELECT adapter, target, repeat_seconds, ack_timeout_seconds, resolution_notice,
+		SELECT adapter, target, repeat_seconds, resolution_notice,
 		       consolidation_quantity, consolidation_period_seconds
 		FROM level_targets
 		WHERE topic = ? AND severity = ? AND level = ?
@@ -385,7 +421,7 @@ func (s *Store) loadLevelTargets(topic, severity string, level int) ([]LevelTarg
 		var target LevelTarget
 		var repeat, quantity, period sql.NullInt64
 		var resolution int
-		if err := rows.Scan(&target.Adapter, &target.Target, &repeat, &target.AckTimeoutSeconds, &resolution, &quantity, &period); err != nil {
+		if err := rows.Scan(&target.Adapter, &target.Target, &repeat, &resolution, &quantity, &period); err != nil {
 			return nil, err
 		}
 		target.RepeatSeconds = intPtr(repeat)
@@ -451,6 +487,46 @@ func (s *Store) ListMuteRules(topic, severity string, level int, adapter, target
 		out = []MuteRule{}
 	}
 	return out, nil
+}
+
+func (s *Store) loadLevelAckSources(topic, severity string, level int) ([]string, error) {
+	rows, err := s.db.Query(`
+		SELECT adapter, name FROM level_ack_sources
+		WHERE topic = ? AND severity = ? AND level = ?
+		ORDER BY adapter, name
+	`, topic, severity, level)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var adapter, name string
+		if err := rows.Scan(&adapter, &name); err != nil {
+			return nil, err
+		}
+		out = append(out, adapter+"/"+name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		out = []string{}
+	}
+	return out, nil
+}
+
+func splitQualifiedName(value string) (string, string, bool) {
+	for i := 0; i < len(value); i++ {
+		if value[i] == '/' {
+			if i == 0 || i == len(value)-1 {
+				return "", "", false
+			}
+			return value[:i], value[i+1:], true
+		}
+	}
+	return "", "", false
 }
 
 func encodeDays(days []string) (any, error) {

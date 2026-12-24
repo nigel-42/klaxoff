@@ -21,10 +21,11 @@ const (
 
 // Handler is the core sink for notify and resolve notices.
 type Handler struct {
-	Store    storage.Storage
-	Now      func() time.Time
-	Logger   *slog.Logger
+	Store            storage.Storage
+	Now              func() time.Time
+	Logger           *slog.Logger
 	Adapters         map[string]effluent.Adapter
+	InfluentAdapters map[string]UserActionAdapter
 	SendConcurrency  int
 	adapterMu        sync.RWMutex
 
@@ -150,6 +151,9 @@ func (h *Handler) planNotify(write *storage.IncomingNoticeWrite, notice Notice, 
 			write.UpdateCase = &updated
 			id := open.ID
 			write.ClearScheduledForCase = &id
+			if SeverityRank(next) > SeverityRank(open.Severity) {
+				write.ClearAcksForCase = &id
+			}
 			reports, err := h.scheduleLevel(write, *nextRule, place.Level, &id, notice.ReceivedAt, contentFromNotice(notice), false)
 			if err != nil {
 				return nil, err
@@ -198,17 +202,21 @@ func (h *Handler) planResolve(write *storage.IncomingNoticeWrite, notice Notice)
 	if open == nil {
 		return nil
 	}
+	return h.closeCase(write, *open, notice.ReceivedAt, notice.Source, notice.Subject)
+}
+
+func (h *Handler) closeCase(write *storage.IncomingNoticeWrite, open storage.Case, dueAt time.Time, source, subject string) error {
 	rule, err := h.lookupRule(open.Topic, open.Severity)
 	if err != nil {
 		return err
 	}
 	if rule == nil {
-		h.log().Info("ignoring resolve after topic config is gone", "source", notice.Source, "subject", notice.Subject, "topic", open.Topic, "severity", open.Severity)
+		h.log().Info("ignoring resolve after topic config is gone", "source", source, "subject", subject, "topic", open.Topic, "severity", open.Severity)
 		return nil
 	}
 	id := open.ID
 	write.CloseCase = &id
-	return h.resolutionNotices(write, *open, notice.ReceivedAt)
+	return h.resolutionNotices(write, open, dueAt)
 }
 
 func (h *Handler) lookupRule(topic, severity string) (*storage.RoutingRule, error) {
@@ -263,7 +271,14 @@ func (h *Handler) scheduleLevel(write *storage.IncomingNoticeWrite, rule storage
 		if err != nil {
 			return nil, err
 		}
-		if muted {
+		acked := false
+		if caseID != nil && (write.ClearAcksForCase == nil || *write.ClearAcksForCase != *caseID) {
+			acked, err = h.targetAcked(*caseID, target.Adapter, target.Target, level.AckTimeoutSeconds, dueAt)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if muted || acked {
 			if !oneTime && target.RepeatSeconds != nil && *target.RepeatSeconds > 0 {
 				write.Scheduled = append(write.Scheduled, storage.ScheduledMessage{
 					CaseID:          caseID,

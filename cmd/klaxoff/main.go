@@ -191,16 +191,23 @@ func prepareAdapters(ctx context.Context, cfg config.Config, store storage.Stora
 			return nil, fmt.Errorf("unknown influent plugin %q", name)
 		}
 		opts := influent.Options{
-			Config:    cfg.InfluentConfig[name],
-			Setup:     cfg.InfluentSetup[name],
-			LookupEnv: config.ScopedInfluentLookup(name, lookupEnv),
-			Store:     store,
-			Sink:      sink,
-			SourcePublisher: sourcePublisherFor(sink, store, name),
+			Config:             cfg.InfluentConfig[name],
+			Setup:              cfg.InfluentSetup[name],
+			LookupEnv:          config.ScopedInfluentLookup(name, lookupEnv),
+			Store:              store,
+			Sink:               sink,
+			SourcePublisher:    sourcePublisherFor(sink, store, name),
+			ActionSink:         actionSinkFor(sink),
+			AckSourcePublisher: ackSourcePublisherFor(sink, store, name),
 		}
 		adapter := factory()
 		if err := adapter.Prepare(ctx, opts); err != nil {
 			return nil, fmt.Errorf("influent adapter %s: %w", name, err)
+		}
+		if handler, ok := sink.(*core.Handler); ok {
+			if user, ok := adapter.(influent.UserActionAdapter); ok {
+				handler.SetInfluentAdapter(name, user)
+			}
 		}
 		out = append(out, preparedAdapter{name: name, factory: factory, opts: opts, adapter: adapter})
 	}
@@ -212,6 +219,29 @@ func sourcePublisherFor(sink influent.Sink, store storage.Storage, adapter strin
 		return core.BoundSourcePublisher{Handler: handler, Adapter: adapter}
 	}
 	return storageSourcePublisher{store: store, adapter: adapter}
+}
+
+func actionSinkFor(sink influent.Sink) influent.ActionSink {
+	if handler, ok := sink.(*core.Handler); ok {
+		return handler
+	}
+	return nil
+}
+
+func ackSourcePublisherFor(sink influent.Sink, store storage.Storage, adapter string) influent.AckSourcePublisher {
+	if handler, ok := sink.(*core.Handler); ok {
+		return core.BoundAckSourcePublisher{Handler: handler, Adapter: adapter}
+	}
+	return storageAckSourcePublisher{store: store, adapter: adapter}
+}
+
+type storageAckSourcePublisher struct {
+	store   storage.Storage
+	adapter string
+}
+
+func (p storageAckSourcePublisher) PublishAckSources(ctx context.Context, ackSources []string) error {
+	return p.store.PublishAckSources(ctx, p.adapter, ackSources)
 }
 
 type storageSourcePublisher struct {

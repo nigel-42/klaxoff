@@ -29,16 +29,17 @@ func topicSeedsFromConfig(cfg config.Config) []storage.TopicConfig {
 			}
 			for _, level := range route.Levels {
 				item := storage.EscalationLevel{
-					Level:           level.Level,
-					DurationSeconds: level.DurationSeconds,
-					SkipCrossTopic:  level.SkipCrossTopic,
+					Level:             level.Level,
+					DurationSeconds:   level.DurationSeconds,
+					SkipCrossTopic:    level.SkipCrossTopic,
+					AckTimeoutSeconds: level.AckTimeoutSeconds,
+					AckSources:        append([]string(nil), level.AckSources...),
 				}
 				for _, target := range level.Targets {
 					lt := storage.LevelTarget{
 						Adapter:                    target.Adapter,
 						Target:                     target.Target,
 						RepeatSeconds:              target.RepeatSeconds,
-						AckTimeoutSeconds:          target.AckTimeoutSeconds,
 						ResolutionNotice:           target.ResolutionNotice,
 						ConsolidationQuantity:      target.ConsolidationQuantity,
 						ConsolidationPeriodSeconds: target.ConsolidationPeriodSeconds,

@@ -374,7 +374,11 @@ func formatSlogDelivery(delivery Delivery, format string) (string, error) {
 	if delivery.Kind == storage.KindDigest || len(delivery.Digest) > 0 {
 		return formatSlogDigest(delivery, format)
 	}
-	return formatSlogMessage(delivery.ID, delivery.Source, delivery.Subject, delivery.Topic, delivery.Severity, delivery.Time, delivery.ReceivedAt, delivery.Title, delivery.Body, delivery.ResolutionNotice, format)
+	msg, err := formatSlogMessage(delivery.ID, delivery.Source, delivery.Subject, delivery.Topic, delivery.Severity, delivery.Time, delivery.ReceivedAt, delivery.Title, delivery.Body, delivery.ResolutionNotice, format)
+	if err != nil {
+		return "", err
+	}
+	return appendSlogActions(msg, delivery.AckActions, delivery.ResolveActions, format)
 }
 
 func formatSlogDigest(delivery Delivery, format string) (string, error) {
@@ -391,6 +395,10 @@ func formatSlogDigest(delivery Delivery, format string) (string, error) {
 			}
 			part += " times=" + strings.Join(stamps, ",")
 		}
+		part, err = appendSlogActions(part, item.AckActions, item.ResolveActions, format)
+		if err != nil {
+			return "", err
+		}
 		parts = append(parts, part)
 	}
 	if format == "json" {
@@ -399,6 +407,12 @@ func formatSlogDigest(delivery Delivery, format string) (string, error) {
 			"adapter":  delivery.Adapter,
 			"target":   delivery.Target,
 			"messages": delivery.Digest,
+		}
+		if len(delivery.AckActions) > 0 {
+			payload["ack_actions"] = delivery.AckActions
+		}
+		if len(delivery.ResolveActions) > 0 {
+			payload["resolve_actions"] = delivery.ResolveActions
 		}
 		data, err := json.Marshal(payload)
 		if err != nil {
@@ -466,6 +480,40 @@ func formatSlogMessage(id, source, subject, topic, severity string, when, receiv
 	if body != "" {
 		b.WriteString(" body=")
 		b.WriteString(body)
+	}
+	return b.String(), nil
+}
+
+func appendSlogActions(record string, acks, resolves []string, format string) (string, error) {
+	if len(acks) == 0 && len(resolves) == 0 {
+		return record, nil
+	}
+	if format == "json" {
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(record), &payload); err != nil {
+			return "", err
+		}
+		if len(acks) > 0 {
+			payload["ack_actions"] = acks
+		}
+		if len(resolves) > 0 {
+			payload["resolve_actions"] = resolves
+		}
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return "", err
+		}
+		return string(data), nil
+	}
+	var b strings.Builder
+	b.WriteString(record)
+	for _, action := range acks {
+		b.WriteString(" ack=")
+		b.WriteString(action)
+	}
+	for _, action := range resolves {
+		b.WriteString(" resolve=")
+		b.WriteString(action)
 	}
 	return b.String(), nil
 }

@@ -38,11 +38,14 @@ var currentSchema = []tableSchema{
 		"topic", "severity", "one_time",
 	}},
 	{name: "escalation_levels", columns: []string{
-		"topic", "severity", "level", "duration_seconds", "skip_cross_topic",
+		"topic", "severity", "level", "duration_seconds", "skip_cross_topic", "ack_timeout_seconds",
+	}},
+	{name: "level_ack_sources", columns: []string{
+		"topic", "severity", "level", "adapter", "name",
 	}},
 	{name: "level_targets", columns: []string{
 		"topic", "severity", "level", "adapter", "target",
-		"repeat_seconds", "ack_timeout_seconds", "resolution_notice",
+		"repeat_seconds", "resolution_notice",
 		"consolidation_quantity", "consolidation_period_seconds",
 	}},
 	{name: "mute_rules", columns: []string{
@@ -62,6 +65,12 @@ var currentSchema = []tableSchema{
 	}},
 	{name: "sources", columns: []string{
 		"adapter", "name",
+	}},
+	{name: "ack_sources", columns: []string{
+		"adapter", "name",
+	}},
+	{name: "action_tokens", columns: []string{
+		"token_hash", "salt", "case_id", "adapter", "target", "action_kind", "created_at",
 	}},
 	{name: "influent_adapter_config", columns: []string{
 		"name", "settings", "blob_version",

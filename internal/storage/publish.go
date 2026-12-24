@@ -124,6 +124,9 @@ func (s *Store) PublishTargets(ctx context.Context, adapter string, targets []st
 		if _, err := tx.Exec(`DELETE FROM held_messages WHERE adapter = ? AND target = ?`, adapter, name); err != nil {
 			return fmt.Errorf("publish targets: %w", err)
 		}
+		if _, err := tx.Exec(`DELETE FROM action_tokens WHERE adapter = ? AND target = ?`, adapter, name); err != nil {
+			return fmt.Errorf("publish targets: %w", err)
+		}
 		if _, err := tx.Exec(`DELETE FROM targets WHERE adapter = ? AND name = ?`, adapter, name); err != nil {
 			return fmt.Errorf("publish targets: %w", err)
 		}

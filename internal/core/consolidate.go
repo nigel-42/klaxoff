@@ -230,6 +230,15 @@ func (h *Handler) heldShouldDrop(msg storage.HeldMessage, now time.Time) (bool, 
 						if muted {
 							return true, nil
 						}
+						if !msg.ResolutionNotice {
+							acked, err := h.targetAcked(open.ID, msg.Adapter, msg.Target, levelByNumber(*rule, open.EscalationLevel).AckTimeoutSeconds, now)
+							if err != nil {
+								return false, err
+							}
+							if acked {
+								return true, nil
+							}
+						}
 					}
 				}
 			}
