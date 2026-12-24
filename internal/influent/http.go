@@ -197,6 +197,10 @@ func (a *httpAdapter) handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *httpAdapter) handleNotices(w http.ResponseWriter, r *http.Request, sink Sink, keys HTTPRuntimeConfig) {
+	handleNoticePOST(w, r, sink, keys)
+}
+
+func handleNoticePOST(w http.ResponseWriter, r *http.Request, sink Sink, keys HTTPRuntimeConfig) {
 	defer func() {
 		if recover() != nil {
 			http.Error(w, "temporary failure", http.StatusServiceUnavailable)

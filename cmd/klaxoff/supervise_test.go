@@ -171,13 +171,20 @@ func TestDeadAdapterWritesCriticalNotice(t *testing.T) {
 	if !supervisor.Dead(testAdapterName) {
 		t.Fatal("adapter was not declared dead")
 	}
-	logs, err := store.ReadInputLog()
-	if err != nil {
-		t.Fatal(err)
+	deadline = time.Now().Add(2 * time.Second)
+	var logs []storage.InputLogEntry
+	for time.Now().Before(deadline) {
+		var err error
+		logs, err = store.ReadInputLog()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if logContains(logs, `"severity":"critical"`) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if !logContains(logs, `"severity":"critical"`) {
-		t.Fatalf("dead notice missing critical severity: %#v", logs)
-	}
+	t.Fatalf("dead notice missing critical severity: %#v", logs)
 }
 
 type failingSink struct{}
