@@ -25,6 +25,9 @@ func TestDefaults(t *testing.T) {
 	if cfg.SetupMessageLogMaxSize != 32<<20 {
 		t.Fatalf("setup_message_log_max_size default = %d, want 32 MiB", cfg.SetupMessageLogMaxSize)
 	}
+	if cfg.SetupMessageLogPruneIntervalSeconds != 3600 {
+		t.Fatalf("setup_message_log_prune_interval_seconds default = %d, want 3600", cfg.SetupMessageLogPruneIntervalSeconds)
+	}
 	if cfg.DatabasePath != "./klaxoff.db" {
 		t.Fatalf("database_path default = %q, want ./klaxoff.db", cfg.DatabasePath)
 	}
@@ -219,16 +222,17 @@ func envMap(values map[string]string) func(string) (string, bool) {
 }
 
 func TestEnvOverridesFileAndDefaults(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\nsetup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\ndatabase_path: ./from-file.db\nlog_level: debug\n")
+	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\nsetup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\nsetup_message_log_prune_interval_seconds: 180\ndatabase_path: ./from-file.db\nlog_level: debug\n")
 
 	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
-		"KLAXOFF_INFLUENT_PLUGINS":           "env-in",
-		"KLAXOFF_EFFLUENT_PLUGINS":           "env-out",
-		"KLAXOFF_SETUP_TIMEZONE":             "Europe/Paris",
-		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS": "10",
-		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE": "4096",
-		"KLAXOFF_DATABASE_PATH":              "./from-env.db",
-		"KLAXOFF_LOG_LEVEL":                  "info",
+		"KLAXOFF_INFLUENT_PLUGINS":                         "env-in",
+		"KLAXOFF_EFFLUENT_PLUGINS":                         "env-out",
+		"KLAXOFF_SETUP_TIMEZONE":                           "Europe/Paris",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS":               "10",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE":               "4096",
+		"KLAXOFF_SETUP_MESSAGE_LOG_PRUNE_INTERVAL_SECONDS": "90",
+		"KLAXOFF_DATABASE_PATH":                            "./from-env.db",
+		"KLAXOFF_LOG_LEVEL":                                "info",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +252,9 @@ func TestEnvOverridesFileAndDefaults(t *testing.T) {
 	if cfg.SetupMessageLogMaxSize != 4096 {
 		t.Fatalf("setup_message_log_max_size = %d, want 4096", cfg.SetupMessageLogMaxSize)
 	}
+	if cfg.SetupMessageLogPruneIntervalSeconds != 90 {
+		t.Fatalf("setup_message_log_prune_interval_seconds = %d, want 90", cfg.SetupMessageLogPruneIntervalSeconds)
+	}
 	if cfg.DatabasePath != "./from-env.db" {
 		t.Fatalf("database_path = %q, want ./from-env.db", cfg.DatabasePath)
 	}
@@ -257,7 +264,7 @@ func TestEnvOverridesFileAndDefaults(t *testing.T) {
 }
 
 func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\nsetup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\ndatabase_path: ./from-file.db\nlog_level: debug\n")
+	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\nsetup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\nsetup_message_log_prune_interval_seconds: 180\ndatabase_path: ./from-file.db\nlog_level: debug\n")
 
 	cfg, _, err := Load([]string{
 		"--config", path,
@@ -266,16 +273,18 @@ func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
 		"--setup-timezone", "Asia/Tokyo",
 		"--setup-message-log-max-days", "7",
 		"--setup-message-log-max-size", "8192",
+		"--setup-message-log-prune-interval-seconds", "15",
 		"--database-path", "./from-flag.db",
 		"--log-level", "warn",
 	}, envMap(map[string]string{
-		"KLAXOFF_INFLUENT_PLUGINS":           "env-in",
-		"KLAXOFF_EFFLUENT_PLUGINS":           "env-out",
-		"KLAXOFF_SETUP_TIMEZONE":             "Europe/Paris",
-		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS": "10",
-		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE": "4096",
-		"KLAXOFF_DATABASE_PATH":              "./from-env.db",
-		"KLAXOFF_LOG_LEVEL":                  "info",
+		"KLAXOFF_INFLUENT_PLUGINS":                         "env-in",
+		"KLAXOFF_EFFLUENT_PLUGINS":                         "env-out",
+		"KLAXOFF_SETUP_TIMEZONE":                           "Europe/Paris",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS":               "10",
+		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE":               "4096",
+		"KLAXOFF_SETUP_MESSAGE_LOG_PRUNE_INTERVAL_SECONDS": "90",
+		"KLAXOFF_DATABASE_PATH":                            "./from-env.db",
+		"KLAXOFF_LOG_LEVEL":                                "info",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -294,6 +303,9 @@ func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
 	}
 	if cfg.SetupMessageLogMaxSize != 8192 {
 		t.Fatalf("setup_message_log_max_size = %d, want 8192", cfg.SetupMessageLogMaxSize)
+	}
+	if cfg.SetupMessageLogPruneIntervalSeconds != 15 {
+		t.Fatalf("setup_message_log_prune_interval_seconds = %d, want 15", cfg.SetupMessageLogPruneIntervalSeconds)
 	}
 	if cfg.DatabasePath != "./from-flag.db" {
 		t.Fatalf("database_path = %q, want ./from-flag.db", cfg.DatabasePath)
@@ -597,5 +609,67 @@ func TestSupervisionConfigPrecedenceAndValidation(t *testing.T) {
 	cfg.SupervisionHealthPollInterval = -time.Second
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected negative poll interval to fail validation")
+	}
+}
+
+func TestValidateLogRetentionAndPruneInterval(t *testing.T) {
+	cfg := Defaults()
+	cfg.InfluentPlugins = []string{"http"}
+	cfg.EffluentPlugins = []string{"slog"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("defaults should validate: %v", err)
+	}
+
+	cfg.SetupMessageLogMaxDays = 0
+	cfg.SetupMessageLogMaxSize = 0
+	cfg.SetupMessageLogPruneIntervalSeconds = 1
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("zero day and size limits should be accepted: %v", err)
+	}
+
+	cfg.SetupMessageLogMaxDays = MaxMessageLogMaxDays
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("max days %d should be accepted: %v", MaxMessageLogMaxDays, err)
+	}
+
+	cfg.SetupMessageLogMaxDays = -1
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected negative setup_message_log_max_days to fail validation")
+	}
+	cfg.SetupMessageLogMaxDays = 30
+	cfg.SetupMessageLogMaxSize = -1
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected negative setup_message_log_max_size to fail validation")
+	}
+	cfg.SetupMessageLogMaxSize = 32 << 20
+	cfg.SetupMessageLogMaxDays = MaxMessageLogMaxDays + 1
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected setup_message_log_max_days above 106751 to fail validation")
+	}
+	cfg.SetupMessageLogMaxDays = 30
+	cfg.SetupMessageLogPruneIntervalSeconds = 0
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected prune interval 0 to fail validation")
+	}
+	cfg.SetupMessageLogPruneIntervalSeconds = -5
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected negative prune interval to fail validation")
+	}
+}
+
+func TestLoadYAMLPruneIntervalAndZeroRetention(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\nsetup_message_log_max_days: 0\nsetup_message_log_max_size: 0\nsetup_message_log_prune_interval_seconds: 12\n")
+	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SetupMessageLogMaxDays != 0 || cfg.SetupMessageLogMaxSize != 0 {
+		t.Fatalf("zero retention = days %d size %d", cfg.SetupMessageLogMaxDays, cfg.SetupMessageLogMaxSize)
+	}
+	if cfg.SetupMessageLogPruneIntervalSeconds != 12 {
+		t.Fatalf("prune interval = %d, want 12", cfg.SetupMessageLogPruneIntervalSeconds)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("zero retention YAML should validate: %v", err)
 	}
 }

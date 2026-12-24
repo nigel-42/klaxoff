@@ -142,6 +142,12 @@ func (s *Store) GetRetentionSettings() (RetentionSettings, error) {
 
 // SaveRetentionSettings stores log retention settings.
 func (s *Store) SaveRetentionSettings(settings RetentionSettings) error {
+	if err := validateMessageLogMaxDays(settings.MessageLogMaxDays); err != nil {
+		return fmt.Errorf("save retention settings: %w", err)
+	}
+	if err := validateMessageLogMaxSize(settings.MessageLogMaxSize); err != nil {
+		return fmt.Errorf("save retention settings: %w", err)
+	}
 	if err := s.saveSetting(settingMessageLogMaxDays, strconv.Itoa(settings.MessageLogMaxDays)); err != nil {
 		return err
 	}
@@ -153,17 +159,72 @@ func (s *Store) SaveRetentionSettings(settings RetentionSettings) error {
 
 // SetMessageLogMaxDays stores the log retention age limit.
 func (s *Store) SetMessageLogMaxDays(days int) error {
+	if err := validateMessageLogMaxDays(days); err != nil {
+		return fmt.Errorf("set message log max days: %w", err)
+	}
 	return s.saveSetting(settingMessageLogMaxDays, strconv.Itoa(days))
 }
 
 // SetMessageLogMaxSize stores the per-log retention size limit.
 func (s *Store) SetMessageLogMaxSize(size int64) error {
+	if err := validateMessageLogMaxSize(size); err != nil {
+		return fmt.Errorf("set message log max size: %w", err)
+	}
 	return s.saveSetting(settingMessageLogMaxSize, strconv.FormatInt(size, 10))
 }
 
-// SeedSetupIfEmpty writes timezone and log retention setup values only when
-// this handle opened an empty database. Later launches leave stored settings
-// unchanged.
+// GetMessageLogPruneIntervalSeconds reads the stored prune interval. An unset
+// value returns the default 3600.
+func (s *Store) GetMessageLogPruneIntervalSeconds() (int, error) {
+	value, ok, err := s.setting(settingMessageLogPruneInterval)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return DefaultMessageLogPruneIntervalSeconds, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("get message log prune interval: %w", err)
+	}
+	return n, nil
+}
+
+// SetMessageLogPruneIntervalSeconds stores the log prune interval.
+func (s *Store) SetMessageLogPruneIntervalSeconds(seconds int) error {
+	if err := validateMessageLogPruneInterval(seconds); err != nil {
+		return fmt.Errorf("set message log prune interval: %w", err)
+	}
+	return s.saveSetting(settingMessageLogPruneInterval, strconv.Itoa(seconds))
+}
+
+func validateMessageLogMaxDays(days int) error {
+	if days < 0 {
+		return fmt.Errorf("invalid message_log_max_days %d", days)
+	}
+	if days > MaxMessageLogMaxDays {
+		return fmt.Errorf("invalid message_log_max_days %d", days)
+	}
+	return nil
+}
+
+func validateMessageLogMaxSize(size int64) error {
+	if size < 0 {
+		return fmt.Errorf("invalid message_log_max_size %d", size)
+	}
+	return nil
+}
+
+func validateMessageLogPruneInterval(seconds int) error {
+	if seconds < 1 {
+		return fmt.Errorf("invalid message_log_prune_interval_seconds %d", seconds)
+	}
+	return nil
+}
+
+// SeedSetupIfEmpty writes timezone, log retention, and prune interval setup
+// values only when this handle opened an empty database. Later launches leave
+// stored settings unchanged.
 func (s *Store) SeedSetupIfEmpty(setup SetupValues) error {
 	empty, err := s.Empty()
 	if err != nil {
@@ -184,11 +245,14 @@ func (s *Store) SeedSetupIfEmpty(setup SetupValues) error {
 	}); err != nil {
 		return fmt.Errorf("seed setup: %w", err)
 	}
+	if err := s.SetMessageLogPruneIntervalSeconds(setup.MessageLogPruneIntervalSeconds); err != nil {
+		return fmt.Errorf("seed setup: %w", err)
+	}
 	return nil
 }
 
 func (s *Store) hasStoredSetup() (bool, error) {
-	for _, key := range []string{settingTimezone, settingMessageLogMaxDays, settingMessageLogMaxSize} {
+	for _, key := range []string{settingTimezone, settingMessageLogMaxDays, settingMessageLogMaxSize, settingMessageLogPruneInterval} {
 		_, ok, err := s.setting(key)
 		if err != nil {
 			return false, err

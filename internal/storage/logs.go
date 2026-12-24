@@ -57,7 +57,9 @@ func (s *Store) ReadInputLog() ([]InputLogEntry, error) {
 
 // PruneInputLog removes input log entries older than the retention setting,
 // then deletes the oldest remaining rows until this log is at or under the
-// size limit.
+// size limit. Age and size deletes run in one transaction. A max-days or
+// max-size of 0 wipes the log. When max-size is greater than 0, the newest
+// row is kept even if it alone exceeds the size limit.
 func (s *Store) PruneInputLog(now time.Time) error {
 	return s.pruneLog("input_log", "received_at", []string{"id", "received_at", "payload"}, now)
 }
@@ -127,7 +129,9 @@ func (s *Store) ReadOutputLog() ([]OutputLogEntry, error) {
 
 // PruneOutputLog removes output log entries older than the retention setting,
 // then deletes the oldest remaining rows until this log is at or under the
-// size limit.
+// size limit. Age and size deletes run in one transaction. A max-days or
+// max-size of 0 wipes the log. When max-size is greater than 0, the newest
+// row is kept even if it alone exceeds the size limit.
 func (s *Store) PruneOutputLog(now time.Time) error {
 	return s.pruneLog("output_log", "recorded_at", []string{
 		"id", "recorded_at", "case_id", "target", "escalation_level", "result", "receipt",
@@ -142,19 +146,39 @@ func (s *Store) pruneLog(table, timeColumn string, columns []string, now time.Ti
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	cutoff := now.UTC().Add(-time.Duration(settings.MessageLogMaxDays) * 24 * time.Hour)
-	if _, err := s.db.Exec(`DELETE FROM `+table+` WHERE `+timeColumn+` < ?`, formatTime(cutoff)); err != nil {
+
+	tx, err := s.db.Begin()
+	if err != nil {
 		return fmt.Errorf("prune %s: %w", table, err)
 	}
-	if err := s.pruneLogBySize(table, timeColumn, columns, settings.MessageLogMaxSize); err != nil {
+	defer func() { _ = tx.Rollback() }()
+
+	if settings.MessageLogMaxDays == 0 || settings.MessageLogMaxSize == 0 {
+		if _, err := tx.Exec(`DELETE FROM ` + table); err != nil {
+			return fmt.Errorf("prune %s: %w", table, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("prune %s: %w", table, err)
+		}
+		return nil
+	}
+
+	cutoff := now.UTC().Add(-time.Duration(settings.MessageLogMaxDays) * 24 * time.Hour)
+	if _, err := tx.Exec(`DELETE FROM `+table+` WHERE `+timeColumn+` < ?`, formatTime(cutoff)); err != nil {
+		return fmt.Errorf("prune %s: %w", table, err)
+	}
+	if err := pruneLogBySize(tx, table, timeColumn, columns, settings.MessageLogMaxSize); err != nil {
+		return fmt.Errorf("prune %s: %w", table, err)
+	}
+	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("prune %s: %w", table, err)
 	}
 	return nil
 }
 
-func (s *Store) pruneLogBySize(table, timeColumn string, columns []string, maxSize int64) error {
+func pruneLogBySize(tx *sql.Tx, table, timeColumn string, columns []string, maxSize int64) error {
 	sizeExpr := rowByteSizeExpr(columns)
-	_, err := s.db.Exec(`
+	_, err := tx.Exec(`
 WITH sized AS (
   SELECT id,
          `+sizeExpr+` AS row_bytes,
@@ -163,13 +187,17 @@ WITH sized AS (
 ),
 total AS (
   SELECT COALESCE(SUM(`+sizeExpr+`), 0) AS n FROM `+table+`
+),
+newest AS (
+  SELECT id FROM `+table+` ORDER BY `+timeColumn+` DESC, id DESC LIMIT 1
 )
 DELETE FROM `+table+`
 WHERE id IN (
   SELECT id FROM sized, total
   WHERE total.n > ?
     AND oldest_first - row_bytes < total.n - ?
-)`, maxSize, maxSize)
+)
+AND id NOT IN (SELECT id FROM newest)`, maxSize, maxSize)
 	return err
 }
 
