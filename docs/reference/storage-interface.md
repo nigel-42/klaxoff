@@ -12,7 +12,7 @@ func Open(path string) (*Store, error)
 - Parent directories are created with mode `0755`.
 - SQLite uses one open connection and `PRAGMA foreign_keys = ON`.
 - Fresh database (no schema version and no user tables): apply current schema, record version `1`, validate.
-- Existing version `1`: validate tables and required columns; extra tables fail.
+- Existing version `1`: validate tables and required columns; extra tables fail. Then apply current indexes with `CREATE INDEX IF NOT EXISTS`.
 - Any other existing version: fail launch; do not migrate.
 
 ```go
@@ -32,6 +32,8 @@ Times are stored as UTC `2006-01-02T15:04:05.000000000Z`. Reads also accept RFC3
 | `SaveTopicConfig` / `AddTopic` / seed replace | One transaction replacing that topic's routing rows |
 | `DeleteTopic` | One transaction deleting that topic's routing rows |
 | `MintActionToken` | One transaction: prune expired TTL tokens, insert, trim count-mode tokens |
+| `PruneInputLog` | One transaction: age delete, then size delete |
+| `PruneOutputLog` | One transaction: age delete, then size delete |
 | Schema apply | One transaction for tables, indexes, and version |
 
 `AcknowledgeReceipt` deletes the outbox row. A missing id is ignored.
@@ -144,6 +146,8 @@ type Storage interface {
     SaveRetentionSettings(settings RetentionSettings) error
     SetMessageLogMaxDays(days int) error
     SetMessageLogMaxSize(size int64) error
+    GetMessageLogPruneIntervalSeconds() (int, error)
+    SetMessageLogPruneIntervalSeconds(seconds int) error
     GetActionTokenRetention() (ActionTokenRetention, error)
     SaveActionTokenRetention(settings ActionTokenRetention) error
     SeedSetupIfEmpty(setup SetupValues) error
@@ -166,6 +170,10 @@ Missing lookups return `(nil, nil)` unless noted: `FindOpenCase`, `GetTopicConfi
 `MintActionToken` stores a salted SHA-256 hash and returns 32-byte hex plaintext. Plaintext is never stored.
 
 `FindOpenCase` uses unique `(source, subject)`.
+
+`GetMessageLogPruneIntervalSeconds` returns `3600` when the key is unset. `SaveRetentionSettings`, `SetMessageLogMaxDays`, `SetMessageLogMaxSize`, and `SetMessageLogPruneIntervalSeconds` reject invalid values: negative day or size limits, day limits above `106751`, and prune intervals `< 1`. `0` is accepted for the day and size limits.
+
+`PruneInputLog` and `PruneOutputLog` read stored retention, run age pruning then size pruning in one transaction, and do not `VACUUM`. When `message_log_max_days == 0` or `message_log_max_size == 0`, the log is wiped. When `message_log_max_size > 0`, the newest row is kept even if it alone exceeds the size limit.
 
 ## Delivery kinds
 
@@ -212,6 +220,6 @@ Constraints of note:
 - `action_tokens.token_hash` primary key
 - boolean columns are integers `0` / `1`
 
-Indexes: `scheduled_messages_due_at`, `cases_next_escalation_at`, `action_tokens_case_id`, `action_tokens_target`, `action_tokens_retention`.
+Indexes: `scheduled_messages_due_at`, `cases_next_escalation_at`, `action_tokens_case_id`, `action_tokens_target`, `action_tokens_retention`, `input_log_received_at_id` on `input_log(received_at, id)`, `output_log_recorded_at_id` on `output_log(recorded_at, id)`. Fresh databases create these indexes with the schema. Existing version `1` databases receive any missing current indexes at launch. `ValidateSchema` checks tables and columns, not indexes. Schema version stays `1`.
 
 `settings` keys and defaults: [core-knobs-and-topics.md](core-knobs-and-topics.md).
