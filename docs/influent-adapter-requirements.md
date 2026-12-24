@@ -4,7 +4,7 @@ This document is the standing requirements list for Klaxoff influent adapters. I
 
 The owner uses **influent** for inputs and **effluent** for outputs. Those terms are used below.
 
-Architecture decisions are also recorded in [docs/design.md](design.md). Planning notes for the HTTP adapter and for incidents and correlation are in [docs/planning/httpInfluent.md](planning/httpInfluent.md) and [docs/planning/incidentsAndCorrelation.md](planning/incidentsAndCorrelation.md).
+Architecture decisions are also recorded in [docs/design.md](design.md). Planning notes for the HTTP adapter, incidents and correlation, and acknowledgements are in [docs/planning/httpInfluent.md](planning/httpInfluent.md), [docs/planning/incidentsAndCorrelation.md](planning/incidentsAndCorrelation.md), and [docs/planning/acks.md](planning/acks.md).
 
 ## Binary and loading
 
@@ -26,7 +26,15 @@ Both `influent.Adapter` and `effluent.Adapter` share the same lifecycle methods:
 
 `Prepare` runs before the run loop. Startup, config, and bind errors fail launch. `Start(ctx context.Context) error` runs until `ctx` is cancelled. `Health(ctx context.Context) error` reports whether a running adapter is still healthy.
 
-`influent.Sink` lives in `influent.Options`, matching `effluent.Options` holding `ReceiptSink`, so `Start(ctx context.Context) error` has the same signature on both sides. `influent.Options` also holds the config and setup blobs, a scoped environment lookup, storage, and a `SourcePublisher`.
+`influent.Sink` lives in `influent.Options`, matching `effluent.Options` holding `ReceiptSink`, so `Start(ctx context.Context) error` has the same signature on both sides. `influent.Options` also holds the config and setup blobs, a scoped environment lookup, storage, a `SourcePublisher`, an `ActionSink`, and an `AckSourcePublisher`.
+
+`influent.Adapter` remains the source-only interface. An optional `influent.UserActionAdapter` interface declares user-action support:
+
+```go
+FormatAction(ctx context.Context, req ActionFormatRequest) (string, error)
+```
+
+An influent adapter can be source-only, user-action-only, or dual (publishing both `sources` and `ackSources`).
 
 `ValidateConfig` validates raw adapter config JSON, applies adapter-specific defaults, and returns normalized JSON or an error so core only persists valid config. This replaces any earlier `SaveTargetConfig` naming.
 
@@ -52,6 +60,22 @@ Published influent sources are stored in the `sources` table. The schema stays a
 
 An influent adapter can also publish a new target list on its own. Both influent and effluent adapters can trigger a target list publish on their own. See [docs/planning/slogEffluent.md](planning/slogEffluent.md).
 
+## Ack source publishing
+
+`influent.Options` includes an `AckSourcePublisher` interface with:
+
+```go
+PublishAckSources(ctx context.Context, ackSources []string) error
+```
+
+Core binds the adapter's own name when constructing `Options`. `ack_sources` is stored in its own table, separate from notice `sources`. The schema stays at version 1. Core owns the single transactional write replacing that adapter's published `ackSources`. If `PublishAckSources` fails, core emits `klaxoffCore.ackSourceUpdateFailure` at warning severity and returns the error.
+
+Adapters can invoke `PublishAckSources` during `Prepare`, on config reload, or on their own at any time while running.
+
+## User-action submission
+
+`influent.Options` includes an `ActionSink`. The adapter submits `UserAction{Kind: "ack" | "resolve", Token: string, Actor: string}`. Users authenticate acks and resolves with tokens. Submitting an ack or resolve for an invalid or expired token, or for an already-closed case, returns distinct typed errors (`ErrInvalidActionToken`, `ErrCaseAlreadyClosed`, or matching naming convention) so the adapter can report the exact reason to the user.
+
 ## Required message types
 
 The required message types from influent adapters are:
@@ -61,7 +85,7 @@ The required message types from influent adapters are:
 
 Resolve is its own message type. There is no resolved flag.
 
-User ack and user resolve remain TBD in #19. They are not required influent adapter message types.
+User ack (`klaxoff.ack`) and user resolve (`klaxoff.userresolve`) are not required influent adapter message types. They are submitted as user actions through `ActionSink`, not as `klaxoff.notify` or `klaxoff.resolve` notices. See [docs/planning/acks.md](planning/acks.md).
 
 ## Notice fields and validation
 
@@ -125,6 +149,8 @@ The HTTP adapter accepts only `severitydecrease`, not `severity_decrease`. Repea
 `klaxoff.resolve` says the condition has cleared. It closes the open case with the same source and subject, and clears that case's pending messages, including scheduled messages and outbox entries. A resolve with no matching open case is recorded and ignored. If a resolve arrives after its topic config is gone, log and ignore it. The case should already have been removed.
 
 System status needs clearing from the source. A source resolve is how that happens.
+
+Source `klaxoff.resolve` and user resolve (`klaxoff.userresolve`) funnel into the same internal `closeCase` path. Source resolve is authenticated by the source's credentials and identifies the case by `(source, subject)`. User resolve is authenticated by the action token and identifies the case from the token.
 
 ## One-time notices
 
@@ -212,6 +238,19 @@ Keygen is `klaxoff influent http keygen --source <source>`. `--source` is repeat
 
 `influent_setup.http` accepts either plaintext keys or pre-hashed entries. A plaintext key is salted and hashed before it is written, so SQLite never stores plaintext.
 
+## `http-ack` adapter
+
+`http-ack` is a separate dual influent adapter. It implements `UserActionAdapter` and publishes both `sources` and `ackSources`. The `http` adapter remains source-only, so both interfaces are exercised.
+
+The default listen address is `:8081`. TLS is left to a reverse proxy for v1. Each `ackSource` has a `base_url` config so `FormatAction` builds full action URLs.
+
+`http-ack` keeps `POST /v1/notices` and `GET /healthz` like `http`.
+
+User-action routes:
+
+- `GET /v1/ack/{token}` and `GET /v1/resolve/{token}` render a small HTML confirmation page that submits `POST /v1/ack/{token}` or `POST /v1/resolve/{token}`. The confirmation page prevents link-preview bots from mutating state on `GET`.
+- `POST /v1/ack/{token}` and `POST /v1/resolve/{token}` can also be called directly.
+
 ## User actions
 
-User ack and user resolve remain TBD in #19. Users will be able to send acks to Klaxoff. The ack transport is still TBD. Users authenticate acks and resolves with tokens. Their architecture is not part of the current influent adapter contract. An ack does not close a case.
+Users authenticate acks and resolves with tokens. An ack does not close a case. In v1, an ack token acks only the target that received it. Configurable "this target vs. all targets" acks are deferred to post-1.0. User resolve closes the case through the same internal `closeCase` path as source resolve, and records `klaxoff.userresolve` plus optional `actor` in the input log. See [docs/planning/acks.md](planning/acks.md).
