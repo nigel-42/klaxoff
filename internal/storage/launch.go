@@ -232,7 +232,18 @@ func currentIndexStatements() []string {
 		`CREATE INDEX IF NOT EXISTS action_tokens_case_id ON action_tokens (case_id)`,
 		`CREATE INDEX IF NOT EXISTS action_tokens_target ON action_tokens (adapter, target)`,
 		`CREATE INDEX IF NOT EXISTS action_tokens_retention ON action_tokens (case_id, adapter, target, action_kind, created_at)`,
+		`CREATE INDEX IF NOT EXISTS input_log_received_at_id ON input_log (received_at, id)`,
+		`CREATE INDEX IF NOT EXISTS output_log_recorded_at_id ON output_log (recorded_at, id)`,
 	}
+}
+
+func applyCurrentIndexes(db *sql.DB) error {
+	for _, stmt := range currentIndexStatements() {
+		if _, err := db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) prepareLaunch() error {
@@ -259,6 +270,9 @@ func (s *Store) prepareLaunch() error {
 	}
 	if err := s.ValidateSchema(); err != nil {
 		return fmt.Errorf("schema validation failed: %w", err)
+	}
+	if err := applyCurrentIndexes(s.db); err != nil {
+		return fmt.Errorf("schema index application failed: %w", err)
 	}
 	return nil
 }
