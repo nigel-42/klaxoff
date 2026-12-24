@@ -19,3 +19,14 @@ effluent_setup:
       stderr:
         output: stderr
         format: text
+
+setup_topics:
+  example:
+    routes:
+      - severity: critical
+        levels:
+          - level: 0
+            targets:
+              - adapter: slog
+                target: stderr
+                repeat_seconds: 1800
