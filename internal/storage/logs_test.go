@@ -395,7 +395,7 @@ func TestSizePruneBreaksTimestampTiesByID(t *testing.T) {
 	}
 }
 
-func TestSizePruneRemovesRowLargerThanLimit(t *testing.T) {
+func TestSizePruneKeepsOversizedNewestRowWhenLimitIsPositive(t *testing.T) {
 	store := openTestStore(t)
 	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
 
@@ -421,10 +421,14 @@ func TestSizePruneRemovesRowLargerThanLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inputs) != 0 {
-		t.Fatalf("oversized newest row should be removed, got %#v", inputs)
+	if len(inputs) != 1 || inputs[0].ID != huge.ID {
+		t.Fatalf("oversized newest input row should be kept, got %#v", inputs)
 	}
 
+	outSmall, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: now.Add(-2 * time.Hour), Target: "slog:ops", Result: "sent"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	outHuge, err := store.AppendOutputLog(OutputLogEntry{
 		RecordedAt: now.Add(-time.Hour),
 		Target:     "slog:ops-with-a-very-long-target-name-for-size",
@@ -435,6 +439,9 @@ func TestSizePruneRemovesRowLargerThanLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	outLimit := outputRowBytes(t, store, outHuge.ID) - 1
+	if outLimit < outputRowBytes(t, store, outSmall.ID) {
+		t.Fatal("setup should leave the newest output row larger than the limit")
+	}
 	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 30, MessageLogMaxSize: outLimit}); err != nil {
 		t.Fatal(err)
 	}
@@ -445,8 +452,270 @@ func TestSizePruneRemovesRowLargerThanLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(outputs) != 0 {
-		t.Fatalf("oversized output row should be removed, got %#v", outputs)
+	if len(outputs) != 1 || outputs[0].ID != outHuge.ID {
+		t.Fatalf("oversized newest output row should be kept, got %#v", outputs)
+	}
+}
+
+func TestZeroRetentionWipesLogsOnEveryPassWithoutDisablingWrites(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+
+	if _, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now, Payload: "keep-until-zero-days"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: now, Target: "slog:ops", Result: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 0, MessageLogMaxSize: DefaultMessageLogMaxSize}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneInputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneOutputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs, err := store.ReadOutputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 0 || len(outputs) != 0 {
+		t.Fatalf("zero max days should wipe logs, inputs=%#v outputs=%#v", inputs, outputs)
+	}
+
+	if _, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now, Payload: "written-while-days-are-zero"}); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err = store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 1 {
+		t.Fatalf("log writes should stay enabled when max days is 0, got %#v", inputs)
+	}
+	if err := store.PruneInputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err = store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 0 {
+		t.Fatalf("next prune should wipe the log again while max days is 0, got %#v", inputs)
+	}
+
+	if _, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now, Payload: "keep-until-zero-size"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: now, Target: "slog:ops", Result: "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 30, MessageLogMaxSize: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneInputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneOutputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	inputs, err = store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs, err = store.ReadOutputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 0 || len(outputs) != 0 {
+		t.Fatalf("zero max size should wipe logs, inputs=%#v outputs=%#v", inputs, outputs)
+	}
+}
+
+func TestZeroWipeOfOneLogDoesNotPruneTheOther(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+	if _, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now, Payload: "input"}); err != nil {
+		t.Fatal(err)
+	}
+	keptOut, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: now, Target: "slog:ops", Result: "sent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 0, MessageLogMaxSize: DefaultMessageLogMaxSize}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneInputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	outputs, err := store.ReadOutputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outputs) != 1 || outputs[0].ID != keptOut.ID {
+		t.Fatalf("wiping the input log changed the output log: %#v", outputs)
+	}
+}
+
+func TestLogPruneIndexesExistOnFreshAndExistingV1Databases(t *testing.T) {
+	path := t.TempDir() + "/klaxoff.db"
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLogPruneIndexes(t, store)
+	version, err := store.SchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != 1 {
+		t.Fatalf("schema version = %d, want 1", version)
+	}
+	if _, err := store.db.Exec(`DROP INDEX input_log_received_at_id`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DROP INDEX output_log_recorded_at_id`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	assertLogPruneIndexes(t, store)
+	version, err = store.SchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != 1 {
+		t.Fatalf("reopened schema version = %d, want 1", version)
+	}
+}
+
+func TestPruneRollsBackAgeDeletesWhenSizePruneFails(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+	old, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now.Add(-8 * 24 * time.Hour), Payload: "expired"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recent, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now.Add(-2 * time.Hour), Payload: "recent-size-victim"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newest, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now.Add(-time.Hour), Payload: "newest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := inputRowBytes(t, store, newest.ID)
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 7, MessageLogMaxSize: limit}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`
+		CREATE TRIGGER fail_size_prune BEFORE DELETE ON input_log
+		WHEN OLD.payload = 'recent-size-victim'
+		BEGIN
+			SELECT RAISE(ABORT, 'size prune failed');
+		END
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.PruneInputLog(now); err == nil {
+		t.Fatal("expected size prune failure")
+	}
+	inputs, err := store.ReadInputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inputs) != 3 {
+		t.Fatalf("failed prune should roll back age deletes, got %#v", inputs)
+	}
+	if inputs[0].ID != old.ID || inputs[1].ID != recent.ID || inputs[2].ID != newest.ID {
+		t.Fatalf("rolled back input log = %#v", inputs)
+	}
+
+	if _, err := store.db.Exec(`DROP TRIGGER fail_size_prune`); err != nil {
+		t.Fatal(err)
+	}
+	oldOut, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: now.Add(-8 * 24 * time.Hour), Target: "slog:ops", Result: "sent", Receipt: "expired"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recentOut, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: now.Add(-2 * time.Hour), Target: "slog:ops", Result: "sent", Receipt: "recent-size-victim"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newestOut, err := store.AppendOutputLog(OutputLogEntry{RecordedAt: now.Add(-time.Hour), Target: "slog:ops", Result: "sent", Receipt: "newest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outLimit := outputRowBytes(t, store, newestOut.ID)
+	if err := store.SaveRetentionSettings(RetentionSettings{MessageLogMaxDays: 7, MessageLogMaxSize: outLimit}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`
+		CREATE TRIGGER fail_output_size_prune BEFORE DELETE ON output_log
+		WHEN OLD.receipt = 'recent-size-victim'
+		BEGIN
+			SELECT RAISE(ABORT, 'size prune failed');
+		END
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneOutputLog(now); err == nil {
+		t.Fatal("expected output size prune failure")
+	}
+	outputs, err := store.ReadOutputLog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outputs) != 3 || outputs[0].ID != oldOut.ID || outputs[1].ID != recentOut.ID || outputs[2].ID != newestOut.ID {
+		t.Fatalf("failed output prune should roll back age deletes, got %#v", outputs)
+	}
+}
+
+func TestPruneDoesNotVacuum(t *testing.T) {
+	store := openTestStore(t)
+	now := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+	payload := make([]byte, 2048)
+	for i := range payload {
+		payload[i] = 'x'
+	}
+	for i := 0; i < 40; i++ {
+		if _, err := store.AppendInputLog(InputLogEntry{ReceivedAt: now.Add(-40 * 24 * time.Hour), Payload: string(payload)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.PruneInputLog(now); err != nil {
+		t.Fatal(err)
+	}
+	var freelist int
+	if err := store.db.QueryRow(`PRAGMA freelist_count`).Scan(&freelist); err != nil {
+		t.Fatal(err)
+	}
+	if freelist == 0 {
+		t.Fatal("prune should leave deleted pages on the SQLite freelist instead of running VACUUM")
+	}
+}
+
+func assertLogPruneIndexes(t *testing.T, store *Store) {
+	t.Helper()
+	for _, name := range []string{"input_log_received_at_id", "output_log_recorded_at_id"} {
+		var found string
+		err := store.db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&found)
+		if err != nil {
+			t.Fatalf("missing index %s: %v", name, err)
+		}
 	}
 }
 

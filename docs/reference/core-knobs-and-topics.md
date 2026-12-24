@@ -2,21 +2,32 @@
 
 Launch supervision and send-concurrency knobs are in [server-cli-and-config.md](server-cli-and-config.md). This manual covers stored core settings, fixed limits, and internal topics.
 
-There is no user-operated runtime editor for these values yet. Launch seeds timezone and log retention on an empty database. Action-token retention is read from `settings` with the defaults below when unset.
+There is no user-operated runtime editor for these values yet. Launch seeds timezone, log retention, and the log prune interval on an empty database. Action-token retention is read from `settings` with the defaults below when unset.
 
 ## `settings` table
 
 | Key | Type | Default when unset | Notes |
 | --- | --- | --- | --- |
 | `timezone` | IANA name | `UTC` | Empty stored value also reads as `UTC`. Invalid names fall back to UTC at mute evaluation. |
-| `message_log_max_days` | int | `30` | Age limit used by `PruneInputLog` / `PruneOutputLog` |
-| `message_log_max_size` | int64 bytes | `33554432` (`32 << 20`) | Per-log size limit |
+| `message_log_max_days` | int | `30` | Age limit used by `PruneInputLog` / `PruneOutputLog`. Save rejects values `< 0` or `> 106751`. `0` wipes that log on every prune pass. |
+| `message_log_max_size` | int64 bytes | `33554432` (`32 << 20`) | Per-log size limit. Save rejects values `< 0`. `0` wipes that log on every prune pass. |
+| `message_log_prune_interval_seconds` | int | `3600` | Seconds between prune passes. Must be `>= 1`. Re-read each cycle so a stored change takes effect without restart. |
 | `action_token_max_per_target` | int | `10` | Count mode. Mutually exclusive with `action_token_ttl`. |
 | `action_token_ttl` | Go duration or whole seconds | unset | TTL mode. Must be positive. |
 
 Count mode is the default. `GetActionTokenRetention` fails if both token keys are set. `SaveActionTokenRetention` writes one mode and deletes the other. Count `0` on save stores the default `10`. Lookup rejects a TTL token when `now` is not before `created_at + ttl`.
 
-`PruneInputLog`, `PruneOutputLog`, and `PruneExpiredActionTokens` exist on `storage.Storage`. The due-message loop does not call them.
+Storage save validation applies to `SaveRetentionSettings`, `SetMessageLogMaxDays`, `SetMessageLogMaxSize`, and `SetMessageLogPruneIntervalSeconds`. Accept `0` for the day and size limits.
+
+A dedicated supervised log-pruner goroutine (`Handler.RunLogPruner`) runs beside the due-message loop. It does not run on the due-message loop. Each pass runs immediately on startup, then repeats on the stored interval:
+
+1. `PruneInputLog`
+2. `PruneOutputLog`
+3. `PruneExpiredActionTokens`
+
+Those three calls are independent: a failure in one does not skip the others. Age pruning deletes rows older than `now - message_log_max_days * 24h` (`received_at` for the input log, `recorded_at` for the output log). Size pruning then deletes oldest rows first, with `id` as the tie-breaker, measuring size as the sum of `length(CAST(col AS BLOB))` across all columns. When `message_log_max_size > 0`, the single newest row is kept even if it alone exceeds the limit. When `message_log_max_days == 0` or `message_log_max_size == 0`, that log is wiped on every pass. Log writes stay enabled. Each log prune uses its own transaction. Pruning does not run `VACUUM`.
+
+The pruner goroutine is supervised with panic recovery, restart, and backoff using `supervision_restart_backoff_initial`, `supervision_restart_backoff_max`, and `supervision_dead_after_failures`. A completed pass resets the consecutive-failure count and backoff. On context cancellation the goroutine waits for any in-progress pass to finish.
 
 ## Fixed enums and limits
 
@@ -77,6 +88,7 @@ Internal notices use source `klaxoffCore`. If a topic equal to `klaxoffCore` or 
 | `klaxoffCore.ackSourceUpdateFailure` | `warning` | `PublishAckSources` failed | `<adapter>/<name>` |
 | `klaxoffCore.influent.<adapterName>` | `warning` failure; `critical` dead | Influent adapter failed or declared dead | `influent/<adapterName>` |
 | `klaxoffCore.effluent.<adapterName>` | `warning` failure; `critical` dead | Effluent adapter failed or declared dead | `effluent/<adapterName>` |
+| `klaxoffCore.logPruningFailed` | `warning` prune error or supervised restart; `critical` retries exhausted | Log prune pass failed, pruner panicked or restarted, or pruner stopped after `supervision_dead_after_failures` | `logPruning` |
 
 Adapter recovery writes `klaxoff.resolve` for the same source and subject. Failure to submit an internal notice is logged; supervision continues.
 

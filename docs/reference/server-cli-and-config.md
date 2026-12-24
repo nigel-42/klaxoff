@@ -54,6 +54,7 @@ Launch fails when an enabled influent or effluent plugin name is not in the comp
 | `setup_timezone` | `--setup-timezone` | `KLAXOFF_SETUP_TIMEZONE` | string | `UTC` |
 | `setup_message_log_max_days` | `--setup-message-log-max-days` | `KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS` | int | `30` |
 | `setup_message_log_max_size` | `--setup-message-log-max-size` | `KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE` | int64 | `33554432` (`32 << 20`) |
+| `setup_message_log_prune_interval_seconds` | `--setup-message-log-prune-interval-seconds` | `KLAXOFF_SETUP_MESSAGE_LOG_PRUNE_INTERVAL_SECONDS` | int | `3600` |
 | `supervision_health_poll_interval` | `--supervision-health-poll-interval` | `KLAXOFF_SUPERVISION_HEALTH_POLL_INTERVAL` | duration | `1s` |
 | `supervision_health_failure_threshold` | `--supervision-health-failure-threshold` | `KLAXOFF_SUPERVISION_HEALTH_FAILURE_THRESHOLD` | int | `3` |
 | `supervision_restart_backoff_initial` | `--supervision-restart-backoff-initial` | `KLAXOFF_SUPERVISION_RESTART_BACKOFF_INITIAL` | duration | `200ms` |
@@ -67,6 +68,14 @@ Duration strings use Go `time.ParseDuration` (`1s`, `200ms`). YAML duration fiel
 `log_level` values, case-insensitive: `debug`, `info`, `warn`, `warning`, `error`. Empty maps to `error`. Any other value fails launch.
 
 Supervision values and `send_concurrency_cap` are launch-only. They are not stored in SQLite. Zero or negative values fail launch.
+
+Launch validation (`config.Validate`) also checks the log setup values:
+
+- `setup_message_log_max_days` must be `>= 0` and `<= 106751`
+- `setup_message_log_max_size` must be `>= 0`
+- `setup_message_log_prune_interval_seconds` must be `>= 1`
+
+`0` is accepted for the day and size limits. `106751` is the largest whole number of days for which `time.Duration(days) * 24h` does not overflow a signed 64-bit duration.
 
 Operational logs use a slog text handler on stderr.
 
@@ -96,9 +105,9 @@ The adapter asks for a suffix such as `LISTEN`. Core does not name adapter-speci
 
 ## Seeding
 
-### `setup_timezone`, `setup_message_log_max_days`, `setup_message_log_max_size`
+### `setup_timezone`, `setup_message_log_max_days`, `setup_message_log_max_size`, `setup_message_log_prune_interval_seconds`
 
-`storage.SeedSetupIfEmpty` writes these only when the opened database file was missing or zero-length and none of `timezone`, `message_log_max_days`, or `message_log_max_size` is already stored. Later launches leave stored settings unchanged.
+`storage.SeedSetupIfEmpty` writes these only when the opened database file was missing or zero-length and none of `timezone`, `message_log_max_days`, `message_log_max_size`, or `message_log_prune_interval_seconds` is already stored. Later launches leave stored settings unchanged. An existing database created before `message_log_prune_interval_seconds` is not empty, so later launches do not seed that missing key; reads then use the default `3600`.
 
 Empty `setup_timezone` is stored as `UTC`.
 
@@ -163,7 +172,7 @@ Mute `days` match the first three letters of the weekday, case-insensitive. `sta
 
 ## Database open
 
-`storage.Open(database_path)` creates parent directories as needed. A fresh database receives schema version `1`. An existing database that is not the current v1 schema fails launch and is not migrated. Empty `database_path` fails.
+`storage.Open(database_path)` creates parent directories as needed. A fresh database receives schema version `1`. An existing version `1` database is validated, then current indexes are applied with `CREATE INDEX IF NOT EXISTS`, including `input_log_received_at_id` and `output_log_recorded_at_id`. An existing database that is not the current v1 schema fails launch and is not migrated. Empty `database_path` fails.
 
 ## Signals and shutdown
 
@@ -172,7 +181,8 @@ The process listens for `SIGINT` (`os.Interrupt`) and `SIGTERM`. On cancel:
 1. adapter run contexts are cancelled
 2. adapters stop
 3. the due-message loop exits
-4. the process logs `klaxoff shutting down` and exits `0`
+4. the log-pruner goroutine stops after any in-progress prune pass finishes
+5. the process logs `klaxoff shutting down` and exits `0`
 
 A send interrupted by shutdown leaves the outbox row, does not count as a send failure, and does not write a failed output-log row.
 
