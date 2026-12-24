@@ -4,7 +4,7 @@ This document is the standing requirements list for Klaxoff effluent adapters. I
 
 The owner uses **influent** for inputs and **effluent** for outputs. Those terms are used below.
 
-Architecture decisions are also recorded in [docs/design.md](design.md). Planning notes for the slog effluent adapter and for outbound queueing are in [docs/planning/slogEffluent.md](planning/slogEffluent.md) and [docs/planning/outboundQueueing.md](planning/outboundQueueing.md).
+Architecture decisions are also recorded in [docs/design.md](design.md). Planning notes for the slog effluent adapter, outbound queueing, and acknowledgements are in [docs/planning/slogEffluent.md](planning/slogEffluent.md), [docs/planning/outboundQueueing.md](planning/outboundQueueing.md), and [docs/planning/acks.md](planning/acks.md).
 
 ## Binary and loading
 
@@ -81,7 +81,7 @@ An adapter, influent or effluent, can publish a new target list on its own. Both
 PublishTargets(ctx context.Context, targets []string) error
 ```
 
-Core binds the adapter's own name when constructing `Options`. Core owns the single transactional write replacing that adapter's published target list and, in the same pass, drops pending `scheduled_messages`, `outbox`, and `held_messages` and clears the dead flag for any removed target. If the write fails, core emits `klaxoffCore.targetUpdateFailure` at warning severity and returns the error.
+Core binds the adapter's own name when constructing `Options`. Core owns the single transactional write replacing that adapter's published target list and, in the same pass, drops pending `scheduled_messages`, `outbox`, and `held_messages`, clears the dead flag, and deletes `action_tokens` for any removed target. If the write fails, core emits `klaxoffCore.targetUpdateFailure` at warning severity and returns the error.
 
 Adapters can invoke `PublishTargets` during `Prepare`, on config reload, or on their own at any time while running, for example when a future UI adds, updates, or removes a target config.
 
@@ -95,7 +95,7 @@ Removing a target from the published list removes its death status. Re-adding th
 
 ## Delivery structure and digests
 
-Keep `core.Notice` and `effluent.Delivery` as separate structs, using identical top-level field names for shared fields: `ID`, `Source`, `Subject`, `Topic`, `Severity`, `Time`, `ReceivedAt`, `Title`, and `Body`. `Delivery` also carries outbound-specific fields such as `OutboxID`, `Adapter`, `Target`, `CaseID`, `ResolutionNotice`, and digest items.
+Keep `core.Notice` and `effluent.Delivery` as separate structs, using identical top-level field names for shared fields: `ID`, `Source`, `Subject`, `Topic`, `Severity`, `Time`, `ReceivedAt`, `Title`, and `Body`. `Delivery` also carries outbound-specific fields such as `OutboxID`, `Adapter`, `Target`, `CaseID`, `ResolutionNotice`, digest items, and the formatted ack and resolve action strings (`AckActions []string` and `ResolveActions []string` on `Delivery` and on a digest item).
 
 Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages.
 
@@ -110,6 +110,14 @@ Resolution notices carry `title` and drop `body`.
 Core summarizes digests, including summarizing repeats, before passing them to the effluent adapter. Effluent adapters format the summarized digest. Most effluent adapters will just join the summarized messages. Digests indicate individual message breaks so adapters can split for channel-specific limits. Splitting is based on those channel-specific limitations, such as an SMS character limit, not on whether a message is a digest.
 
 A `Send` returns no error only if the entire message passed to it was sent.
+
+## Ack and resolve action strings
+
+For any non-one-time message, core attaches a resolve string from each configured `ackSource` on the current escalation level, and an ack string from each configured `ackSource` when that level has `ack_timeout > 0`. One-time messages do not receive ack or resolve strings. In a digest, only the newest eligible item receives ack and resolve strings. Older items in the digest do not.
+
+If a level references an `ackSource` whose adapter is not currently running, or `FormatAction` fails at delivery time, core logs a warning and still sends the alert without that adapter's action string, so alerting is never blocked by a down ack adapter.
+
+`effluent.Delivery` carries the formatted strings. The slog effluent adapter logs them when present. See [docs/planning/acks.md](planning/acks.md).
 
 ## Delivery receipts, retries, give-up, dead targets, shutdown, and the output log
 
@@ -138,3 +146,5 @@ Each slog target names its output (`stderr`, `stdout`, or a file path) and its f
 Slog file targets append. Slog file targets have a prune system. Once the file goes over the limit, drop the oldest complete log records until the file is back within the limit. The default limit is 32 KiB. Each slog file target definition can set its own limit. The slog adapter sets that default 32 KiB prune limit for file targets when the limit is not declared. If a single record is larger than that limit, keep that newest record. Stdout and stderr are not pruned by the slog adapter.
 
 The slog adapter's backoff, give-up time, and consecutive-failure count are launch-only config values that can be passed to the slog adapter. The slog adapter's launch-only defaults are: backoff starts at 1 second and doubles up to 30 seconds; give-up after 1 minute; mark a target dead after 10 consecutive send failures.
+
+The slog effluent adapter logs `AckActions` and `ResolveActions` when present, including on the newest eligible digest item.
