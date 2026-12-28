@@ -45,6 +45,13 @@ type Handler struct {
 
 	logPruneWait        func(context.Context, time.Duration) bool
 	logPruneBackoffWait func(context.Context, time.Duration) bool
+
+	pruneMu       sync.Mutex
+	pruneRunning  bool
+	pruneDead     bool
+	pruneFailures int
+	pruneLastRun  time.Time
+	pruneLastErr  string
 }
 
 type pendingReport struct {
