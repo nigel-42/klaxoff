@@ -48,6 +48,10 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	logger.Info("klaxoff starting")
 
 	store, err := storage.Open(cfg.DatabasePath)
@@ -74,10 +78,11 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 		return 1
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	if err := serve(ctx, cfg, store, logger, influent.CompiledRegistry(), lookupEnv); err != nil {
+		if ctx.Err() != nil {
+			logger.Info("klaxoff shutting down")
+			return 0
+		}
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		logger.Error("klaxoff run failed", "err", err)
 		return 1
@@ -124,9 +129,15 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 	}
 	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv, handler)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
-	_ = supervisor
+	if supervisor == nil {
+		stop()
+		return fmt.Errorf("supervisor is required")
+	}
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
