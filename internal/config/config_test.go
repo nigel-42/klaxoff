@@ -52,6 +52,15 @@ func TestDefaults(t *testing.T) {
 	if cfg.SendConcurrencyCap != 10 {
 		t.Fatalf("send_concurrency_cap default = %d, want 10", cfg.SendConcurrencyCap)
 	}
+	if cfg.APIListen != "127.0.0.1:8082" {
+		t.Fatalf("api_listen default = %q, want 127.0.0.1:8082", cfg.APIListen)
+	}
+	if cfg.APIToken != "" {
+		t.Fatalf("api_token default = %q, want empty", cfg.APIToken)
+	}
+	if !cfg.APIEnabled() {
+		t.Fatal("default api_listen should enable the API")
+	}
 }
 
 func TestResolvePathDefault(t *testing.T) {
@@ -671,5 +680,104 @@ func TestLoadYAMLPruneIntervalAndZeroRetention(t *testing.T) {
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("zero retention YAML should validate: %v", err)
+	}
+}
+
+func TestLoadAPIListenAndTokenPrecedence(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\napi_listen: 127.0.0.1:9000\napi_token: from-file\n")
+
+	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIListen != "127.0.0.1:9000" {
+		t.Fatalf("yaml api_listen = %q, want 127.0.0.1:9000", cfg.APIListen)
+	}
+	if cfg.APIToken != "from-file" {
+		t.Fatalf("yaml api_token = %q, want from-file", cfg.APIToken)
+	}
+
+	cfg, _, err = Load([]string{"--config", path}, envMap(map[string]string{
+		"KLAXOFF_API_LISTEN": "127.0.0.1:9001",
+		"KLAXOFF_API_TOKEN":  "from-env",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIListen != "127.0.0.1:9001" {
+		t.Fatalf("env api_listen = %q, want 127.0.0.1:9001", cfg.APIListen)
+	}
+	if cfg.APIToken != "from-env" {
+		t.Fatalf("env api_token = %q, want from-env", cfg.APIToken)
+	}
+
+	cfg, _, err = Load([]string{"--config", path, "--api-listen", "127.0.0.1:9002", "--api-token", "from-flag"}, envMap(map[string]string{
+		"KLAXOFF_API_LISTEN": "127.0.0.1:9001",
+		"KLAXOFF_API_TOKEN":  "from-env",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIListen != "127.0.0.1:9002" {
+		t.Fatalf("flag api_listen = %q, want 127.0.0.1:9002", cfg.APIListen)
+	}
+	if cfg.APIToken != "from-flag" {
+		t.Fatalf("flag api_token = %q, want from-flag", cfg.APIToken)
+	}
+}
+
+func TestLoadEmptyAPIListenDisablesAPI(t *testing.T) {
+	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\napi_listen: \"\"\n")
+	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIListen != "" {
+		t.Fatalf("yaml empty api_listen = %q, want empty", cfg.APIListen)
+	}
+	if cfg.APIEnabled() {
+		t.Fatal("explicit empty yaml api_listen should disable the API")
+	}
+
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	cfg, _, err = Load([]string{"--config", missing}, envMap(map[string]string{
+		"KLAXOFF_API_LISTEN": "",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIListen != "" || cfg.APIEnabled() {
+		t.Fatalf("empty env api_listen = %q enabled=%v, want disabled", cfg.APIListen, cfg.APIEnabled())
+	}
+
+	cfg, _, err = Load([]string{"--config", missing, "--api-listen="}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIListen != "" || cfg.APIEnabled() {
+		t.Fatalf("empty flag api_listen = %q enabled=%v, want disabled", cfg.APIListen, cfg.APIEnabled())
+	}
+
+	cfg, _, err = Load([]string{"--config", missing}, func(string) (string, bool) { return "", false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.APIListen != DefaultAPIListen || !cfg.APIEnabled() {
+		t.Fatalf("unset api_listen = %q enabled=%v, want default bind", cfg.APIListen, cfg.APIEnabled())
+	}
+}
+
+func TestValidateAllowsEmptyAPITokenAndNonLoopbackListen(t *testing.T) {
+	cfg := Defaults()
+	cfg.InfluentPlugins = []string{"http"}
+	cfg.EffluentPlugins = []string{"slog"}
+	cfg.APIListen = "0.0.0.0:8082"
+	cfg.APIToken = ""
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("non-loopback listen with empty token should validate: %v", err)
+	}
+	cfg.APIListen = ""
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("disabled API should validate: %v", err)
 	}
 }
