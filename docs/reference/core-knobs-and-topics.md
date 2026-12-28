@@ -2,13 +2,13 @@
 
 Launch supervision and send-concurrency knobs are in [server-cli-and-config.md](server-cli-and-config.md). This manual covers stored core settings, fixed limits, and internal topics.
 
-There is no user-operated runtime editor for these values yet. Launch seeds timezone, log retention, and the log prune interval on an empty database. Action-token retention is read from `settings` with the defaults below when unset.
+Launch seeds timezone, log retention, and the log prune interval on an empty database. After launch, `GET`/`PATCH /core/settings` reads and writes these stored values through core. Action-token retention is read from `settings` with the defaults below when unset.
 
 ## `settings` table
 
 | Key | Type | Default when unset | Notes |
 | --- | --- | --- | --- |
-| `timezone` | IANA name | `UTC` | Empty stored value also reads as `UTC`. Invalid names fall back to UTC at mute evaluation. |
+| `timezone` | IANA name | `UTC` | Empty stored value also reads as `UTC`. Invalid names fall back to UTC at mute evaluation. `PATCH /core/settings` rejects names that `time.LoadLocation` does not accept. |
 | `message_log_max_days` | int | `30` | Age limit used by `PruneInputLog` / `PruneOutputLog`. Save rejects values `< 0` or `> 106751`. `0` wipes that log on every prune pass. |
 | `message_log_max_size` | int64 bytes | `33554432` (`32 << 20`) | Per-log size limit. Save rejects values `< 0`. `0` wipes that log on every prune pass. |
 | `message_log_prune_interval_seconds` | int | `3600` | Seconds between prune passes. Must be `>= 1`. Re-read each cycle so a stored change takes effect without restart. |
@@ -57,7 +57,7 @@ A failed run is a `Start` return or panic, a healthcheck-driven restart, or a fa
 
 A successful `Health` resets the consecutive-failure count and resets backoff to `supervision_restart_backoff_initial`. Restart backoff doubles up to `supervision_restart_backoff_max`.
 
-`supervise.Supervisor.Restart(name)` clears the failure counter, backoff, and dead state, and starts the adapter again.
+`supervise.Supervisor.Restart(name)` clears the failure counter, backoff, and dead state, and starts the adapter again when the name is unique. `RestartAdapter(direction, name)` is direction-aware. `Status()` lists direction, name, dead, failures, and backoff. The admin API exposes those reads at `GET /core/adapters` and restart at `POST /core/adapters/{direction}/{name}/restart`.
 
 ## Retry, give-up, and target death
 

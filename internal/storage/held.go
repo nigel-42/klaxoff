@@ -53,6 +53,21 @@ func (s *Store) ListHeldMessages() ([]HeldMessage, error) {
 	return scanHeldMessages(rows)
 }
 
+// ListHeldMessagesForCase returns held messages that belong to one case.
+func (s *Store) ListHeldMessagesForCase(caseID int64) ([]HeldMessage, error) {
+	rows, err := s.db.Query(`
+		SELECT `+heldColumns+`
+		FROM held_messages
+		WHERE case_id = ?
+		ORDER BY window_ends_at, id
+	`, caseID)
+	if err != nil {
+		return nil, fmt.Errorf("list held messages for case: %w", err)
+	}
+	defer rows.Close()
+	return scanHeldMessages(rows)
+}
+
 // ListHeldMessagesForTarget returns held messages for one adapter target.
 func (s *Store) ListHeldMessagesForTarget(adapter, target string) ([]HeldMessage, error) {
 	rows, err := s.db.Query(`

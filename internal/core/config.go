@@ -9,6 +9,9 @@ import (
 // SaveTopicConfig stores a topic's configuration and pushes the change to that
 // topic's open cases. Saving and case updates go through core together.
 func (h *Handler) SaveTopicConfig(cfg storage.TopicConfig) error {
+	if err := storage.ValidateTopicConfig(cfg); err != nil {
+		return Invalid(err.Error())
+	}
 	old, err := h.Store.GetTopicConfig(cfg.Topic)
 	if err != nil {
 		return Temporary(err)

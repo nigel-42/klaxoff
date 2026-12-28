@@ -55,6 +55,69 @@ func (s *Store) ReadInputLog() ([]InputLogEntry, error) {
 	return out, nil
 }
 
+func normalizeLogLimit(limit int) int {
+	if limit <= 0 {
+		return DefaultLogQueryLimit
+	}
+	if limit > MaxLogQueryLimit {
+		return MaxLogQueryLimit
+	}
+	return limit
+}
+
+// QueryInputLog returns a filtered page of input-log rows ordered by id.
+func (s *Store) QueryInputLog(query InputLogQuery) ([]InputLogEntry, error) {
+	limit := normalizeLogLimit(query.Limit)
+	args := []any{query.AfterID}
+	where := []string{"id > ?"}
+	if query.Since != nil {
+		where = append(where, "received_at >= ?")
+		args = append(args, formatTime(query.Since.UTC()))
+	}
+	if query.Until != nil {
+		where = append(where, "received_at <= ?")
+		args = append(args, formatTime(query.Until.UTC()))
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(`
+		SELECT id, received_at, payload FROM input_log
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY id
+		LIMIT ?
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query input log: %w", err)
+	}
+	defer rows.Close()
+
+	var out []InputLogEntry
+	for rows.Next() {
+		var entry InputLogEntry
+		var received string
+		if err := rows.Scan(&entry.ID, &received, &entry.Payload); err != nil {
+			return nil, fmt.Errorf("query input log: %w", err)
+		}
+		t, err := parseTime(received)
+		if err != nil {
+			return nil, fmt.Errorf("query input log: %w", err)
+		}
+		entry.ReceivedAt = t
+		out = append(out, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query input log: %w", err)
+	}
+	if out == nil {
+		out = []InputLogEntry{}
+	}
+	return out, nil
+}
+
+// ReadInputLogPage returns a filtered page of input-log rows.
+func (s *Store) ReadInputLogPage(afterID int64, limit int, since, until *time.Time) ([]InputLogEntry, error) {
+	return s.QueryInputLog(InputLogQuery{AfterID: afterID, Limit: limit, Since: since, Until: until})
+}
+
 // PruneInputLog removes input log entries older than the retention setting,
 // then deletes the oldest remaining rows until this log is at or under the
 // size limit. Age and size deletes run in one transaction. A max-days or
@@ -125,6 +188,89 @@ func (s *Store) ReadOutputLog() ([]OutputLogEntry, error) {
 		out = []OutputLogEntry{}
 	}
 	return out, nil
+}
+
+// QueryOutputLog returns a filtered page of output-log rows ordered by id.
+func (s *Store) QueryOutputLog(query OutputLogQuery) ([]OutputLogEntry, error) {
+	limit := normalizeLogLimit(query.Limit)
+	args := []any{query.AfterID}
+	where := []string{"id > ?"}
+	if query.Since != nil {
+		where = append(where, "recorded_at >= ?")
+		args = append(args, formatTime(query.Since.UTC()))
+	}
+	if query.Until != nil {
+		where = append(where, "recorded_at <= ?")
+		args = append(args, formatTime(query.Until.UTC()))
+	}
+	if query.CaseID != nil {
+		where = append(where, "case_id = ?")
+		args = append(args, *query.CaseID)
+	}
+	if query.Target != "" {
+		where = append(where, "target = ?")
+		args = append(args, query.Target)
+	}
+	if query.Result != "" {
+		where = append(where, "result = ?")
+		args = append(args, query.Result)
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(`
+		SELECT id, recorded_at, case_id, target, escalation_level, result, receipt
+		FROM output_log
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY id
+		LIMIT ?
+	`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query output log: %w", err)
+	}
+	defer rows.Close()
+
+	var out []OutputLogEntry
+	for rows.Next() {
+		var entry OutputLogEntry
+		var recorded string
+		var caseID sql.NullInt64
+		var receipt sql.NullString
+		if err := rows.Scan(&entry.ID, &recorded, &caseID, &entry.Target, &entry.EscalationLevel, &entry.Result, &receipt); err != nil {
+			return nil, fmt.Errorf("query output log: %w", err)
+		}
+		t, err := parseTime(recorded)
+		if err != nil {
+			return nil, fmt.Errorf("query output log: %w", err)
+		}
+		entry.RecordedAt = t
+		if caseID.Valid {
+			id := caseID.Int64
+			entry.CaseID = &id
+		}
+		if receipt.Valid {
+			entry.Receipt = receipt.String
+		}
+		out = append(out, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query output log: %w", err)
+	}
+	if out == nil {
+		out = []OutputLogEntry{}
+	}
+	return out, nil
+}
+
+// ReadOutputLogPage returns a filtered page of output-log rows.
+func (s *Store) ReadOutputLogPage(afterID int64, limit int, since, until *time.Time, caseID *int64, target, result string) ([]OutputLogEntry, error) {
+	return s.QueryOutputLog(OutputLogQuery{
+		AfterID: afterID,
+		Limit:   limit,
+		Since:   since,
+		Until:   until,
+		CaseID:  caseID,
+		Target:  target,
+		Result:  result,
+	})
 }
 
 // PruneOutputLog removes output log entries older than the retention setting,

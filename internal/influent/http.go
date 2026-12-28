@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/core"
+	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
 const (
@@ -45,12 +46,14 @@ type httpNoticeJSON struct {
 
 // httpAdapter serves plain HTTP notices. TLS is left to a reverse proxy.
 type httpAdapter struct {
-	mu       sync.Mutex
-	listen   string
-	keys     HTTPRuntimeConfig
-	listener net.Listener
-	server   *http.Server
-	sink     Sink
+	mu              sync.Mutex
+	listen          string
+	keys            HTTPRuntimeConfig
+	listener        net.Listener
+	server          *http.Server
+	sink            Sink
+	store           storage.Storage
+	sourcePublisher SourcePublisher
 }
 
 func (a *httpAdapter) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
@@ -92,6 +95,8 @@ func (a *httpAdapter) Prepare(ctx context.Context, opts Options) error {
 	a.keys = keys
 	a.listener = ln
 	a.sink = opts.Sink
+	a.store = opts.Store
+	a.sourcePublisher = opts.SourcePublisher
 	a.mu.Unlock()
 	return nil
 }
@@ -118,7 +123,6 @@ func resolveHTTPListen(opts Options) (string, error) {
 func (a *httpAdapter) Start(ctx context.Context) error {
 	a.mu.Lock()
 	ln := a.listener
-	keys := a.keys
 	sink := a.sink
 	a.mu.Unlock()
 	if ln == nil {
@@ -131,6 +135,9 @@ func (a *httpAdapter) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.handleHealthz)
 	mux.HandleFunc("POST /v1/notices", func(w http.ResponseWriter, r *http.Request) {
+		a.mu.Lock()
+		keys := a.keys
+		a.mu.Unlock()
 		a.handleNotices(w, r, sink, keys)
 	})
 	server := &http.Server{Handler: mux}
