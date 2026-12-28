@@ -177,6 +177,11 @@ func (s *Store) replaceTopicConfig(cfg TopicConfig) error {
 	return tx.Commit()
 }
 
+// ValidateTopicConfig checks a topic definition against the stored topic rules.
+func ValidateTopicConfig(cfg TopicConfig) error {
+	return validateTopicConfig(cfg)
+}
+
 func validateTopicConfig(cfg TopicConfig) error {
 	if len(cfg.Routes) == 0 {
 		return fmt.Errorf("topic %q needs at least one routing rule", cfg.Topic)

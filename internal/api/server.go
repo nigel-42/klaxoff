@@ -63,10 +63,6 @@ func (s *Server) Handler() http.Handler {
 	return s.authorize(mux)
 }
 
-func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /core/health", s.handleHealth)
-}
-
 type healthResponse struct {
 	Status    string           `json:"status"`
 	LogPruner logPrunerJSON    `json:"log_pruner"`
