@@ -335,8 +335,17 @@ func httpListenArgs(t *testing.T, args []string) []string {
 	if err := ln.Close(); err != nil {
 		t.Fatal(err)
 	}
+	apiLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apiAddr := apiLn.Addr().String()
+	if err := apiLn.Close(); err != nil {
+		t.Fatal(err)
+	}
 	out := append([]string{}, args...)
-	return append(out, "--influent-config", `http={"listen":"`+addr+`"}`)
+	out = append(out, "--influent-config", `http={"listen":"`+addr+`"}`)
+	return append(out, "--api-listen", apiAddr)
 }
 
 func startKlaxoff(t *testing.T, bin string, args []string, env []string) *runningProc {

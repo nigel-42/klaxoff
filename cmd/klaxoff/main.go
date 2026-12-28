@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/nigel-42/klaxoff/internal/adaptercli"
+	"github.com/nigel-42/klaxoff/internal/api"
 	"github.com/nigel-42/klaxoff/internal/config"
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/effluent"
@@ -138,6 +139,19 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 		stop()
 		return fmt.Errorf("supervisor is required")
 	}
+	apiServer := api.New(api.Options{
+		Config:     cfg,
+		Handler:    handler,
+		Store:      store,
+		Supervisor: supervisor,
+		Logger:     logger,
+	})
+	if cfg.APIEnabled() {
+		if err := apiServer.Bind(); err != nil {
+			stop()
+			return err
+		}
+	}
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
@@ -148,8 +162,16 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 		defer close(pruneDone)
 		handler.RunLogPruner(ctx)
 	}()
+	apiDone := make(chan struct{})
+	go func() {
+		defer close(apiDone)
+		if err := apiServer.Serve(ctx); err != nil {
+			logger.Error("config API stopped", "err", err)
+		}
+	}()
 	<-ctx.Done()
 	stop()
+	<-apiDone
 	<-loopDone
 	<-pruneDone
 	return nil
