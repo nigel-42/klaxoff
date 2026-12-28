@@ -46,13 +46,16 @@ type httpAckSetupConfig struct {
 }
 
 type httpAckAdapter struct {
-	mu         sync.Mutex
-	listen     string
-	runtime    HTTPAckRuntimeConfig
-	listener   net.Listener
-	server     *http.Server
-	sink       Sink
-	actionSink ActionSink
+	mu                 sync.Mutex
+	listen             string
+	runtime            HTTPAckRuntimeConfig
+	listener           net.Listener
+	server             *http.Server
+	sink               Sink
+	actionSink         ActionSink
+	store              storage.Storage
+	sourcePublisher    SourcePublisher
+	ackSourcePublisher AckSourcePublisher
 }
 
 func (a *httpAckAdapter) Name() string { return httpAckAdapterName }
@@ -95,6 +98,9 @@ func (a *httpAckAdapter) Prepare(ctx context.Context, opts Options) error {
 	a.listener = ln
 	a.sink = opts.Sink
 	a.actionSink = opts.ActionSink
+	a.store = opts.Store
+	a.sourcePublisher = opts.SourcePublisher
+	a.ackSourcePublisher = opts.AckSourcePublisher
 	a.mu.Unlock()
 	return nil
 }
@@ -121,7 +127,6 @@ func resolveHTTPAckListen(opts Options) (string, error) {
 func (a *httpAckAdapter) Start(ctx context.Context) error {
 	a.mu.Lock()
 	ln := a.listener
-	runtime := a.runtime
 	sink := a.sink
 	actionSink := a.actionSink
 	a.mu.Unlock()
@@ -135,7 +140,10 @@ func (a *httpAckAdapter) Start(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("POST /v1/notices", func(w http.ResponseWriter, r *http.Request) {
-		handleNoticePOST(w, r, sink, HTTPRuntimeConfig{Keys: runtime.Keys})
+		a.mu.Lock()
+		keys := HTTPRuntimeConfig{Keys: a.runtime.Keys}
+		a.mu.Unlock()
+		handleNoticePOST(w, r, sink, keys)
 	})
 	mux.HandleFunc("GET /v1/ack/{token}", func(w http.ResponseWriter, r *http.Request) {
 		handleActionConfirm(w, r, ActionKindAck)
@@ -286,6 +294,9 @@ func parseHTTPAckRuntimeConfig(raw json.RawMessage) (HTTPAckRuntimeConfig, error
 	if cfg.AckSources == nil {
 		cfg.AckSources = map[string]httpAckSourceConfig{}
 	}
+	if err := ensureKeyIDs(cfg.Keys); err != nil {
+		return HTTPAckRuntimeConfig{}, err
+	}
 	for i, key := range cfg.Keys {
 		if err := validateHashedKey(key); err != nil {
 			return HTTPAckRuntimeConfig{}, fmt.Errorf("http-ack runtime config key %d: %w", i, err)
@@ -370,7 +381,14 @@ func loadHTTPAckRuntimeConfig(store storage.Storage) (HTTPAckRuntimeConfig, erro
 	if existing == nil {
 		return parseHTTPAckRuntimeConfig(nil)
 	}
-	return parseHTTPAckRuntimeConfig(json.RawMessage(existing.Settings))
+	cfg, err := parseHTTPAckRuntimeConfig(json.RawMessage(existing.Settings))
+	if err != nil {
+		return HTTPAckRuntimeConfig{}, err
+	}
+	if err := persistHTTPRuntimeConfig(store, httpAckAdapterName, existing.Settings, cfg); err != nil {
+		return HTTPAckRuntimeConfig{}, err
+	}
+	return cfg, nil
 }
 
 func publishHTTPAckSources(ctx context.Context, opts Options, runtime HTTPAckRuntimeConfig) error {
