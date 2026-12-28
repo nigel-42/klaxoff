@@ -47,14 +47,16 @@ type slogTargetConfig struct {
 }
 
 type slogAdapter struct {
-	mu         sync.Mutex
-	targets    map[string]slogTargetConfig
-	backoff    time.Duration
-	backoffMax time.Duration
-	giveUp     time.Duration
-	deadAfter  int
-	prepared   bool
-	files      map[string]*sync.Mutex
+	mu              sync.Mutex
+	targets         map[string]slogTargetConfig
+	backoff         time.Duration
+	backoffMax      time.Duration
+	giveUp          time.Duration
+	deadAfter       int
+	prepared        bool
+	files           map[string]*sync.Mutex
+	store           storage.Storage
+	targetPublisher TargetPublisher
 }
 
 func (a *slogAdapter) Name() string { return slogAdapterName }
@@ -92,6 +94,8 @@ func (a *slogAdapter) Prepare(ctx context.Context, opts Options) error {
 	a.giveUp = launch.giveUp
 	a.deadAfter = launch.deadAfter
 	a.prepared = true
+	a.store = opts.Store
+	a.targetPublisher = opts.TargetPublisher
 	if a.files == nil {
 		a.files = map[string]*sync.Mutex{}
 	}
