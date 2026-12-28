@@ -104,7 +104,10 @@ func TestEmptyListenDisablesAPI(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- server.Start(ctx) }()
 	time.Sleep(50 * time.Millisecond)
-	if server.listener != nil {
+	server.mu.Lock()
+	bound := server.listener != nil
+	server.mu.Unlock()
+	if bound {
 		t.Fatal("empty api_listen should not bind")
 	}
 	cancel()
@@ -176,7 +179,10 @@ func waitListen(t *testing.T, server *Server) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if server.listener != nil {
+		server.mu.Lock()
+		bound := server.listener != nil
+		server.mu.Unlock()
+		if bound {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

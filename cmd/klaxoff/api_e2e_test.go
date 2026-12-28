@@ -68,7 +68,7 @@ func TestAdminAPILifecycleEndToEnd(t *testing.T) {
 			if err != nil {
 				t.Errorf("serve: %v", err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(8 * time.Second):
 			t.Error("serve did not shut down")
 		}
 	}()

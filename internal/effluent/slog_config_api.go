@@ -21,11 +21,11 @@ func (a *slogAdapter) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	writeSlogJSON(w, http.StatusOK, map[string]any{
-		"backoff":                          a.backoff.String(),
-		"backoff_max":                      a.backoffMax.String(),
-		"give_up_after":                    a.giveUp.String(),
-		"dead_after_consecutive_failures":  a.deadAfter,
-		"targets":                          copySlogTargets(a.targets),
+		"backoff":                         a.backoff.String(),
+		"backoff_max":                     a.backoffMax.String(),
+		"give_up_after":                   a.giveUp.String(),
+		"dead_after_consecutive_failures": a.deadAfter,
+		"targets":                         copySlogTargets(a.targets),
 	})
 }
 

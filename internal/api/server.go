@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/config"
@@ -26,6 +27,8 @@ type Server struct {
 	logger     *slog.Logger
 	token      string
 	listen     string
+
+	mu         sync.Mutex
 	httpServer *http.Server
 	listener   net.Listener
 }
@@ -65,8 +68,8 @@ func (s *Server) Handler() http.Handler {
 }
 
 type healthResponse struct {
-	Status    string           `json:"status"`
-	LogPruner logPrunerJSON    `json:"log_pruner"`
+	Status    string        `json:"status"`
+	LogPruner logPrunerJSON `json:"log_pruner"`
 }
 
 type logPrunerJSON struct {
@@ -111,8 +114,10 @@ func (s *Server) Bind() error {
 	if err != nil {
 		return fmt.Errorf("api listen %s: %w", s.listen, err)
 	}
+	s.mu.Lock()
 	s.listener = ln
 	s.httpServer = &http.Server{Handler: s.Handler()}
+	s.mu.Unlock()
 	return nil
 }
 
@@ -123,7 +128,10 @@ func (s *Server) Start(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	}
-	if s.listener == nil {
+	s.mu.Lock()
+	bound := s.listener != nil
+	s.mu.Unlock()
+	if !bound {
 		if err := s.Bind(); err != nil {
 			return err
 		}
@@ -133,12 +141,14 @@ func (s *Server) Start(ctx context.Context) error {
 
 // Serve runs the bound API server until ctx is cancelled.
 func (s *Server) Serve(ctx context.Context) error {
-	if s.listen == "" || s.listener == nil || s.httpServer == nil {
+	s.mu.Lock()
+	ln := s.listener
+	server := s.httpServer
+	s.mu.Unlock()
+	if s.listen == "" || ln == nil || server == nil {
 		<-ctx.Done()
 		return nil
 	}
-	ln := s.listener
-	server := s.httpServer
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -166,6 +176,8 @@ func (s *Server) Serve(ctx context.Context) error {
 
 // Addr returns the bound listen address after Start has bound.
 func (s *Server) Addr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.listener == nil {
 		return s.listen
 	}

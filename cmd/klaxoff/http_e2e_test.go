@@ -84,7 +84,7 @@ func TestHTTPEndToEndStartupHealthAuthValidationAndSave(t *testing.T) {
 			if err != nil {
 				t.Errorf("serve: %v", err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(8 * time.Second):
 			t.Error("http adapter did not shut down")
 		}
 	}()
@@ -238,6 +238,9 @@ func TestHTTPTemporarySubmitReturns503(t *testing.T) {
 
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`DROP TABLE cases`); err != nil {

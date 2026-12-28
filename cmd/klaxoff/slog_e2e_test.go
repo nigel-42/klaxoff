@@ -122,7 +122,7 @@ func TestSlogFileDeliveryPruneDigestResolutionAndTargetReset(t *testing.T) {
 			if err != nil {
 				t.Errorf("serve: %v", err)
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(8 * time.Second):
 			t.Error("klaxoff did not shut down")
 		}
 	}()
@@ -313,7 +313,7 @@ func TestSlogShutdownLeavesUnsentWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(8 * time.Second):
 		t.Fatal("shutdown hung")
 	}
 

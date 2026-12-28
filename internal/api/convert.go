@@ -154,22 +154,22 @@ func scheduledJSON(msgs []storage.ScheduledMessage) []map[string]any {
 	out := make([]map[string]any, 0, len(msgs))
 	for _, msg := range msgs {
 		out = append(out, map[string]any{
-			"id":                 msg.ID,
-			"case_id":            msg.CaseID,
-			"due_at":             formatAPITime(msg.DueAt),
-			"resolution_notice":  msg.ResolutionNotice,
-			"adapter":            msg.Adapter,
-			"target":             msg.Target,
-			"notice_id":          msg.NoticeID,
-			"source":             msg.Source,
-			"subject":            msg.Subject,
-			"topic":              msg.Topic,
-			"severity":           msg.Severity,
-			"time":               formatAPITime(msg.Time),
-			"received_at":        formatAPITime(msg.ReceivedAt),
-			"title":              msg.Title,
-			"body":               msg.Body,
-			"kind":               msg.Kind,
+			"id":                msg.ID,
+			"case_id":           msg.CaseID,
+			"due_at":            formatAPITime(msg.DueAt),
+			"resolution_notice": msg.ResolutionNotice,
+			"adapter":           msg.Adapter,
+			"target":            msg.Target,
+			"notice_id":         msg.NoticeID,
+			"source":            msg.Source,
+			"subject":           msg.Subject,
+			"topic":             msg.Topic,
+			"severity":          msg.Severity,
+			"time":              formatAPITime(msg.Time),
+			"received_at":       formatAPITime(msg.ReceivedAt),
+			"title":             msg.Title,
+			"body":              msg.Body,
+			"kind":              msg.Kind,
 		})
 	}
 	return out

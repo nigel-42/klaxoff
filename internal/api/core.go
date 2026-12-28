@@ -272,11 +272,11 @@ func (s *Server) handleListTargets(w http.ResponseWriter, r *http.Request) {
 	out := make([]map[string]any, 0, len(targets))
 	for _, target := range targets {
 		out = append(out, map[string]any{
-			"adapter":                       target.Adapter,
-			"name":                          target.Name,
-			"consolidation_quantity":        target.ConsolidationQuantity,
-			"consolidation_period_seconds":  target.ConsolidationPeriodSeconds,
-			"dead":                          target.Dead,
+			"adapter":                      target.Adapter,
+			"name":                         target.Name,
+			"consolidation_quantity":       target.ConsolidationQuantity,
+			"consolidation_period_seconds": target.ConsolidationPeriodSeconds,
+			"dead":                         target.Dead,
 		})
 	}
 	writeJSON(w, http.StatusOK, out)

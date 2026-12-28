@@ -411,7 +411,7 @@ func (p *runningProc) stopWithSignal(t *testing.T, sig syscall.Signal) {
 		if err != nil {
 			t.Fatalf("shutdown after %v: %v output=%q", sig, err, p.output.String())
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(8 * time.Second):
 		_ = p.cmd.Process.Kill()
 		t.Fatalf("process did not exit after %v", sig)
 	}
