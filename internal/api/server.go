@@ -60,6 +60,7 @@ func New(opts Options) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerCoreRoutes(mux)
+	s.registerAdapterRoutes(mux)
 	return s.authorize(mux)
 }
 

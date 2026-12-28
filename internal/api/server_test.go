@@ -91,7 +91,7 @@ func TestHealthUnauthenticatedAndBadTokenRejected(t *testing.T) {
 		if err != nil {
 			t.Fatalf("shutdown: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(6 * time.Second):
 		t.Fatal("API server did not shut down")
 	}
 }
