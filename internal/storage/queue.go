@@ -100,6 +100,20 @@ func (s *Store) ScheduledMessageLive(id int64) (bool, error) {
 	return true, nil
 }
 
+// ListScheduledMessages returns every pending scheduled message.
+func (s *Store) ListScheduledMessages() ([]ScheduledMessage, error) {
+	rows, err := s.db.Query(`
+		SELECT ` + scheduledColumns + `
+		FROM scheduled_messages
+		ORDER BY due_at, id
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list scheduled messages: %w", err)
+	}
+	defer rows.Close()
+	return scanScheduledMessages(rows)
+}
+
 // ListScheduledMessagesForCase returns pending scheduled messages for a case.
 func (s *Store) ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, error) {
 	rows, err := s.db.Query(`

@@ -23,6 +23,7 @@ type Storage interface {
 	ValidateSchema() error
 
 	FindOpenCase(source, subject string) (*Case, error)
+	GetCase(id int64) (*Case, error)
 	OpenCase(c Case) (*Case, error)
 	UpdateSeverity(id int64, severity string) error
 	UpdateEscalationState(id int64, state EscalationState) error
@@ -35,6 +36,7 @@ type Storage interface {
 	AddScheduledMessage(msg ScheduledMessage) (*ScheduledMessage, error)
 	NextScheduledDueAt() (*time.Time, error)
 	ListDueScheduledMessages(now time.Time) ([]ScheduledMessage, error)
+	ListScheduledMessages() ([]ScheduledMessage, error)
 	ListScheduledMessagesForCase(caseID int64) ([]ScheduledMessage, error)
 	ListScheduledMessagesForTarget(adapter, target string) ([]ScheduledMessage, error)
 	ScheduledMessageLive(id int64) (bool, error)
@@ -81,9 +83,11 @@ type Storage interface {
 	PublishTargets(ctx context.Context, adapter string, targets []string) error
 
 	ListSources(adapter string) ([]string, error)
+	ListAllSources() ([]Source, error)
 	PublishSources(ctx context.Context, adapter string, sources []string) error
 
 	ListAckSources(adapter string) ([]string, error)
+	ListAllAckSources() ([]AckSource, error)
 	PublishAckSources(ctx context.Context, adapter string, ackSources []string) error
 	AckSourcePublished(adapter, name string) (bool, error)
 
@@ -101,6 +105,7 @@ type Storage interface {
 
 	AddHeldMessage(msg HeldMessage) (*HeldMessage, error)
 	ListHeldMessages() ([]HeldMessage, error)
+	ListHeldMessagesForCase(caseID int64) ([]HeldMessage, error)
 	ListHeldMessagesForTarget(adapter, target string) ([]HeldMessage, error)
 	RemoveHeldMessage(id int64) error
 	RemoveHeldMessagesForCase(caseID int64) error
@@ -127,11 +132,15 @@ type Storage interface {
 
 	AppendInputLog(entry InputLogEntry) (*InputLogEntry, error)
 	ReadInputLog() ([]InputLogEntry, error)
+	QueryInputLog(query InputLogQuery) ([]InputLogEntry, error)
+	ReadInputLogPage(afterID int64, limit int, since, until *time.Time) ([]InputLogEntry, error)
 	PruneInputLog(now time.Time) error
 	SaveIncomingNotice(write IncomingNoticeWrite) error
 
 	AppendOutputLog(entry OutputLogEntry) (*OutputLogEntry, error)
 	ReadOutputLog() ([]OutputLogEntry, error)
+	QueryOutputLog(query OutputLogQuery) ([]OutputLogEntry, error)
+	ReadOutputLogPage(afterID int64, limit int, since, until *time.Time, caseID *int64, target, result string) ([]OutputLogEntry, error)
 	PruneOutputLog(now time.Time) error
 }
 
@@ -354,6 +363,43 @@ type SetupValues struct {
 	MessageLogMaxDays              int
 	MessageLogMaxSize              int64
 	MessageLogPruneIntervalSeconds int
+}
+
+// Source is one published influent source, qualified by adapter.
+type Source struct {
+	Adapter string
+	Name    string
+}
+
+// AckSource is one published influent ack source, qualified by adapter.
+type AckSource struct {
+	Adapter string
+	Name    string
+}
+
+const (
+	DefaultLogQueryLimit = 100
+	MaxLogQueryLimit     = 1000
+)
+
+// InputLogQuery filters a page of input-log rows. AfterID returns rows with
+// id greater than that value. Limit defaults to 100 and is capped at 1000.
+type InputLogQuery struct {
+	AfterID int64
+	Limit   int
+	Since   *time.Time
+	Until   *time.Time
+}
+
+// OutputLogQuery filters a page of output-log rows.
+type OutputLogQuery struct {
+	AfterID int64
+	Limit   int
+	Since   *time.Time
+	Until   *time.Time
+	CaseID  *int64
+	Target  string
+	Result  string
 }
 
 // InputLogEntry is one stored incoming notice or user action.
