@@ -28,6 +28,7 @@ type HTTPRuntimeConfig struct {
 
 // HTTPKeyEntry is one source-bound API key stored as a salted hash.
 type HTTPKeyEntry struct {
+	ID      string   `json:"id"`
 	Salt    string   `json:"salt"`
 	Hash    string   `json:"hash"`
 	Sources []string `json:"sources"`
@@ -38,6 +39,7 @@ type httpSetupConfig struct {
 }
 
 type httpSetupKey struct {
+	ID      string   `json:"id"`
 	Key     string   `json:"key"`
 	Salt    string   `json:"salt"`
 	Hash    string   `json:"hash"`
@@ -61,6 +63,9 @@ func parseHTTPRuntimeConfig(raw json.RawMessage) (HTTPRuntimeConfig, error) {
 	if cfg.Keys == nil {
 		cfg.Keys = []HTTPKeyEntry{}
 	}
+	if err := ensureKeyIDs(cfg.Keys); err != nil {
+		return HTTPRuntimeConfig{}, err
+	}
 	for i, key := range cfg.Keys {
 		if err := validateHashedKey(key); err != nil {
 			return HTTPRuntimeConfig{}, fmt.Errorf("http runtime config key %d: %w", i, err)
@@ -69,7 +74,39 @@ func parseHTTPRuntimeConfig(raw json.RawMessage) (HTTPRuntimeConfig, error) {
 	return cfg, nil
 }
 
+func generateKeyID() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate key id: %w", err)
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func ensureKeyIDs(keys []HTTPKeyEntry) error {
+	seen := map[string]struct{}{}
+	for i := range keys {
+		id := strings.TrimSpace(keys[i].ID)
+		if id == "" {
+			generated, err := generateKeyID()
+			if err != nil {
+				return err
+			}
+			id = generated
+			keys[i].ID = id
+		}
+		if _, dup := seen[id]; dup {
+			return fmt.Errorf("http runtime config: duplicate key id %q", id)
+		}
+		seen[id] = struct{}{}
+		keys[i].ID = id
+	}
+	return nil
+}
+
 func validateHashedKey(key HTTPKeyEntry) error {
+	if strings.TrimSpace(key.ID) == "" {
+		return fmt.Errorf("id is required")
+	}
 	if strings.TrimSpace(key.Salt) == "" || strings.TrimSpace(key.Hash) == "" {
 		return fmt.Errorf("salt and hash are required")
 	}
@@ -118,7 +155,12 @@ func hashAPIKey(plaintext string, sources []string) (HTTPKeyEntry, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return HTTPKeyEntry{}, fmt.Errorf("generate api key salt: %w", err)
 	}
+	id, err := generateKeyID()
+	if err != nil {
+		return HTTPKeyEntry{}, err
+	}
 	return HTTPKeyEntry{
+		ID:      id,
 		Salt:    hex.EncodeToString(salt),
 		Hash:    hashWithSalt(salt, plaintext),
 		Sources: append([]string(nil), sources...),
@@ -224,7 +266,15 @@ func setupKeyToEntry(key httpSetupKey) (HTTPKeyEntry, error) {
 	if plaintext != "" {
 		return hashAPIKey(plaintext, key.Sources)
 	}
-	entry := HTTPKeyEntry{Salt: key.Salt, Hash: key.Hash, Sources: append([]string(nil), key.Sources...)}
+	id := strings.TrimSpace(key.ID)
+	if id == "" {
+		generated, err := generateKeyID()
+		if err != nil {
+			return HTTPKeyEntry{}, err
+		}
+		id = generated
+	}
+	entry := HTTPKeyEntry{ID: id, Salt: key.Salt, Hash: key.Hash, Sources: append([]string(nil), key.Sources...)}
 	if err := validateHashedKey(entry); err != nil {
 		return HTTPKeyEntry{}, err
 	}
@@ -242,5 +292,31 @@ func loadHTTPRuntimeConfig(store storage.Storage) (HTTPRuntimeConfig, error) {
 	if existing == nil {
 		return parseHTTPRuntimeConfig(json.RawMessage(httpAdapterEmptyRow))
 	}
-	return parseHTTPRuntimeConfig(json.RawMessage(existing.Settings))
+	cfg, err := parseHTTPRuntimeConfig(json.RawMessage(existing.Settings))
+	if err != nil {
+		return HTTPRuntimeConfig{}, err
+	}
+	if err := persistHTTPRuntimeConfig(store, httpAdapterName, existing.Settings, cfg); err != nil {
+		return HTTPRuntimeConfig{}, err
+	}
+	return cfg, nil
+}
+
+func persistHTTPRuntimeConfig(store storage.Storage, name, previous string, cfg any) error {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	if string(raw) == previous {
+		return nil
+	}
+	version := httpConfigVersion
+	if name == httpAckAdapterName {
+		version = httpAckConfigVersion
+	}
+	return store.SaveInfluentAdapterConfig(storage.AdapterConfig{
+		Name:        name,
+		Settings:    string(raw),
+		BlobVersion: version,
+	})
 }

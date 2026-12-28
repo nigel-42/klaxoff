@@ -30,6 +30,31 @@ func (s *Store) ListSources(adapter string) ([]string, error) {
 	return out, nil
 }
 
+// ListAllSources returns every published influent source, qualified by adapter.
+func (s *Store) ListAllSources() ([]Source, error) {
+	rows, err := s.db.Query(`SELECT adapter, name FROM sources ORDER BY adapter, name`)
+	if err != nil {
+		return nil, fmt.Errorf("list all sources: %w", err)
+	}
+	defer rows.Close()
+
+	var out []Source
+	for rows.Next() {
+		var item Source
+		if err := rows.Scan(&item.Adapter, &item.Name); err != nil {
+			return nil, fmt.Errorf("list all sources: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list all sources: %w", err)
+	}
+	if out == nil {
+		out = []Source{}
+	}
+	return out, nil
+}
+
 // PublishSources replaces one adapter's published source list in one transaction.
 func (s *Store) PublishSources(ctx context.Context, adapter string, sources []string) error {
 	if err := ctx.Err(); err != nil {

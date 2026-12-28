@@ -36,6 +36,7 @@ const (
 	DefaultSupervisionRestartBackoffMax      = 5 * time.Second
 	DefaultSupervisionDeadAfterFailures      = 10
 	DefaultSendConcurrencyCap                = 10
+	DefaultAPIListen                         = "127.0.0.1:8082"
 )
 
 // Config holds the core Klaxoff settings. The config file path is not a field
@@ -61,6 +62,8 @@ type Config struct {
 	SupervisionRestartBackoffMax      time.Duration `yaml:"supervision_restart_backoff_max"`
 	SupervisionDeadAfterFailures      int           `yaml:"supervision_dead_after_failures"`
 	SendConcurrencyCap                int           `yaml:"send_concurrency_cap"`
+	APIListen                         string        `yaml:"api_listen"`
+	APIToken                          string        `yaml:"api_token"`
 
 	// InfluentConfig holds opaque launch-only adapter config keyed by plugin
 	// name. Core does not parse adapter schemas.
@@ -160,6 +163,10 @@ type parsedFlags struct {
 	supervisionDeadAfterFailuresSet      bool
 	sendConcurrencyCap                   string
 	sendConcurrencyCapSet                bool
+	apiListen                            string
+	apiListenSet                         bool
+	apiToken                             string
+	apiTokenSet                          bool
 }
 
 // Defaults returns the built-in core settings. Plugin lists have no default.
@@ -178,6 +185,7 @@ func Defaults() Config {
 		SupervisionRestartBackoffMax:      DefaultSupervisionRestartBackoffMax,
 		SupervisionDeadAfterFailures:      DefaultSupervisionDeadAfterFailures,
 		SendConcurrencyCap:                DefaultSendConcurrencyCap,
+		APIListen:                         DefaultAPIListen,
 	}
 }
 
@@ -208,6 +216,8 @@ func parseFlags(args []string) (parsedFlags, error) {
 	supervisionRestartBackoffMax := fs.String("supervision-restart-backoff-max", "", "maximum adapter restart backoff")
 	supervisionDeadAfterFailures := fs.String("supervision-dead-after-failures", "", "consecutive adapter failures before declaring the adapter dead")
 	sendConcurrencyCap := fs.String("send-concurrency-cap", "", "maximum concurrent effluent sends")
+	apiListen := fs.String("api-listen", "", "config API listen address; empty disables the API")
+	apiToken := fs.String("api-token", "", "optional config API bearer token")
 
 	if err := fs.Parse(args); err != nil {
 		return parsedFlags{}, err
@@ -234,6 +244,8 @@ func parseFlags(args []string) (parsedFlags, error) {
 		supervisionRestartBackoffMax:      *supervisionRestartBackoffMax,
 		supervisionDeadAfterFailures:      *supervisionDeadAfterFailures,
 		sendConcurrencyCap:                *sendConcurrencyCap,
+		apiListen:                         *apiListen,
+		apiToken:                          *apiToken,
 	}
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -267,6 +279,10 @@ func parseFlags(args []string) (parsedFlags, error) {
 			parsed.supervisionDeadAfterFailuresSet = true
 		case "send-concurrency-cap":
 			parsed.sendConcurrencyCapSet = true
+		case "api-listen":
+			parsed.apiListenSet = true
+		case "api-token":
+			parsed.apiTokenSet = true
 		}
 	})
 	return parsed, nil
@@ -363,6 +379,12 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 		}
 		cfg.SendConcurrencyCap = n
 	}
+	if value, ok := lookupEnv("KLAXOFF_API_LISTEN"); ok {
+		cfg.APIListen = value
+	}
+	if value, ok := lookupEnv("KLAXOFF_API_TOKEN"); ok {
+		cfg.APIToken = value
+	}
 	return nil
 }
 
@@ -413,7 +435,19 @@ func applyFlags(cfg *Config, parsed parsedFlags) error {
 		}
 		cfg.SendConcurrencyCap = n
 	}
+	if parsed.apiListenSet {
+		cfg.APIListen = parsed.apiListen
+	}
+	if parsed.apiTokenSet {
+		cfg.APIToken = parsed.apiToken
+	}
 	return nil
+}
+
+// APIEnabled reports whether the config API server should start. An explicit
+// empty api_listen after all layers resolve disables the server.
+func (c Config) APIEnabled() bool {
+	return c.APIListen != ""
 }
 
 func parseInt(value string) (int, error) {

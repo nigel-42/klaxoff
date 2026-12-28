@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -93,6 +94,12 @@ type Adapter interface {
 	Backoff(attempt int) time.Duration
 	GiveUpAfter() time.Duration
 	DeadAfterConsecutiveFailures() int
+}
+
+// ConfigAPIProvider is the optional effluent interface for runtime config routes.
+// Handlers see paths such as /config after the central server strips /effluent/{name}.
+type ConfigAPIProvider interface {
+	RegisterConfigRoutes(mux *http.ServeMux)
 }
 
 // Registry holds compiled-in adapters. Only enabled names are returned.

@@ -61,13 +61,17 @@ Launch fails when an enabled influent or effluent plugin name is not in the comp
 | `supervision_restart_backoff_max` | `--supervision-restart-backoff-max` | `KLAXOFF_SUPERVISION_RESTART_BACKOFF_MAX` | duration | `5s` |
 | `supervision_dead_after_failures` | `--supervision-dead-after-failures` | `KLAXOFF_SUPERVISION_DEAD_AFTER_FAILURES` | int | `10` |
 | `send_concurrency_cap` | `--send-concurrency-cap` | `KLAXOFF_SEND_CONCURRENCY_CAP` | int | `10` |
+| `api_listen` | `--api-listen` | `KLAXOFF_API_LISTEN` | string | `127.0.0.1:8082` |
+| `api_token` | `--api-token` | `KLAXOFF_API_TOKEN` | string | empty |
 | `setup_topics` | — | — | map | empty |
 
 Duration strings use Go `time.ParseDuration` (`1s`, `200ms`). YAML duration fields accept those strings.
 
 `log_level` values, case-insensitive: `debug`, `info`, `warn`, `warning`, `error`. Empty maps to `error`. Any other value fails launch.
 
-Supervision values and `send_concurrency_cap` are launch-only. They are not stored in SQLite. Zero or negative values fail launch.
+Supervision values, `send_concurrency_cap`, `api_listen`, and `api_token` are launch-only. They are not stored in SQLite. Zero or negative supervision or send-concurrency values fail launch.
+
+`api_listen` unset after all layers resolve binds `127.0.0.1:8082`. An explicit empty value (`api_listen: ""`, `KLAXOFF_API_LISTEN` set to empty, or `--api-listen=`) disables the admin API; the rest of Klaxoff still runs. A bind failure fails launch. Empty `api_token` means no API auth. A non-loopback bind with an empty token is allowed. See [admin-api.md](admin-api.md).
 
 Launch validation (`config.Validate`) also checks the log setup values:
 
@@ -180,9 +184,10 @@ The process listens for `SIGINT` (`os.Interrupt`) and `SIGTERM`. On cancel:
 
 1. adapter run contexts are cancelled
 2. adapters stop
-3. the due-message loop exits
-4. the log-pruner goroutine stops after any in-progress prune pass finishes
-5. the process logs `klaxoff shutting down` and exits `0`
+3. the admin API stops accepting new requests and waits up to 5s for in-flight handlers
+4. the due-message loop exits
+5. the log-pruner goroutine stops after any in-progress prune pass finishes
+6. the process logs `klaxoff shutting down` and exits `0`
 
 A send interrupted by shutdown leaves the outbox row, does not count as a send failure, and does not write a failed output-log row.
 

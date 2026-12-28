@@ -10,6 +10,23 @@ const timeLayout = "2006-01-02T15:04:05.000000000Z"
 
 const caseColumns = `id, source, subject, topic, severity, escalation_level, next_escalation_at, started_at, notice_id, "time", received_at, title, body`
 
+// GetCase looks up an open case by id. A missing or closed case returns (nil, nil).
+func (s *Store) GetCase(id int64) (*Case, error) {
+	row := s.db.QueryRow(`
+		SELECT `+caseColumns+`
+		FROM cases
+		WHERE id = ?
+	`, id)
+	c, err := scanCase(row)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get case: %w", err)
+	}
+	return c, nil
+}
+
 // FindOpenCase looks up the open case for a source and subject.
 // A missing case returns (nil, nil).
 func (s *Store) FindOpenCase(source, subject string) (*Case, error) {

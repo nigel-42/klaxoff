@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"sync"
 
 	"github.com/nigel-42/klaxoff/internal/core"
@@ -71,6 +72,12 @@ type Adapter interface {
 	Start(ctx context.Context) error
 	Health(ctx context.Context) error
 	ValidateConfig(raw json.RawMessage) (json.RawMessage, error)
+}
+
+// ConfigAPIProvider is the optional influent interface for runtime config routes.
+// Handlers see paths such as /config after the central server strips /influent/{name}.
+type ConfigAPIProvider interface {
+	RegisterConfigRoutes(mux *http.ServeMux)
 }
 
 // Registry holds compiled-in adapters. Only enabled names are returned.

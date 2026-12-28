@@ -29,9 +29,15 @@ type Adapter interface {
     GiveUpAfter() time.Duration
     DeadAfterConsecutiveFailures() int
 }
+
+type ConfigAPIProvider interface {
+    RegisterConfigRoutes(mux *http.ServeMux)
+}
 ```
 
 Shared lifecycle matches influent: `Prepare` errors fail launch; `Start` runs until shutdown; `Health` is polled by the supervisor.
+
+`ConfigAPIProvider` is optional. The admin API mounts those routes under `/effluent/{name}/` with `http.StripPrefix`. After a supervised restart, handlers dispatch to the live adapter from the latest `Prepare`.
 
 `Send` returns nil only if the entire delivery was sent. Core calls `Send` with the process context. `GiveUpAfter` is the outbox lifetime from `first_attempt_at`.
 

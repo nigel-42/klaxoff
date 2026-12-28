@@ -30,6 +30,10 @@ type Adapter interface {
     Health(ctx context.Context) error
     ValidateConfig(raw json.RawMessage) (json.RawMessage, error)
 }
+
+type ConfigAPIProvider interface {
+    RegisterConfigRoutes(mux *http.ServeMux)
+}
 ```
 
 | Method | Contract |
@@ -41,6 +45,8 @@ type Adapter interface {
 | `ValidateConfig` | Validate raw JSON, apply defaults, return normalized JSON or an error |
 
 An adapter may be source-only, user-action-only, or dual.
+
+`ConfigAPIProvider` is optional. The admin API mounts those routes under `/influent/{name}/` with `http.StripPrefix`. Handlers see paths such as `/config`. After a supervised restart, mounted handlers dispatch to the live adapter from the latest `Prepare`. Runtime config changes reload in place and do not rebind the notice listener.
 
 ## `influent.Options`
 

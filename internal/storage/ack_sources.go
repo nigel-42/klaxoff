@@ -31,6 +31,31 @@ func (s *Store) ListAckSources(adapter string) ([]string, error) {
 	return out, nil
 }
 
+// ListAllAckSources returns every published influent ack source, qualified by adapter.
+func (s *Store) ListAllAckSources() ([]AckSource, error) {
+	rows, err := s.db.Query(`SELECT adapter, name FROM ack_sources ORDER BY adapter, name`)
+	if err != nil {
+		return nil, fmt.Errorf("list all ack sources: %w", err)
+	}
+	defer rows.Close()
+
+	var out []AckSource
+	for rows.Next() {
+		var item AckSource
+		if err := rows.Scan(&item.Adapter, &item.Name); err != nil {
+			return nil, fmt.Errorf("list all ack sources: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list all ack sources: %w", err)
+	}
+	if out == nil {
+		out = []AckSource{}
+	}
+	return out, nil
+}
+
 // PublishAckSources replaces one adapter's published ack-source list in one transaction.
 func (s *Store) PublishAckSources(ctx context.Context, adapter string, ackSources []string) error {
 	if err := ctx.Err(); err != nil {

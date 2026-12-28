@@ -19,10 +19,10 @@ Override: `KLAXOFF_INFLUENT_HTTP_LISTEN`. A non-empty env value wins over config
 ### Runtime blob (`influent_adapter_config`, `blob_version` 1)
 
 ```json
-{"keys":[{"salt":"<hex>","hash":"<hex>","sources":["<source>"]}]}
+{"keys":[{"id":"<id>","salt":"<hex>","hash":"<hex>","sources":["<source>"]}]}
 ```
 
-`ValidateConfig` requires hex `salt` and `hash`, and at least one non-empty `source` per key. Empty input normalizes to `{"keys":[]}`.
+`ValidateConfig` requires a unique non-empty `id`, hex `salt` and `hash`, and at least one non-empty `source` per key. An omitted `id` is generated on load or save. Empty input normalizes to `{"keys":[]}`. `blob_version` stays `1`.
 
 ### Setup (`influent_setup.http`)
 
@@ -30,7 +30,7 @@ Used only when no stored row exists. Each key is either plaintext or a pre-hashe
 
 ```json
 {"keys":[
-  {"key":"<plaintext>","sources":["src-a"]},
+  {"id":"<id>","key":"<plaintext>","sources":["src-a"]},
   {"salt":"<hex>","hash":"<hex>","sources":["src-b"]}
 ]}
 ```
@@ -57,6 +57,20 @@ Notice body: strict JSON, unknown fields rejected, max `1 MiB`. Required fields 
 
 On invalid JSON, a token that matches no key still returns `401`.
 
+Notice handlers read mutex-guarded keys on each request.
+
+### Config API (`/influent/http/...`)
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/config` | Launch `listen` plus stored keys with secrets redacted |
+| `GET` | `/keys` | Key metadata: `id` and `sources` |
+| `POST` | `/keys` | Create a key. Omitting key material generates a key and returns the plaintext once |
+| `PATCH` | `/keys/{id}` | Update sources and optionally replace key material |
+| `DELETE` | `/keys/{id}` | Remove a key |
+
+Reads never return plaintext, `salt`, or `hash`. After a successful mutation the adapter validates, saves, reloads keys under the mutex, and calls `PublishSources`.
+
 ### CLI
 
 ```
@@ -67,7 +81,7 @@ Prints:
 
 ```
 key: <hex>
-entry: {"salt":"...","hash":"...","sources":["..."]}
+entry: {"id":"...","salt":"...","hash":"...","sources":["..."]}
 ```
 
 Key material: 32 random bytes, hex-encoded. Salt: 16 random bytes, hex-encoded. Hash: hex SHA-256 of `salt || plaintext`. At least one `--source` is required.
@@ -90,7 +104,7 @@ Override: `KLAXOFF_INFLUENT_HTTP_ACK_LISTEN`.
 
 ```json
 {
-  "keys": [{"salt":"<hex>","hash":"<hex>","sources":["<source>"]}],
+  "keys": [{"id":"<id>","salt":"<hex>","hash":"<hex>","sources":["<source>"]}],
   "ack_sources": {"ops": {"base_url": "https://ack.example"}}
 }
 ```
@@ -134,6 +148,18 @@ klaxoff influent http-ack keygen --source <source> [--source <source> ...]
 ```
 
 Same output and key format as `http` keygen.
+
+### Config API (`/influent/http-ack/...`)
+
+`http-ack` exposes every `http` config route, plus:
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/ack-sources` | Stored `ack_sources` map |
+| `PUT` | `/ack-sources/{name}` | Create or replace one ack source. Body: `{"base_url":"..."}` |
+| `DELETE` | `/ack-sources/{name}` | Remove one ack source |
+
+After a successful mutation the adapter reloads runtime state under the mutex and calls `PublishSources` and/or `PublishAckSources`.
 
 ## `slog`
 
@@ -202,3 +228,14 @@ Text digest items are joined with a blank line (`\n\n`). Text digest items appen
 ```
 
 Unknown `delivery.Target` fails `Send`.
+
+### Config API (`/effluent/slog/...`)
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `GET` | `/config` | Resolved launch retry settings plus stored targets |
+| `GET` | `/targets` | Stored target map |
+| `PUT` | `/targets/{name}` | Create or replace one target |
+| `DELETE` | `/targets/{name}` | Remove one target |
+
+Launch-only backoff, give-up, and consecutive-failure settings are read-only on `GET /config`. After a successful mutation the adapter saves the blob, reloads targets under the mutex, and calls `PublishTargets`. Removing a target drops that target's scheduled, outbox, held, and action-token rows.
