@@ -6,7 +6,9 @@ Seeded `influent_setup` and `effluent_setup` values apply only when that adapter
 
 `setup_topics` is YAML-only. There is no `KLAXOFF_SETUP_TOPICS` environment variable or flag. `klaxoff.env` sets `KLAXOFF_CONFIG` to `docs/examples/klaxoff.yaml` so an environment-file launch still seeds the example topic. That path is relative to the process working directory.
 
-Replace `example-api-key` before using this outside a local trial. Launch keys, environment names, and adapter schemas are in [server-cli-and-config.md](../reference/server-cli-and-config.md) and [builtin-adapters.md](../reference/builtin-adapters.md). Topic seed shape is in the `setup_topics` section of the server CLI manual.
+Replace `example-api-key` before using this outside a local trial. Launch keys, environment names, and adapter schemas are in [server-cli-and-config.md](../reference/server-cli-and-config.md) and [builtin-adapters.md](../reference/builtin-adapters.md). Topic seed shape is in the `setup_topics` section of the server CLI manual. The post-launch HTTP config API is in [admin-api.md](../reference/admin-api.md).
+
+`api_listen` defaults to `127.0.0.1:8082` and `api_token` defaults to empty, so these files omit both. Set `api_listen` / `KLAXOFF_API_LISTEN` to bind another address, or to an empty value to disable the API. Set `api_token` / `KLAXOFF_API_TOKEN` when a remote front end needs bearer auth. Setup keys may omit `id`; Klaxoff generates one on load.
 
 ## Config file
 
@@ -63,3 +65,17 @@ curl -i -X POST http://127.0.0.1:8081/v1/notices \
 ```
 
 A successful request returns `202` (`{"status":"accepted"}`) and logs the notice to `stderr` via `slog`.
+
+## Config API
+
+With the example launch, the admin API listens on `127.0.0.1:8082` and needs no token:
+
+```bash
+curl -sS http://127.0.0.1:8082/core/health
+curl -sS http://127.0.0.1:8082/core/topics
+curl -sS http://127.0.0.1:8082/core/cases
+curl -sS http://127.0.0.1:8082/influent/http-ack/config
+curl -sS http://127.0.0.1:8082/effluent/slog/targets
+```
+
+`GET /core/health` stays unauthenticated even when `api_token` is set. Other routes then need `Authorization: Bearer <token>`. Adapter config reads never return key plaintext, salt, or hash.
