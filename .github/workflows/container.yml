@@ -29,6 +29,24 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute version
+        id: version
+        run: |
+          set -eu
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION=$(VERSION_MODE=release VERSION_TAG="${GITHUB_REF_NAME}" scripts/version.sh version)
+          elif [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            VERSION=$(VERSION_MODE=main scripts/version.sh version)
+          else
+            VERSION=$(VERSION_MODE=local scripts/version.sh version)
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(scripts/version.sh commit)" >> "$GITHUB_OUTPUT"
+          echo "build_time=$(scripts/version.sh build-time)" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -65,4 +83,10 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            COMMIT=${{ steps.version.outputs.commit }}
+            BUILD_TIME=${{ steps.version.outputs.build_time }}
