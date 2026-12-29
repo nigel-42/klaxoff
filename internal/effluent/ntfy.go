@@ -154,6 +154,7 @@ func (a *ntfyAdapter) Send(ctx context.Context, delivery Delivery) error {
 	if err != nil {
 		return err
 	}
+	payload.Actions = ntfyActions(target, delivery)
 	return publishNtfy(ctx, client, target, payload)
 }
 
