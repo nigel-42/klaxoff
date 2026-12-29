@@ -1,6 +1,6 @@
 # Releasing
 
-Klaxoff versions follow SemVer and are cut by release-please. Image tags remain documented in [container.md](container.md).
+Klaxoff versions follow SemVer and are cut by release-please. The operator tables for workflows, image tags, and bump rules are in [ci-and-releases.md](ci-and-releases.md). Image tags remain documented in [container.md](container.md).
 
 ## Release PR flow
 

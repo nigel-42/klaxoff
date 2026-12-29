@@ -33,7 +33,7 @@ The binary inside the image reports a version string:
 | Push to `main` | `<lastRelease>+main.<commitsSinceLastRelease>.<shortSha>` (`0.0.0` before the first release) |
 | Local / `make image` | `dev-<UTC yyyymmddThhmmssZ>-<shortSha>`, plus `-dirty` when the tree has uncommitted changes |
 
-The image label `org.opencontainers.image.version` uses that same string. `klaxoff version` and `GET /core/version` report it with the commit and build time. Release image publishing is described in [releasing.md](releasing.md).
+The image label `org.opencontainers.image.version` uses that same string. `klaxoff version` and `GET /core/version` report it with the commit and build time. Workflow triggers and release publishing are described in [ci-and-releases.md](ci-and-releases.md) and [releasing.md](releasing.md).
 
 ## `docker login`
 

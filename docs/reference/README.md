@@ -11,6 +11,7 @@ These manuals document launch knobs, stored settings, Go/HTTP interfaces, and th
 | [admin-api.md](admin-api.md) | Post-launch HTTP configuration and status API |
 | [container.md](container.md) | Runtime image, tags, environment, volumes, ports, healthcheck, and GHCR login |
 | [releasing.md](releasing.md) | release-please flow, pre-1.0 bump rules, and title/branch conventions |
+| [ci-and-releases.md](ci-and-releases.md) | Workflows, triggers, image tags, version strings, bump rules, and how to cut a release |
 | [influent-adapter-interface.md](influent-adapter-interface.md) | Influent Go interface, notices, user actions, typed errors |
 | [effluent-adapter-interface.md](effluent-adapter-interface.md) | Effluent Go interface, `Delivery`, receipts, retries, target death |
 | [builtin-adapters.md](builtin-adapters.md) | Built-in `http`, `http-ack`, and `slog` adapters |
