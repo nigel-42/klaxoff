@@ -30,6 +30,9 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 	if code, handled := dispatchAdapterCLI(args, stdout, stderr); handled {
 		return code
 	}
+	if len(args) > 0 && args[0] == "healthcheck" {
+		return runHealthcheck(args[1:], lookupEnv, environ, stderr)
+	}
 
 	cfg, _, err := config.LoadEnviron(args, lookupEnv, environ)
 	if err != nil {

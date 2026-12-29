@@ -6,10 +6,13 @@ Klaxoff is one Go binary. Enabled adapters run as in-process goroutines. This ma
 
 ```
 klaxoff [flags]
+klaxoff healthcheck [flags]
 klaxoff <influent|effluent> <adapter> <command> [command-flags]
 ```
 
-The second form is adapter CLI dispatch. It does not load config, open the database, or require the adapter to be enabled. Unknown adapter commands exit `1`.
+The adapter CLI form does not load config, open the database, or require the adapter to be enabled. Unknown adapter commands exit `1`.
+
+`klaxoff healthcheck` loads the same config path, environment, and flags as a normal launch, then calls `GET /core/health` on the resolved `api_listen`. It does not open the database and does not require plugin lists. Wildcard listen hosts (`0.0.0.0`, `::`, or an empty host such as `:8082`) are dialed on loopback. HTTP `200` exits `0`. Any other result exits `1` and writes `klaxoff: <error>` to stderr. An explicit empty `api_listen` disables the admin API; the healthcheck then exits `1` with `admin API is disabled (api_listen is empty)`.
 
 Flag parse errors, including `-h` / `--help`, exit `1`. Flag usage output is discarded.
 
@@ -198,6 +201,8 @@ A send interrupted by shutdown leaves the outbox row, does not count as a send f
 | Flag parse, config load/validate, log level, storage open/seed, unknown plugin, adapter `Prepare` | `klaxoff: <error>` | `1` |
 | Unknown adapter CLI command | `klaxoff: unknown <direction> adapter command <adapter> <command>` | `1` |
 | Adapter CLI command failure | adapter-defined | adapter return code |
+| `healthcheck` success (`GET /core/health` returns `200`) | empty | `0` |
+| `healthcheck` failure, including a disabled admin API | `klaxoff: <error>` | `1` |
 | Clean signal shutdown | slog `klaxoff shutting down` | `0` |
 
 Initial adapter `Prepare` failures fail launch. After the run loop starts, a runtime adapter failure restarts that adapter; see [core-knobs-and-topics.md](core-knobs-and-topics.md).
