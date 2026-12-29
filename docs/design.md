@@ -23,8 +23,13 @@ Separate projects for collecting status and for configuring reminders are out of
 
 - All core code is in Go.
 - Klaxoff is a single Go executable. Enabled adapters run as in-process goroutines managed by core. There are no separate OS subprocesses, and no distributed IPC or gRPC plugin architecture.
-- Pure Go container images are ideal.
+- Pure Go container images are ideal. Builds use `CGO_ENABLED=0` and `modernc.org/sqlite`.
 - Deployment is Docker Compose for now, as one core microservice.
+- The runtime image is `gcr.io/distroless/static-debian12:nonroot`. The image has no shell, so container health checks use a built-in `klaxoff healthcheck` subcommand that calls `GET /core/health` on the configured `api_listen`. Wildcard listen hosts are dialed on loopback. An empty `api_listen` disables the admin API, and the healthcheck then fails with a clear error.
+- Published platforms are `linux/amd64` and `linux/arm64`. Images are published to GHCR at `ghcr.io/nigel-42/klaxoff` and stay private. Pulling requires `docker login ghcr.io` with a personal access token that has `read:packages`.
+- Image tags are `main` and `sha-<short>` on every push to `main`, and semver tags `1.2.3` and `1.2` on `v*` git tags. There is no `latest` tag before Klaxoff 1.0.
+- Contributors can run tests and produce a binary with Docker and no local Go toolchain: `docker build --target test .` and `docker build --target build --output type=local,dest=./bin .`.
+- In-container defaults, set by the image environment and not by changing binary defaults: SQLite on a `/data` volume (`/data/klaxoff.db`), config at `/etc/klaxoff/klaxoff.yaml`, and admin API listen `0.0.0.0:8082`. The binary default for `api_listen` stays `127.0.0.1:8082`. Example configs leave values that already have defaults unset. See [docs/planning/dockerization.md](planning/dockerization.md).
 
 ### Scale
 

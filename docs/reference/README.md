@@ -9,6 +9,7 @@ These manuals document launch knobs, stored settings, Go/HTTP interfaces, and th
 | [server-cli-and-config.md](server-cli-and-config.md) | Binary invocation, flags, environment variables, YAML keys, precedence, seeding, signals, exit codes |
 | [core-knobs-and-topics.md](core-knobs-and-topics.md) | `settings` keys, fixed enums and limits, `klaxoffCore.*` topics |
 | [admin-api.md](admin-api.md) | Post-launch HTTP configuration and status API |
+| [container.md](container.md) | Runtime image, tags, environment, volumes, ports, healthcheck, and GHCR login |
 | [influent-adapter-interface.md](influent-adapter-interface.md) | Influent Go interface, notices, user actions, typed errors |
 | [effluent-adapter-interface.md](effluent-adapter-interface.md) | Effluent Go interface, `Delivery`, receipts, retries, target death |
 | [builtin-adapters.md](builtin-adapters.md) | Built-in `http`, `http-ack`, and `slog` adapters |
