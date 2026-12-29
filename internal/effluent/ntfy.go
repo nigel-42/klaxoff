@@ -413,22 +413,6 @@ type ntfyAction struct {
 	Clear   bool              `json:"clear,omitempty"`
 }
 
-func (a *ntfyAdapter) renderNtfyPayload(target ntfyTargetConfig, delivery Delivery) (ntfyPublish, error) {
-	title := delivery.Title
-	if title == "" {
-		title = delivery.Subject
-	}
-	message := delivery.Body
-	if message == "" {
-		message = title
-	}
-	return ntfyPublish{
-		Topic:   target.Topic,
-		Title:   title,
-		Message: message,
-		Click:   target.ClickURL,
-	}, nil
-}
 
 func publishNtfy(ctx context.Context, client *http.Client, target ntfyTargetConfig, payload ntfyPublish) error {
 	body, err := json.Marshal(payload)
