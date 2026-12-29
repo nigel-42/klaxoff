@@ -1,0 +1,72 @@
+# Container image
+
+Klaxoff publishes a multi-arch runtime image. Launch knobs remain in [server-cli-and-config.md](server-cli-and-config.md). A minimal `docker run` is in [docs/examples/README.md](../examples/README.md).
+
+## Image
+
+| Item | Value |
+| --- | --- |
+| Registry | `ghcr.io/nigel-42/klaxoff` |
+| Base | `gcr.io/distroless/static-debian12:nonroot` |
+| User | distroless nonroot (`65532`) |
+| Platforms | `linux/amd64`, `linux/arm64` |
+| Entrypoint | `/klaxoff` |
+
+The runtime image has no shell, `wget`, or `curl`. Health checks use `klaxoff healthcheck`.
+
+Packages stay private. Pulling requires a GHCR login.
+
+## Tags
+
+| Event | Tags |
+| --- | --- |
+| Push to `main` | `main`, `sha-<short>` |
+| Git tag `v1.2.3` | `1.2.3`, `1.2` |
+
+There is no `latest` tag before Klaxoff 1.0. Pull requests build the image and do not push.
+
+## `docker login`
+
+Create a GitHub personal access token with `read:packages`, then:
+
+```
+echo "$GHCR_PAT" | docker login ghcr.io -u <github-username> --password-stdin
+docker pull ghcr.io/nigel-42/klaxoff:main
+```
+
+## Image environment
+
+These values are image defaults. They do not change the binary defaults used outside the container.
+
+| Variable | Image default | Binary default |
+| --- | --- | --- |
+| `KLAXOFF_CONFIG` | `/etc/klaxoff/klaxoff.yaml` | `./klaxoff.yaml` |
+| `KLAXOFF_DATABASE_PATH` | `/data/klaxoff.db` | `./klaxoff.db` |
+| `KLAXOFF_API_LISTEN` | `0.0.0.0:8082` | `127.0.0.1:8082` |
+
+Other `KLAXOFF_*` variables keep the meanings in [server-cli-and-config.md](server-cli-and-config.md). Example configs omit settings that already have defaults.
+
+A missing config file is not an error, but launch still requires `influent_plugins` and `effluent_plugins`. Mount a YAML file at `/etc/klaxoff/klaxoff.yaml`, or set those plugin lists in the environment.
+
+## Volumes
+
+| Path | Purpose |
+| --- | --- |
+| `/data` | SQLite database volume. The image default database file is `/data/klaxoff.db`. |
+| `/etc/klaxoff/klaxoff.yaml` | Config file mount. Not a volume; bind-mount the host YAML read-only. |
+
+## Ports
+
+| Port | Listener | Default bind |
+| --- | --- | --- |
+| `8080` | `http` influent | `:8080` |
+| `8081` | `http-ack` influent | `:8081` |
+| `8082` | admin API | image `0.0.0.0:8082` |
+
+Publish the ports the enabled adapters and the admin API actually use.
+
+## Healthcheck
+
+The image `HEALTHCHECK` runs `/klaxoff healthcheck`. That command loads the same config path, environment, and flags as launch, then calls `GET /core/health` on the resolved `api_listen`. Wildcard hosts are dialed on loopback. The probe exits `0` on HTTP `200`. A disabled admin API (`api_listen` empty) fails the probe.
+
+`GET /core/health` stays unauthenticated, including when `api_token` is set.
