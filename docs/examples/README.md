@@ -96,3 +96,13 @@ curl -sS http://127.0.0.1:8082/effluent/slog/targets
 ```
 
 `GET /core/health` stays unauthenticated even when `api_token` is set. Other routes then need `Authorization: Bearer <token>`. Adapter config reads never return key plaintext, salt, or hash.
+
+## ntfy two-person escalation
+
+`docs/examples/ntfy.yaml` enables `http-ack` and `ntfy`. Level 0 of the `example` critical route notifies `will`. Level 1 adds `sam`. `server_url` is omitted so each target uses the default `https://ntfy.sh`. Replace the topic names and `example-api-key` before any shared use. Adapter fields are in [ntfy.md](../reference/ntfy.md).
+
+```
+klaxoff --config docs/examples/ntfy.yaml
+```
+
+Each person acks only their own target. If Will acks the level 0 notice, repeats to `will` stop, and level 1 still fires and notifies `sam`.

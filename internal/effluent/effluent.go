@@ -102,6 +102,17 @@ type ConfigAPIProvider interface {
 	RegisterConfigRoutes(mux *http.ServeMux)
 }
 
+// SecretTargetConfig is optional. Adapters that store write-only target fields
+// implement it so admin API target responses can hide those values.
+type SecretTargetConfig interface {
+	SecretTargetFields() []string
+}
+
+// SecretStatus is the admin API shape for a write-only target field.
+type SecretStatus struct {
+	Set bool `json:"set"`
+}
+
 // Registry holds compiled-in adapters. Only enabled names are returned.
 type Registry struct {
 	factories map[string]func() Adapter
