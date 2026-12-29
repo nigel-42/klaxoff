@@ -1,0 +1,11 @@
+.git
+.github
+.devcontainer
+.gitignore
+.dockerignore
+Dockerfile
+bin
+docs
+README.md
+*.db
+klaxoff
