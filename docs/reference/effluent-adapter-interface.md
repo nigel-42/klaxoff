@@ -39,6 +39,16 @@ Shared lifecycle matches influent: `Prepare` errors fail launch; `Start` runs un
 
 `ConfigAPIProvider` is optional. The admin API mounts those routes under `/effluent/{name}/` with `http.StripPrefix`. After a supervised restart, handlers dispatch to the live adapter from the latest `Prepare`.
 
+`SecretTargetConfig` is optional:
+
+```go
+type SecretTargetConfig interface {
+    SecretTargetFields() []string
+}
+```
+
+Adapters that implement it treat those target fields as write-only. Admin API target reads replace each secret with `{"set": true}` or `{"set": false}`. On update, an omitted secret keeps the stored value, and an explicit empty string clears it. Adapters that do not implement the interface are unchanged.
+
 `Send` returns nil only if the entire delivery was sent. Core calls `Send` with the process context. `GiveUpAfter` is the outbox lifetime from `first_attempt_at`.
 
 ## `effluent.Options`

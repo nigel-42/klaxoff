@@ -65,3 +65,5 @@ Manual ack writes `klaxoff.ack`, silences that target, drops that target's held 
 ## Adapter mounts
 
 Adapters that implement `ConfigAPIProvider` are mounted at `/influent/{name}/` and `/effluent/{name}/` with `http.StripPrefix`. After a supervised restart, handlers dispatch to the live adapter from the latest `Prepare`. Core does not parse adapter JSON.
+
+Effluent adapters that implement `SecretTargetConfig` redact write-only target fields on read. Each secret field is returned as `{"set": true}` or `{"set": false}`. A target update that omits the secret keeps the stored value. An explicit empty string clears it. `slog` does not implement this interface, so its target reads still return the stored target object unchanged.
