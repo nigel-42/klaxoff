@@ -76,6 +76,9 @@ func TestStartupLogsUseSlogTextFormat(t *testing.T) {
 	if !strings.Contains(out, "level=INFO") || !strings.Contains(out, "msg=") {
 		t.Fatalf("startup log = %q, want slog text keys", out)
 	}
+	if !strings.Contains(out, "version=") || !strings.Contains(out, "commit=") || !strings.Contains(out, "build_time=") {
+		t.Fatalf("startup log = %q, want version identity fields", out)
+	}
 	proc.stopWithSignal(t, syscall.SIGTERM)
 }
 
