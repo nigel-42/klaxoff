@@ -1,5 +1,7 @@
 # Klaxoff: alerts and notifications
 
+[![container](https://github.com/nigel-42/klaxoff/actions/workflows/container.yml/badge.svg?branch=main)](https://github.com/nigel-42/klaxoff/actions/workflows/container.yml) [![release-please](https://github.com/nigel-42/klaxoff/actions/workflows/release-please.yml/badge.svg?branch=main)](https://github.com/nigel-42/klaxoff/actions/workflows/release-please.yml)
+
 Klaxoff is a core routing service for alerts and notifications.
 
 Architecture decisions agreed so far are recorded in [docs/design.md](docs/design.md). Launch, adapter, and storage contracts are recorded in [docs/reference/README.md](docs/reference/README.md). The container image is documented in [docs/reference/container.md](docs/reference/container.md).
