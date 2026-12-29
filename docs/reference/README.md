@@ -15,4 +15,5 @@ These manuals document launch knobs, stored settings, Go/HTTP interfaces, and th
 | [influent-adapter-interface.md](influent-adapter-interface.md) | Influent Go interface, notices, user actions, typed errors |
 | [effluent-adapter-interface.md](effluent-adapter-interface.md) | Effluent Go interface, `Delivery`, receipts, retries, target death |
 | [builtin-adapters.md](builtin-adapters.md) | Built-in `http`, `http-ack`, and `slog` adapters |
+| [ntfy.md](ntfy.md) | Built-in `ntfy` effluent adapter |
 | [storage-interface.md](storage-interface.md) | `storage.Storage` contract and SQLite schema version 1 |
