@@ -1,0 +1,51 @@
+influent_plugins:
+  - http-ack
+effluent_plugins:
+  - ntfy
+
+influent_setup:
+  http-ack:
+    keys:
+      - key: example-api-key
+        sources:
+          - example
+    ack_sources:
+      ops:
+        base_url: http://127.0.0.1:8081
+
+effluent_setup:
+  ntfy:
+    targets:
+      will:
+        topic: klaxoff-will
+        actor: will
+      sam:
+        topic: klaxoff-sam
+        actor: sam
+
+setup_topics:
+  example:
+    routes:
+      - severity: critical
+        levels:
+          - level: 0
+            duration_seconds: 300
+            ack_timeout_seconds: 3600
+            ack_sources: ["http-ack/ops"]
+            targets:
+              - adapter: ntfy
+                target: will
+                repeat_seconds: 1800
+                resolution_notice: true
+          - level: 1
+            ack_timeout_seconds: 3600
+            ack_sources: ["http-ack/ops"]
+            targets:
+              - adapter: ntfy
+                target: will
+                repeat_seconds: 1800
+                resolution_notice: true
+              - adapter: ntfy
+                target: sam
+                repeat_seconds: 1800
+                resolution_notice: true
