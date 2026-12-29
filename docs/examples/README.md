@@ -10,6 +10,8 @@ Replace `example-api-key` before using this outside a local trial. Launch keys, 
 
 `api_listen` defaults to `127.0.0.1:8082` and `api_token` defaults to empty, so these files omit both. Set `api_listen` / `KLAXOFF_API_LISTEN` to bind another address, or to an empty value to disable the API. Set `api_token` / `KLAXOFF_API_TOKEN` when a remote front end needs bearer auth. Setup keys may omit `id`; Klaxoff generates one on load.
 
+The published image sets `KLAXOFF_CONFIG=/etc/klaxoff/klaxoff.yaml`, `KLAXOFF_DATABASE_PATH=/data/klaxoff.db`, and `KLAXOFF_API_LISTEN=0.0.0.0:8082`. Those image defaults are documented in [container.md](../reference/container.md). The example YAML still omits settings that already have defaults.
+
 ## Config file
 
 ```
@@ -17,6 +19,21 @@ klaxoff --config docs/examples/klaxoff.yaml
 ```
 
 A file named `./klaxoff.yaml` is also loaded when `--config` and `KLAXOFF_CONFIG` are unset.
+
+## Container
+
+Packages on `ghcr.io/nigel-42/klaxoff` stay private. Log in with a personal access token that has `read:packages`, then run the example config:
+
+```
+echo "$GHCR_PAT" | docker login ghcr.io -u <github-username> --password-stdin
+docker run --rm \
+  -p 8081:8081 -p 8082:8082 \
+  -v klaxoff-data:/data \
+  -v "$PWD/docs/examples/klaxoff.yaml:/etc/klaxoff/klaxoff.yaml:ro" \
+  ghcr.io/nigel-42/klaxoff:main
+```
+
+The example enables `http-ack` on `:8081`. Publish `8080` as well when the `http` influent adapter is enabled. Image tags, volumes, and the healthcheck are in [container.md](../reference/container.md).
 
 ## Environment file
 
