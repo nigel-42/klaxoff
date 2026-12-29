@@ -14,6 +14,7 @@ import (
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/storage"
 	"github.com/nigel-42/klaxoff/internal/supervise"
+	"github.com/nigel-42/klaxoff/internal/version"
 )
 
 const shutdownTimeout = 5 * time.Second
@@ -103,6 +104,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			LastError: pruner.LastError,
 		},
 	})
+}
+
+func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, version.Current())
 }
 
 // Bind listens on api_listen. An empty listen address disables the server.
