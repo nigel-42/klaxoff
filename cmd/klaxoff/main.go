@@ -18,6 +18,7 @@ import (
 	"github.com/nigel-42/klaxoff/internal/influent"
 	"github.com/nigel-42/klaxoff/internal/storage"
 	"github.com/nigel-42/klaxoff/internal/supervise"
+	"github.com/nigel-42/klaxoff/internal/version"
 )
 
 var stdout io.Writer = os.Stdout
@@ -32,6 +33,9 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 	}
 	if len(args) > 0 && args[0] == "healthcheck" {
 		return runHealthcheck(args[1:], lookupEnv, environ, stderr)
+	}
+	if len(args) > 0 && args[0] == "version" {
+		return runVersion(stdout)
 	}
 
 	cfg, _, err := config.LoadEnviron(args, lookupEnv, environ)
@@ -56,7 +60,8 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	logger.Info("klaxoff starting")
+	info := version.Current()
+	logger.Info("klaxoff starting", "version", info.Version, "commit", info.Commit, "build_time", info.BuildTime)
 
 	store, err := storage.Open(cfg.DatabasePath)
 	if err != nil {

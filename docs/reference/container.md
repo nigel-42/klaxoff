@@ -21,9 +21,19 @@ Packages stay private. Pulling requires a GHCR login.
 | Event | Tags |
 | --- | --- |
 | Push to `main` | `main`, `sha-<short>` |
-| Git tag `v1.2.3` | `1.2.3`, `1.2` |
+| Git tag `v1.2.3` or a release-please release | `1.2.3`, `1.2` |
 
 There is no `latest` tag before Klaxoff 1.0. Pull requests build the image and do not push.
+
+The binary inside the image reports a version string:
+
+| Build | Version |
+| --- | --- |
+| `v*` tag / release | `X.Y.Z` with no `v` prefix |
+| Push to `main` | `<lastRelease>+main.<commitsSinceLastRelease>.<shortSha>` (`0.0.0` before the first release) |
+| Local / `make image` | `dev-<UTC yyyymmddThhmmssZ>-<shortSha>`, plus `-dirty` when the tree has uncommitted changes |
+
+The image label `org.opencontainers.image.version` uses that same string. `klaxoff version` and `GET /core/version` report it with the commit and build time. Workflow triggers and release publishing are described in [ci-and-releases.md](ci-and-releases.md) and [releasing.md](releasing.md).
 
 ## `docker login`
 

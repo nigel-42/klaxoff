@@ -96,6 +96,91 @@ func TestHealthUnauthenticatedAndBadTokenRejected(t *testing.T) {
 	}
 }
 
+func TestVersionRequiresTokenWhenConfigured(t *testing.T) {
+	store, handler := openAPIStore(t)
+	cfg := config.Defaults()
+	cfg.APIListen = freeAddr(t)
+	cfg.APIToken = "secret-token"
+	server := New(Options{Config: cfg, Handler: handler, Store: store})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- server.Start(ctx) }()
+	waitListen(t, server)
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("shutdown: %v", err)
+			}
+		case <-time.After(6 * time.Second):
+			t.Error("API server did not shut down")
+		}
+	}()
+
+	denied, err := http.Get("http://" + server.Addr() + "/core/version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied.Body.Close()
+	if denied.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("version without token = %d, want 401", denied.StatusCode)
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, "http://"+server.Addr()+"/core/version", nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	okResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("version with token = %d", okResp.StatusCode)
+	}
+	var body map[string]string
+	if err := json.NewDecoder(okResp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"version", "commit", "build_time"} {
+		if body[key] == "" {
+			t.Fatalf("version body missing %s: %#v", key, body)
+		}
+	}
+}
+
+func TestVersionWithoutTokenWhenAuthDisabled(t *testing.T) {
+	store, handler := openAPIStore(t)
+	cfg := config.Defaults()
+	cfg.APIListen = freeAddr(t)
+	server := New(Options{Config: cfg, Handler: handler, Store: store})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- server.Start(ctx) }()
+	waitListen(t, server)
+	defer func() {
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("shutdown: %v", err)
+			}
+		case <-time.After(6 * time.Second):
+			t.Error("API server did not shut down")
+		}
+	}()
+
+	resp, err := http.Get("http://" + server.Addr() + "/core/version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("version without auth = %d", resp.StatusCode)
+	}
+}
+
 func TestEmptyListenDisablesAPI(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.APIListen = ""
