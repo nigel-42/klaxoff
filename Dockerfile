@@ -17,8 +17,11 @@ RUN go test ./...
 FROM src AS compile
 ARG TARGETOS=linux
 ARG TARGETARCH
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG BUILD_TIME=unknown
 RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH:-$(go env GOARCH)} \
-    go build -trimpath -ldflags="-s -w" -o /out/klaxoff ./cmd/klaxoff
+    go build -trimpath -ldflags="-s -w -X github.com/nigel-42/klaxoff/internal/version.Version=${VERSION} -X github.com/nigel-42/klaxoff/internal/version.Commit=${COMMIT} -X github.com/nigel-42/klaxoff/internal/version.BuildTime=${BUILD_TIME}" -o /out/klaxoff ./cmd/klaxoff
 
 # Export-only stage: docker build --target build --output type=local,dest=./bin .
 FROM scratch AS build

@@ -14,6 +14,7 @@ import (
 
 func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /core/health", s.handleHealth)
+	mux.HandleFunc("GET /core/version", s.handleVersion)
 	mux.HandleFunc("GET /core/settings", s.handleGetSettings)
 	mux.HandleFunc("PATCH /core/settings", s.handlePatchSettings)
 	mux.HandleFunc("GET /core/config", s.handleGetConfig)

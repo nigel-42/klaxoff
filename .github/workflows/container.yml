@@ -5,6 +5,16 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  workflow_call:
+    inputs:
+      checkout_ref:
+        description: Git ref to build, usually a vX.Y.Z release tag
+        required: true
+        type: string
+      version_tag:
+        description: Release tag used for the semver version string and image tags
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,6 +26,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -29,6 +41,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Compute version
+        id: version
+        run: |
+          set -eu
+          if [ -n "${{ inputs.version_tag }}" ]; then
+            VERSION=$(VERSION_MODE=release VERSION_TAG="${{ inputs.version_tag }}" scripts/version.sh version)
+          elif [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION=$(VERSION_MODE=release VERSION_TAG="${GITHUB_REF_NAME}" scripts/version.sh version)
+          elif [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+            VERSION=$(VERSION_MODE=main scripts/version.sh version)
+          else
+            VERSION=$(VERSION_MODE=local scripts/version.sh version)
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "commit=$(scripts/version.sh commit)" >> "$GITHUB_OUTPUT"
+          echo "build_time=$(scripts/version.sh build-time)" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -52,11 +85,25 @@ jobs:
           flavor: |
             latest=false
           tags: |
-            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
-            type=sha,prefix=sha-,format=short,enable=${{ github.ref == 'refs/heads/main' }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' && inputs.version_tag == '' }}
+            type=sha,prefix=sha-,format=short,enable=${{ github.ref == 'refs/heads/main' && inputs.version_tag == '' }}
+            type=semver,pattern={{version}},enable=${{ inputs.version_tag == '' }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ inputs.version_tag == '' }}
             type=raw,value=pr,enable=${{ github.event_name == 'pull_request' }}
+
+      - name: Release image tags
+        id: release_tags
+        if: inputs.version_tag != ''
+        run: |
+          set -eu
+          version="${{ steps.version.outputs.version }}"
+          major_minor="${version%.*}"
+          {
+            echo "tags<<EOF"
+            echo "ghcr.io/nigel-42/klaxoff:${version}"
+            echo "ghcr.io/nigel-42/klaxoff:${major_minor}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -64,5 +111,11 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ steps.release_tags.outputs.tags || steps.meta.outputs.tags }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            COMMIT=${{ steps.version.outputs.commit }}
+            BUILD_TIME=${{ steps.version.outputs.build_time }}

@@ -11,7 +11,7 @@ Launch keys: [server-cli-and-config.md](server-cli-and-config.md). Adapter confi
 | `api_listen` | `127.0.0.1:8082` | explicit empty string |
 | `api_token` | empty (no auth) | n/a |
 
-When `api_token` is non-empty, every route except `GET /core/health` requires `Authorization: Bearer <token>`. Tokens are compared in constant time after SHA-256. Missing or invalid tokens return `401` `{"error":"unauthorized"}`.
+When `api_token` is non-empty, every route except `GET /core/health` requires `Authorization: Bearer <token>`. That includes `GET /core/version`. Tokens are compared in constant time after SHA-256. Missing or invalid tokens return `401` `{"error":"unauthorized"}`.
 
 JSON request bodies are strict: unknown fields are rejected, max `1 MiB`. Successful JSON responses use `Content-Type: application/json`. Errors use `{"error":"<message>"}`.
 
@@ -33,6 +33,7 @@ On process shutdown the API stops accepting new requests and waits up to 5s for 
 | Method | Path | Behavior |
 | --- | --- | --- |
 | `GET` | `/core/health` | Unauthenticated. `status` is `ok` or `degraded` plus `log_pruner` |
+| `GET` | `/core/version` | Build identity: `version`, `commit`, `build_time`. Token-protected when `api_token` is set |
 | `GET` | `/core/settings` | Stored timezone, log limits, prune interval, action-token retention |
 | `PATCH` | `/core/settings` | Partial settings update. Timezone must be a valid IANA name |
 | `GET` | `/core/config` | Resolved launch-only config. Never returns `api_token`; includes `api_token_configured` |
