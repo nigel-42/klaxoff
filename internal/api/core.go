@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -107,16 +106,7 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 		"send_concurrency_cap":                 s.cfg.SendConcurrencyCap,
 		"api_listen":                           s.cfg.APIListen,
 		"api_token_configured":                 s.cfg.APIToken != "",
-		"influent_config":                      rawJSONMap(s.cfg.InfluentConfig),
-		"effluent_config":                      rawJSONMap(s.cfg.EffluentConfig),
 	})
-}
-
-func rawJSONMap(in map[string]json.RawMessage) map[string]json.RawMessage {
-	if in == nil {
-		return map[string]json.RawMessage{}
-	}
-	return in
 }
 
 func (s *Server) handleListTopics(w http.ResponseWriter, r *http.Request) {

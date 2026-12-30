@@ -30,14 +30,18 @@ func TestProcessMissingRequiredSettingExitsNonzero(t *testing.T) {
 	proc.assertStillRunning(t)
 }
 
-func TestProcessMissingFileSucceedsWithEnvPlugins(t *testing.T) {
+func TestProcessLegacyPluginEnvFailsLaunch(t *testing.T) {
 	bin := buildKlaxoff(t)
-	proc := startKlaxoff(t, bin, httpListenArgs(t, nil), append(withoutKlaxoffEnv(os.Environ()),
-		"KLAXOFF_INFLUENT_PLUGINS=http",
-		"KLAXOFF_EFFLUENT_PLUGINS=slog",
-	))
-	proc.assertStillRunning(t)
-	proc.stopWithSignal(t, syscall.SIGTERM)
+	cmd := exec.Command(bin, httpListenArgs(t, nil)...)
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(withoutKlaxoffEnv(os.Environ()), "KLAXOFF_INFLUENT_PLUGINS=http")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected legacy plugin env to fail launch, output=%q", out)
+	}
+	if !strings.Contains(string(out), "KLAXOFF_INFLUENT_PLUGINS") || !strings.Contains(string(out), "kinds, targets, sources, and ack_sources") {
+		t.Fatalf("output = %q, want legacy plugin env error", out)
+	}
 }
 
 func TestProcessMissingFileSucceedsWithFlagPlugins(t *testing.T) {
