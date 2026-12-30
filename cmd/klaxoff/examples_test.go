@@ -15,7 +15,11 @@ import (
 func TestDiscordExampleLoadsAndValidates(t *testing.T) {
 	t.Setenv("KLAXOFF_HTTP_ACK_KEY", "example-api-key")
 	t.Setenv("KLAXOFF_DISCORD_WEBHOOK", "https://discord.com/api/webhooks/000/example")
-	cfg, _, err := config.Load([]string{"--config", filepath.Join("..", "..", "docs", "examples", "discord.yaml")}, os.LookupEnv)
+	path := filepath.Join("..", "..", "docs", "examples", "discord.yaml")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("discord example: %v", err)
+	}
+	cfg, _, err := config.Load([]string{"--config", path}, os.LookupEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +36,11 @@ func TestDiscordExampleLoadsAndValidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	row, err := store.GetKindRowByName(storage.RowTableTargets, "discord", "ops")
-	if err != nil || row == nil {
+	if err != nil {
 		t.Fatalf("discord target: %v", err)
+	}
+	if row == nil {
+		t.Fatal("discord target ops was not seeded")
 	}
 }
 
@@ -44,7 +51,11 @@ func TestDiscordReferenceLinksResolve(t *testing.T) {
 func TestSMTPExampleLoadsAndValidates(t *testing.T) {
 	t.Setenv("KLAXOFF_HTTP_ACK_KEY", "example-api-key")
 	t.Setenv("KLAXOFF_SMTP_PASSWORD", "example-smtp-password")
-	cfg, _, err := config.Load([]string{"--config", filepath.Join("..", "..", "docs", "examples", "smtp.yaml")}, os.LookupEnv)
+	path := filepath.Join("..", "..", "docs", "examples", "smtp.yaml")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("smtp example: %v", err)
+	}
+	cfg, _, err := config.Load([]string{"--config", path}, os.LookupEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,8 +72,11 @@ func TestSMTPExampleLoadsAndValidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	row, err := store.GetKindRowByName(storage.RowTableTargets, "smtp", "ops")
-	if err != nil || row == nil {
+	if err != nil {
 		t.Fatalf("smtp target: %v", err)
+	}
+	if row == nil {
+		t.Fatal("smtp target ops was not seeded")
 	}
 }
 
