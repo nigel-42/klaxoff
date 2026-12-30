@@ -40,13 +40,19 @@ On process shutdown the API stops accepting new requests and waits up to 5s for 
 | `GET` | `/core/topics` | Stored topic names. `?full=true` returns full configs |
 | `GET` `PUT` `DELETE` | `/core/topics/{topic}` | Read, replace, or delete one topic. Writes go through core |
 | `GET` `PUT` `DELETE` | `/core/topics/{topic}/routes/{severity}` | Read, write, or delete one route. Deleting the last route returns `400` |
-| `GET` | `/core/targets` | Published targets |
-| `PUT` | `/core/targets/{adapter}/{target}/consolidation` | Update cross-topic consolidation |
-| `POST` | `/core/targets/{adapter}/{target}/restart` | `Handler.RestartTarget` |
-| `GET` | `/core/sources` | Published influent sources |
-| `GET` | `/core/ack-sources` | Published ack sources |
-| `GET` | `/core/adapters` | Supervisor status: direction, name, dead, failures, backoff |
-| `POST` | `/core/adapters/{direction}/{name}/restart` | Direction-aware `Supervisor.RestartAdapter` |
+| `GET` | `/core/kinds` | Registered kinds, schemas, actions, and live status |
+| `GET` | `/core/kinds/{kind}` | One kind |
+| `GET` `PUT` | `/core/kinds/{kind}/settings` | Read or replace kind settings. Secret reads are `{"set": true\|false}` |
+| `POST` | `/core/kinds/{kind}/actions/{name}` | Run a kind-scope action |
+| `GET` `POST` | `/core/targets` | List (`?kind=`) or create targets |
+| `GET` `PUT` `DELETE` | `/core/targets/{id}` | Read, replace, or delete one target. Delete in use returns `409` |
+| `POST` | `/core/targets/{id}/actions/{name}` | Run an item-scope action |
+| `GET` `POST` | `/core/sources` | List or create sources |
+| `GET` `PUT` `DELETE` | `/core/sources/{id}` | Read, replace, or delete one source |
+| `POST` | `/core/sources/{id}/actions/{name}` | Run a source action |
+| `GET` `POST` | `/core/ack-sources` | List or create ack sources |
+| `GET` `PUT` `DELETE` | `/core/ack-sources/{id}` | Read, replace, or delete one ack source |
+| `POST` | `/core/ack-sources/{id}/actions/{name}` | Run an ack-source action |
 | `GET` | `/core/cases` | Open cases. Optional `?topic=` |
 | `GET` | `/core/cases/{id}` | One open case plus `acks`, `scheduled`, and `held` |
 | `POST` | `/core/cases/{id}/ack` | Manual ack. Body: `adapter`, `target`, optional `actor` |
@@ -62,8 +68,8 @@ On process shutdown the API stops accepting new requests and waits up to 5s for 
 
 Manual ack writes `klaxoff.ack`, silences that target, drops that target's held messages, and leaves escalation running. Manual resolve writes `klaxoff.userresolve` and closes the case through `closeCase`.
 
-## Adapter mounts
+## Secrets and validation
 
-Adapters that implement `ConfigAPIProvider` are mounted at `/influent/{name}/` and `/effluent/{name}/` with `http.StripPrefix`. After a supervised restart, handlers dispatch to the live adapter from the latest `Prepare`. Core does not parse adapter JSON.
+Secret fields are never returned. Reads show `{"set": true}` or `{"set": false}`. On `PUT`, an omitted secret keeps the stored value and `""` clears it. Validation errors are returned as `{"errors":[{"field":"settings.topic","message":"..."}]}`.
 
-Effluent adapters that implement `SecretTargetConfig` redact write-only target fields on read. Each secret field is returned as `{"set": true}` or `{"set": false}`. A target update that omits the secret keeps the stored value. An explicit empty string clears it. `slog` does not implement this interface, so its target reads still return the stored target object unchanged.
+The admin API does not mount adapter routes. Kind listeners serve their own raw routes, such as http-ack confirmation pages.

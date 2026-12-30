@@ -1,24 +1,39 @@
-influent_plugins:
-  - http-ack
-effluent_plugins:
-  - slog
-
-influent_setup:
+kinds:
   http-ack:
-    keys:
-      - key: example-api-key
-        sources:
-          - example
-    ack_sources:
-      ops:
-        base_url: http://127.0.0.1:8081
+    settings:
+      listen: ":8081"
+  ntfy:
+    settings:
+      backoff: 1
+      backoff_max: 30
+      give_up_after: 60
+      dead_after_consecutive_failures: 10
 
-effluent_setup:
-  slog:
-    targets:
-      stderr:
-        output: stderr
-        format: text
+sources:
+  - kind: http-ack
+    name: example
+    secrets:
+      key: ${KLAXOFF_HTTP_ACK_KEY}
+
+ack_sources:
+  - kind: http-ack
+    name: ops
+    settings:
+      base_url: http://127.0.0.1:8081
+
+targets:
+  - kind: ntfy
+    name: will
+    settings:
+      server_url: http://127.0.0.1:8080
+      topic: klaxoff-will
+      actor: will
+  - kind: ntfy
+    name: sam
+    settings:
+      server_url: http://127.0.0.1:8080
+      topic: klaxoff-sam
+      actor: sam
 
 setup_topics:
   example:
@@ -26,7 +41,23 @@ setup_topics:
       - severity: critical
         levels:
           - level: 0
+            duration_seconds: 300
+            ack_timeout_seconds: 3600
+            ack_sources: ["http-ack/ops"]
             targets:
-              - adapter: slog
-                target: stderr
+              - adapter: ntfy
+                target: will
                 repeat_seconds: 1800
+                resolution_notice: true
+          - level: 1
+            ack_timeout_seconds: 3600
+            ack_sources: ["http-ack/ops"]
+            targets:
+              - adapter: ntfy
+                target: will
+                repeat_seconds: 1800
+                resolution_notice: true
+              - adapter: ntfy
+                target: sam
+                repeat_seconds: 1800
+                resolution_notice: true

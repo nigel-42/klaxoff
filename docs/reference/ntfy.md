@@ -1,19 +1,17 @@
-# ntfy effluent adapter
+# ntfy effluent kind
 
-Compiled name: `ntfy`. The adapter publishes JSON to an ntfy server root. Hosted `https://ntfy.sh` and self-hosted servers are supported equally.
+Compiled name: `ntfy`. The kind publishes JSON to an ntfy server root. Hosted `https://ntfy.sh` and self-hosted servers are supported equally.
 
-Launch keys follow [server-cli-and-config.md](server-cli-and-config.md). Target writes go through `/effluent/ntfy/`.
+Launch seeding follows [server-cli-and-config.md](server-cli-and-config.md). Target writes go through `/core/targets`.
 
-## Launch config (`effluent_config.ntfy`)
+## Kind settings
 
 | Key | Type | Default |
 | --- | --- | --- |
-| `backoff` | duration string | `1s` |
-| `backoff_max` | duration string | `30s` |
-| `give_up_after` | duration string | `1m` |
+| `backoff` | duration seconds | `1` |
+| `backoff_max` | duration seconds | `30` |
+| `give_up_after` | duration seconds | `60` |
 | `dead_after_consecutive_failures` | int | `10` |
-
-Environment suffixes: `BACKOFF`, `BACKOFF_MAX`, `GIVE_UP_AFTER`, `DEAD_AFTER_CONSECUTIVE_FAILURES`.
 
 ## Runtime target fields
 
@@ -26,8 +24,6 @@ Environment suffixes: `BACKOFF`, `BACKOFF_MAX`, `GIVE_UP_AFTER`, `DEAD_AFTER_CON
 | `click_url` | Optional ntfy Click URL |
 
 Admin API reads return `access_token` as `{"set": true}` or `{"set": false}`. An update that omits `access_token` keeps the stored value. An explicit empty string clears it.
-
-Empty setup seeds `{"targets":{}}`.
 
 ## Priority and tags
 

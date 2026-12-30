@@ -26,7 +26,7 @@ func TestDeliveryMintsAckAndResolveActions(t *testing.T) {
 	out := &testEffluent{name: "slog"}
 	h.Adapters = map[string]effluent.Adapter{"slog": out}
 	h.SetInfluentAdapter("http-ack", testActionAdapter{})
-	if err := store.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	repeat := 60
@@ -68,7 +68,7 @@ func TestOneTimeAndZeroAckTimeoutSkipAckStrings(t *testing.T) {
 	out := &testEffluent{name: "slog"}
 	h.Adapters = map[string]effluent.Adapter{"slog": out}
 	h.SetInfluentAdapter("http-ack", testActionAdapter{})
-	if err := store.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	addTopicRoutes(t, store, "wife.chores", storage.RoutingRule{
@@ -97,7 +97,7 @@ func TestOneTimeAndZeroAckTimeoutSkipAckStrings(t *testing.T) {
 	out2 := &testEffluent{name: "slog"}
 	h2.Adapters = map[string]effluent.Adapter{"slog": out2}
 	h2.SetInfluentAdapter("http-ack", testActionAdapter{})
-	if err := store2.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store2.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	repeat := 60
@@ -127,7 +127,7 @@ func TestFormatActionFailureStillSends(t *testing.T) {
 	out := &testEffluent{name: "slog"}
 	h.Adapters = map[string]effluent.Adapter{"slog": out}
 	h.SetInfluentAdapter("http-ack", testActionAdapter{fail: errors.New("down")})
-	if err := store.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	repeat := 60
@@ -161,7 +161,7 @@ func TestDigestAttachesActionsOnlyToNewestItem(t *testing.T) {
 	out := &testEffluent{name: "slog"}
 	h.Adapters = map[string]effluent.Adapter{"slog": out}
 	h.SetInfluentAdapter("http-ack", testActionAdapter{})
-	if err := store.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -224,7 +224,7 @@ func TestCaseCloseDeletesActionTokens(t *testing.T) {
 	out := &testEffluent{name: "slog"}
 	h.Adapters = map[string]effluent.Adapter{"slog": out}
 	h.SetInfluentAdapter("http-ack", testActionAdapter{})
-	if err := store.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	repeat := 60

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -71,25 +70,19 @@ func TestHTTPAckEndToEndAckTimeoutEscalationDigestAndUserResolve(t *testing.T) {
 	}
 
 	plaintext, _ := httpSetup(t, "src")
-	setup, err := json.Marshal(map[string]any{
-		"keys": []map[string]any{{"key": plaintext, "sources": []string{"src"}}},
-		"ack_sources": map[string]any{
-			"web": map[string]any{"base_url": "http://" + listen},
-		},
-	})
+	store, err = storage.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
+	seedListen(t, store, "http-ack", listen)
+	seedSource(t, store, "http-ack", "src", plaintext)
+	seedAckSource(t, store, "http-ack", "web", "http://"+listen)
+	seedSlogTarget(t, store, "file", logPath, "text", 0)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
 
-	proc := startKlaxoffInDir(t, bin, dir, []string{
-		"--influent-plugins", "http-ack",
-		"--effluent-plugins", "slog",
-		"--database-path", dbPath,
-		"--log-level", "error",
-		"--influent-config", `http-ack={"listen":"` + listen + `"}`,
-		"--influent-setup", "http-ack=" + string(setup),
-		"--effluent-setup", `slog={"targets":{"file":{"output":"` + logPath + `","format":"text"}}}`,
-	}, withoutKlaxoffEnv(os.Environ()))
+	proc := startKlaxoffInDir(t, bin, dir, []string{"--database-path", dbPath, "--log-level", "error", "--api-listen", ""}, withoutKlaxoffEnv(os.Environ()))
 	waitForHTTP(t, "http://"+listen+"/healthz")
 
 	notice := e2eNotice("ack-e2e-1", "src", "disk", "infra.storage", "warning", "Disk", "low")

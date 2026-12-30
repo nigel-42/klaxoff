@@ -11,9 +11,10 @@ import (
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/config"
+	"github.com/nigel-42/klaxoff/internal/configsvc"
 	"github.com/nigel-42/klaxoff/internal/core"
+	"github.com/nigel-42/klaxoff/internal/reconcile"
 	"github.com/nigel-42/klaxoff/internal/storage"
-	"github.com/nigel-42/klaxoff/internal/supervise"
 	"github.com/nigel-42/klaxoff/internal/version"
 )
 
@@ -24,7 +25,8 @@ type Server struct {
 	cfg        config.Config
 	handler    *core.Handler
 	store      storage.Storage
-	supervisor *supervise.Supervisor
+	configsvc  *configsvc.Service
+	reconciler *reconcile.Reconciler
 	logger     *slog.Logger
 	token      string
 	listen     string
@@ -39,7 +41,8 @@ type Options struct {
 	Config     config.Config
 	Handler    *core.Handler
 	Store      storage.Storage
-	Supervisor *supervise.Supervisor
+	ConfigSvc  *configsvc.Service
+	Reconciler *reconcile.Reconciler
 	Logger     *slog.Logger
 }
 
@@ -53,7 +56,8 @@ func New(opts Options) *Server {
 		cfg:        opts.Config,
 		handler:    opts.Handler,
 		store:      opts.Store,
-		supervisor: opts.Supervisor,
+		configsvc:  opts.ConfigSvc,
+		reconciler: opts.Reconciler,
 		logger:     logger,
 		token:      opts.Config.APIToken,
 		listen:     opts.Config.APIListen,
@@ -64,7 +68,7 @@ func New(opts Options) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerCoreRoutes(mux)
-	s.registerAdapterRoutes(mux)
+	s.registerKindRoutes(mux)
 	return s.authorize(mux)
 }
 

@@ -4,7 +4,7 @@
 
 Klaxoff is a core routing service for alerts and notifications.
 
-Architecture decisions agreed so far are recorded in [docs/design.md](docs/design.md). Launch, adapter, and storage contracts are recorded in [docs/reference/README.md](docs/reference/README.md). The container image is documented in [docs/reference/container.md](docs/reference/container.md). CI, image tags, and releases are documented in [docs/reference/ci-and-releases.md](docs/reference/ci-and-releases.md).
+Architecture decisions agreed so far are recorded in [docs/design.md](docs/design.md). Launch, kind, and storage contracts are recorded in [docs/reference/README.md](docs/reference/README.md). A launch example is in [docs/examples/README.md](docs/examples/README.md). The container image is documented in [docs/reference/container.md](docs/reference/container.md). CI, image tags, and releases are documented in [docs/reference/ci-and-releases.md](docs/reference/ci-and-releases.md).
 
 ## Build and test without a local Go toolchain
 

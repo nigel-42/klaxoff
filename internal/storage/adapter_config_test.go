@@ -2,75 +2,28 @@ package storage
 
 import "testing"
 
-func TestAdapterConfigBlobAndVersion(t *testing.T) {
+func TestKindSettingsRoundTrip(t *testing.T) {
 	store := openTestStore(t)
-
-	if err := store.SaveInfluentAdapterConfig(AdapterConfig{
-		Name:        "http",
-		Settings:    `{"port":8080}`,
-		BlobVersion: 2,
-	}); err != nil {
-		t.Fatalf("SaveInfluentAdapterConfig: %v", err)
-	}
-	got, err := store.GetInfluentAdapterConfig("http")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got == nil || got.Settings != `{"port":8080}` || got.BlobVersion != 2 {
-		t.Fatalf("GetInfluentAdapterConfig = %#v", got)
-	}
-
-	if err := store.SaveEffluentAdapterConfig(AdapterConfig{
-		Name:        "slog",
-		Settings:    `{"level":"info"}`,
-		BlobVersion: 1,
-	}); err != nil {
-		t.Fatalf("SaveEffluentAdapterConfig: %v", err)
-	}
-	got, err = store.GetEffluentAdapterConfig("slog")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got == nil || got.Settings != `{"level":"info"}` || got.BlobVersion != 1 {
-		t.Fatalf("GetEffluentAdapterConfig = %#v", got)
-	}
-
-	if err := store.SaveEffluentAdapterConfig(AdapterConfig{
-		Name:        "slog",
-		Settings:    `{"level":"debug"}`,
-		BlobVersion: 3,
+	if err := store.SaveKindSettings(KindSettings{
+		Kind:            "http",
+		SettingsVersion: 1,
+		Settings:        `{"listen":":8080"}`,
+		Secrets:         `{}`,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err = store.GetEffluentAdapterConfig("slog")
+	got, err := store.GetKindSettings("http")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Settings != `{"level":"debug"}` || got.BlobVersion != 3 {
-		t.Fatalf("updated effluent adapter config = %#v", got)
-	}
-
-	listed, err := store.ListEffluentAdapterConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(listed) != 1 || listed[0].Name != "slog" {
-		t.Fatalf("ListEffluentAdapterConfig = %#v", listed)
-	}
-
-	influent, err := store.ListInfluentAdapterConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(influent) != 1 || influent[0].Name != "http" {
-		t.Fatalf("ListInfluentAdapterConfig = %#v", influent)
+	if got == nil || got.Settings != `{"listen":":8080"}` {
+		t.Fatalf("GetKindSettings = %#v", got)
 	}
 }
 
-func TestAdapterConfigTablesUseRenamedSchemaNames(t *testing.T) {
+func TestCoreOwnedRowTablesReplaceAdapterBlobs(t *testing.T) {
 	store := openTestStore(t)
-
-	for _, name := range []string{"influent_adapter_config", "effluent_adapter_config"} {
+	for _, name := range []string{"targets", "sources", "ack_sources", "kind_settings"} {
 		exists, err := tableExists(store.db, name)
 		if err != nil {
 			t.Fatal(err)
@@ -79,7 +32,7 @@ func TestAdapterConfigTablesUseRenamedSchemaNames(t *testing.T) {
 			t.Fatalf("missing table %s", name)
 		}
 	}
-	for _, name := range []string{"influent_channels", "effluent_channels"} {
+	for _, name := range []string{"influent_adapter_config", "effluent_adapter_config"} {
 		exists, err := tableExists(store.db, name)
 		if err != nil {
 			t.Fatal(err)
@@ -89,7 +42,6 @@ func TestAdapterConfigTablesUseRenamedSchemaNames(t *testing.T) {
 		}
 	}
 }
-
 func TestRetentionSettingsReadAndSave(t *testing.T) {
 	store := openTestStore(t)
 	got, err := store.GetRetentionSettings()

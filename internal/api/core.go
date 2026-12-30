@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/storage"
-	"github.com/nigel-42/klaxoff/internal/supervise"
 )
 
 func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
@@ -25,13 +23,6 @@ func (s *Server) registerCoreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /core/topics/{topic}/routes/{severity}", s.handleGetRoute)
 	mux.HandleFunc("PUT /core/topics/{topic}/routes/{severity}", s.handlePutRoute)
 	mux.HandleFunc("DELETE /core/topics/{topic}/routes/{severity}", s.handleDeleteRoute)
-	mux.HandleFunc("GET /core/targets", s.handleListTargets)
-	mux.HandleFunc("PUT /core/targets/{adapter}/{target}/consolidation", s.handlePutTargetConsolidation)
-	mux.HandleFunc("POST /core/targets/{adapter}/{target}/restart", s.handleRestartTarget)
-	mux.HandleFunc("GET /core/sources", s.handleListSources)
-	mux.HandleFunc("GET /core/ack-sources", s.handleListAckSources)
-	mux.HandleFunc("GET /core/adapters", s.handleListAdapters)
-	mux.HandleFunc("POST /core/adapters/{direction}/{name}/restart", s.handleRestartAdapter)
 	mux.HandleFunc("GET /core/cases", s.handleListCases)
 	mux.HandleFunc("GET /core/cases/{id}", s.handleGetCase)
 	mux.HandleFunc("POST /core/cases/{id}/ack", s.handleAckCase)
@@ -105,8 +96,6 @@ func (s *Server) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"influent_plugins":                     s.cfg.InfluentPlugins,
-		"effluent_plugins":                     s.cfg.EffluentPlugins,
 		"database_path":                        s.cfg.DatabasePath,
 		"log_level":                            s.cfg.LogLevel,
 		"supervision_health_poll_interval":     s.cfg.SupervisionHealthPollInterval.String(),
@@ -117,16 +106,7 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 		"send_concurrency_cap":                 s.cfg.SendConcurrencyCap,
 		"api_listen":                           s.cfg.APIListen,
 		"api_token_configured":                 s.cfg.APIToken != "",
-		"influent_config":                      rawJSONMap(s.cfg.InfluentConfig),
-		"effluent_config":                      rawJSONMap(s.cfg.EffluentConfig),
 	})
-}
-
-func rawJSONMap(in map[string]json.RawMessage) map[string]json.RawMessage {
-	if in == nil {
-		return map[string]json.RawMessage{}
-	}
-	return in
 }
 
 func (s *Server) handleListTopics(w http.ResponseWriter, r *http.Request) {
@@ -312,25 +292,6 @@ func (s *Server) handlePutTargetConsolidation(w http.ResponseWriter, r *http.Req
 	})
 }
 
-func (s *Server) handleRestartTarget(w http.ResponseWriter, r *http.Request) {
-	adapter := r.PathValue("adapter")
-	target := r.PathValue("target")
-	got, err := s.store.GetTarget(adapter, target)
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	if got == nil {
-		writeError(w, http.StatusNotFound, "target not found")
-		return
-	}
-	if err := s.handler.RestartTarget(adapter, target); err != nil {
-		writeMappedError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
 func (s *Server) handleListSources(w http.ResponseWriter, r *http.Request) {
 	sources, err := s.store.ListAllSources()
 	if err != nil {
@@ -359,56 +320,6 @@ func (s *Server) handleListAckSources(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]string{"adapter": source.Adapter, "name": source.Name})
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) handleListAdapters(w http.ResponseWriter, r *http.Request) {
-	if s.supervisor == nil {
-		writeJSON(w, http.StatusOK, []any{})
-		return
-	}
-	status := s.supervisor.Status()
-	out := make([]map[string]any, 0, len(status))
-	for _, item := range status {
-		out = append(out, map[string]any{
-			"direction": item.Direction,
-			"name":      item.Name,
-			"dead":      item.Dead,
-			"failures":  item.Failures,
-			"backoff":   item.Backoff.String(),
-		})
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-func (s *Server) handleRestartAdapter(w http.ResponseWriter, r *http.Request) {
-	if s.supervisor == nil {
-		writeError(w, http.StatusNotFound, "adapter not found")
-		return
-	}
-	direction := r.PathValue("direction")
-	name := r.PathValue("name")
-	if direction != core.DirectionInfluent && direction != core.DirectionEffluent {
-		writeError(w, http.StatusNotFound, "adapter not found")
-		return
-	}
-	if !adapterKnown(s.supervisor.Status(), direction, name) {
-		writeError(w, http.StatusNotFound, "adapter not found")
-		return
-	}
-	if err := s.supervisor.RestartAdapter(direction, name); err != nil {
-		writeError(w, http.StatusNotFound, "adapter not found")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func adapterKnown(status []supervise.AdapterStatus, direction, name string) bool {
-	for _, item := range status {
-		if item.Direction == direction && item.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) handleListCases(w http.ResponseWriter, r *http.Request) {

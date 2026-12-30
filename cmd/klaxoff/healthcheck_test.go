@@ -143,7 +143,7 @@ func TestHealthcheckDialsLoopbackForWildcardListen(t *testing.T) {
 
 func TestProcessHealthcheckAgainstRunningServer(t *testing.T) {
 	bin := buildKlaxoff(t)
-	args := httpListenArgs(t, []string{"--influent-plugins", "http", "--effluent-plugins", "slog"})
+	args := httpListenArgs(t, nil)
 	proc := startKlaxoff(t, bin, args, withoutKlaxoffEnv(os.Environ()))
 	proc.assertStillRunning(t)
 
