@@ -78,6 +78,9 @@ func (s *Server) kindJSON(k kind.Kind) (map[string]any, error) {
 		rows[rowType] = schema
 	}
 	status := map[string]any{"state": "idle", "last_error": ""}
+	if s.reconciler != nil {
+		status = s.reconciler.Status(k.Name())
+	}
 	actions := append([]kind.Action{{Name: "restart", Label: "Restart", Help: "Restart this kind", Scope: kind.ScopeKind}}, k.Actions()...)
 	return map[string]any{
 		"name":            k.Name(),
@@ -281,6 +284,11 @@ func (s *Server) handleRowAction(table string) http.HandlerFunc {
 func (s *Server) runAction(w http.ResponseWriter, r *http.Request, kindName, actionName string, row *kind.Row) {
 	input := map[string]any{}
 	_ = json.NewDecoder(r.Body).Decode(&input)
+	if actionName == "restart" && s.reconciler != nil {
+		s.reconciler.Restart(kindName)
+		writeJSON(w, http.StatusOK, kind.ActionResult{OK: true, Message: "restarted"})
+		return
+	}
 	k, ok := kind.Lookup(kindName)
 	if !ok {
 		writeError(w, http.StatusNotFound, "kind not found")
@@ -297,6 +305,9 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, kindName, act
 	_ = ctx
 	if s.configsvc != nil {
 		_ = s.configsvc.Refresh()
+	}
+	if s.reconciler != nil {
+		s.reconciler.Reconcile()
 	}
 	if s.logger != nil {
 		s.logger.Info("kind action", "kind", kindName, "action", actionName, "ok", result.OK, "message", result.Message)

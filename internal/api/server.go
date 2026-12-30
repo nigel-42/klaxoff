@@ -13,6 +13,7 @@ import (
 	"github.com/nigel-42/klaxoff/internal/config"
 	"github.com/nigel-42/klaxoff/internal/configsvc"
 	"github.com/nigel-42/klaxoff/internal/core"
+	"github.com/nigel-42/klaxoff/internal/reconcile"
 	"github.com/nigel-42/klaxoff/internal/storage"
 	"github.com/nigel-42/klaxoff/internal/supervise"
 	"github.com/nigel-42/klaxoff/internal/version"
@@ -27,6 +28,7 @@ type Server struct {
 	store      storage.Storage
 	supervisor *supervise.Supervisor
 	configsvc  *configsvc.Service
+	reconciler *reconcile.Reconciler
 	logger     *slog.Logger
 	token      string
 	listen     string
@@ -43,6 +45,7 @@ type Options struct {
 	Store      storage.Storage
 	Supervisor *supervise.Supervisor
 	ConfigSvc  *configsvc.Service
+	Reconciler *reconcile.Reconciler
 	Logger     *slog.Logger
 }
 
@@ -58,6 +61,7 @@ func New(opts Options) *Server {
 		store:      opts.Store,
 		supervisor: opts.Supervisor,
 		configsvc:  opts.ConfigSvc,
+		reconciler: opts.Reconciler,
 		logger:     logger,
 		token:      opts.Config.APIToken,
 		listen:     opts.Config.APIListen,
