@@ -15,7 +15,6 @@ import (
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/reconcile"
 	"github.com/nigel-42/klaxoff/internal/storage"
-	"github.com/nigel-42/klaxoff/internal/supervise"
 	"github.com/nigel-42/klaxoff/internal/version"
 )
 
@@ -26,7 +25,6 @@ type Server struct {
 	cfg        config.Config
 	handler    *core.Handler
 	store      storage.Storage
-	supervisor *supervise.Supervisor
 	configsvc  *configsvc.Service
 	reconciler *reconcile.Reconciler
 	logger     *slog.Logger
@@ -43,7 +41,6 @@ type Options struct {
 	Config     config.Config
 	Handler    *core.Handler
 	Store      storage.Storage
-	Supervisor *supervise.Supervisor
 	ConfigSvc  *configsvc.Service
 	Reconciler *reconcile.Reconciler
 	Logger     *slog.Logger
@@ -59,18 +56,12 @@ func New(opts Options) *Server {
 		cfg:        opts.Config,
 		handler:    opts.Handler,
 		store:      opts.Store,
-		supervisor: opts.Supervisor,
 		configsvc:  opts.ConfigSvc,
 		reconciler: opts.Reconciler,
 		logger:     logger,
 		token:      opts.Config.APIToken,
 		listen:     opts.Config.APIListen,
 	}
-}
-
-// SetSupervisor attaches the legacy supervisor used by older tests.
-func (s *Server) SetSupervisor(supervisor *supervise.Supervisor) {
-	s.supervisor = supervisor
 }
 
 // Handler returns the authenticated HTTP handler.

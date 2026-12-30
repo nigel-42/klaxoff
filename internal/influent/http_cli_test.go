@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nigel-42/klaxoff/internal/adaptercli"
+	"github.com/nigel-42/klaxoff/internal/kinds/httpio"
 )
 
 func TestHTTPKeygenPrintsKeyAndSaltedHashEntry(t *testing.T) {
@@ -39,11 +40,11 @@ func TestHTTPKeygenPrintsKeyAndSaltedHashEntry(t *testing.T) {
 	if strings.Contains(entryLine, key) {
 		t.Fatal("salted hash entry must not contain the plaintext key")
 	}
-	var entry HTTPKeyEntry
+	var entry httpio.HTTPKeyEntry
 	if err := json.Unmarshal([]byte(entryLine), &entry); err != nil {
 		t.Fatal(err)
 	}
-	if err := ValidateHTTPRuntimeConfig([]byte(`{"keys":[` + entryLine + `]}`)); err != nil {
+	if err := httpio.ValidateHTTPRuntimeConfig([]byte(`{"keys":[` + entryLine + `]}`)); err != nil {
 		t.Fatal(err)
 	}
 	if len(entry.Sources) != 1 || entry.Sources[0] != "https://status.example/hypervisor1" {

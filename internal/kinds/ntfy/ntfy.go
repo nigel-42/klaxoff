@@ -74,11 +74,19 @@ func (k *Kind) Send(ctx context.Context, target kind.Row, delivery any) error {
 	cfg := targetSettings{}
 	_ = kind.DecodeMap(&cfg, shared.MergeMaps(target.Settings, target.Secrets))
 	if cfg.ServerURL == "" {
-		cfg.ServerURL = effluent.DefaultNtfyServerURL
+		cfg.ServerURL = defaultNtfyServerURL
 	}
-	return effluent.PublishNtfyDelivery(ctx, k.store, k.client, effluent.NtfyTarget{
-		ServerURL: cfg.ServerURL, Topic: cfg.Topic, AccessToken: cfg.AccessToken, Actor: cfg.Actor, ClickURL: cfg.ClickURL,
-	}, d)
+	client := k.client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	tc := targetConfig{ServerURL: cfg.ServerURL, Topic: cfg.Topic, AccessToken: cfg.AccessToken, Actor: cfg.Actor, ClickURL: cfg.ClickURL}
+	payload, err := k.renderNtfyPayload(tc, d)
+	if err != nil {
+		return err
+	}
+	payload.Actions = ntfyActions(tc, d)
+	return publishNtfy(ctx, client, tc, payload)
 }
 
 func (k *Kind) RunAction(ctx context.Context, name string, row *kind.Row, input map[string]any) kind.ActionResult {

@@ -1,11 +1,12 @@
-package effluent
+package ntfy
 
 import (
+	"github.com/nigel-42/klaxoff/internal/effluent"
 	"log/slog"
 	"net/url"
 )
 
-func ntfyActions(target ntfyTargetConfig, delivery Delivery) []ntfyAction {
+func ntfyActions(target targetConfig, delivery effluent.Delivery) []ntfyAction {
 	if delivery.ResolutionNotice || delivery.Kind == "resolution_notice" {
 		return nil
 	}
@@ -28,7 +29,7 @@ func ntfyActions(target ntfyTargetConfig, delivery Delivery) []ntfyAction {
 	return out
 }
 
-func digestActions(delivery Delivery) ([]string, []string) {
+func digestActions(delivery effluent.Delivery) ([]string, []string) {
 	for i := len(delivery.Digest) - 1; i >= 0; i-- {
 		item := delivery.Digest[i]
 		if len(item.AckActions) > 0 || len(item.ResolveActions) > 0 {

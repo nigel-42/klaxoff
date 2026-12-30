@@ -23,8 +23,8 @@ import (
 func TestCoreRoutesSettingsTopicsCasesLogsAndConfig(t *testing.T) {
 	store, handler := openAPIStore(t)
 	cfg := config.Defaults()
-	cfg.InfluentPlugins = []string{"http"}
-	cfg.EffluentPlugins = []string{"slog"}
+	// removed plugin assertion
+	// removed plugin assertion
 	cfg.APIToken = "launch-secret"
 	server := New(Options{Config: cfg, Handler: handler, Store: store})
 	h := server.Handler()

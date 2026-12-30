@@ -27,8 +27,6 @@ Times are stored as UTC `2006-01-02T15:04:05.000000000Z`. Reads also accept RFC3
 | --- | --- |
 | `SaveIncomingNotice` | One transaction: input log, optional open/update/close case, clear scheduled/acks, scheduled rows, resolution notices, held rows |
 | `MoveScheduledMessageToOutbox` | One transaction: insert outbox row and delete the scheduled row |
-| `PublishSources` / `PublishAckSources` | One transaction replacing that adapter's list |
-| `PublishTargets` | One transaction replacing targets and dropping removed targets' scheduled, outbox, held, and action-token rows |
 | `SaveTopicConfig` / `AddTopic` / seed replace | One transaction replacing that topic's routing rows |
 | `DeleteTopic` | One transaction deleting that topic's routing rows |
 | `MintActionToken` | One transaction: prune expired TTL tokens, insert, trim count-mode tokens |
@@ -107,15 +105,11 @@ type Storage interface {
     MarkTargetDead(adapter, name string) error
     RestartTarget(adapter, name string) error
     TargetDead(adapter, name string) (bool, error)
-    PublishTargets(ctx context.Context, adapter string, targets []string) error
-
     ListSources(adapter string) ([]string, error)
     ListAllSources() ([]Source, error)
-    PublishSources(ctx context.Context, adapter string, sources []string) error
 
     ListAckSources(adapter string) ([]string, error)
     ListAllAckSources() ([]AckSource, error)
-    PublishAckSources(ctx context.Context, adapter string, ackSources []string) error
     AckSourcePublished(adapter, name string) (bool, error)
 
     GetCaseAck(caseID int64, adapter, target string) (*CaseAck, error)
@@ -137,13 +131,6 @@ type Storage interface {
     RemoveHeldMessage(id int64) error
     RemoveHeldMessagesForCase(caseID int64) error
     RemoveHeldMessagesForTarget(adapter, target string) error
-
-    GetInfluentAdapterConfig(name string) (*AdapterConfig, error)
-    SaveInfluentAdapterConfig(cfg AdapterConfig) error
-    ListInfluentAdapterConfig() ([]AdapterConfig, error)
-    GetEffluentAdapterConfig(name string) (*AdapterConfig, error)
-    SaveEffluentAdapterConfig(cfg AdapterConfig) error
-    ListEffluentAdapterConfig() ([]AdapterConfig, error)
 
     GetTimezone() (string, error)
     SetTimezone(timezone string) error
@@ -175,8 +162,6 @@ type Storage interface {
 Missing lookups return `(nil, nil)` unless noted: `FindOpenCase`, `GetCase`, `GetTopicConfig`, `GetRoutingRule`, `GetTarget`, `GetCaseAck`, `LookupActionToken`, `GetOutboxEntry`, adapter config getters.
 
 `QueryInputLog` / `ReadInputLogPage` and `QueryOutputLog` / `ReadOutputLogPage` return rows with `id` greater than `after_id`, ordered by `id`. Limit defaults to `100` and is capped at `1000`. `since` and `until` filter `received_at` or `recorded_at`. Schema version stays `1`.
-
-`SaveInfluentAdapterConfig` / `SaveEffluentAdapterConfig` upsert the blob as given. Storage does not call `ValidateConfig`.
 
 `MintActionToken` stores a salted SHA-256 hash and returns 32-byte hex plaintext. Plaintext is never stored.
 

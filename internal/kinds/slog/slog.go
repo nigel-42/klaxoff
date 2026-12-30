@@ -80,11 +80,11 @@ func (k *Kind) Send(ctx context.Context, target kind.Row, delivery any) error {
 	}
 	cfg := targetSettings{}
 	_ = kind.DecodeMap(&cfg, shared.MergeMaps(target.Settings, target.Secrets))
-	record, err := effluent.FormatSlogDelivery(d, cfg.Format)
+	record, err := formatSlogDelivery(d, cfg.Format)
 	if err != nil {
 		return err
 	}
-	return effluent.WriteSlogRecord(k.fileMap(), cfg.Output, cfg.Format, cfg.Limit, record)
+	return writeRecord(k.fileMap(), cfg.Output, cfg.Format, cfg.Limit, record)
 }
 
 func (k *Kind) fileMap() map[string]*sync.Mutex {
@@ -113,7 +113,7 @@ func (k *Kind) RunAction(ctx context.Context, name string, row *kind.Row, input 
 		if cfg.Output == "stdout" || cfg.Output == "stderr" {
 			return kind.ActionResult{OK: true, Message: "nothing to prune"}
 		}
-		if err := effluent.PruneSlogFile(cfg.Output, cfg.Limit); err != nil {
+		if err := pruneSlogFile(cfg.Output, cfg.Limit); err != nil {
 			return kind.ActionResult{Message: err.Error()}
 		}
 		return kind.ActionResult{OK: true, Message: "pruned"}

@@ -15,7 +15,7 @@ func TestUserAckAndResolveByToken(t *testing.T) {
 	out := &testEffluent{name: "slog"}
 	h.Adapters = map[string]effluent.Adapter{"slog": out}
 	h.SetInfluentAdapter("http-ack", testActionAdapter{})
-	if err := store.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	repeat := 60
@@ -96,7 +96,7 @@ func TestUserActionErrorsAreDistinct(t *testing.T) {
 	out := &testEffluent{name: "slog"}
 	h.Adapters = map[string]effluent.Adapter{"slog": out}
 	h.SetInfluentAdapter("http-ack", testActionAdapter{})
-	if err := store.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	repeat := 60
@@ -155,7 +155,7 @@ func TestRepeatedAckUpdatesAckedAt(t *testing.T) {
 	out := &testEffluent{name: "slog"}
 	h.Adapters = map[string]effluent.Adapter{"slog": out}
 	h.SetInfluentAdapter("http-ack", testActionAdapter{})
-	if err := store.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
+	if _, err := store.EnsureKindRow(storage.RowTableAckSources, "http-ack", "web"); err != nil {
 		t.Fatal(err)
 	}
 	repeat := 60

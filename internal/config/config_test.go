@@ -10,12 +10,6 @@ import (
 func TestDefaults(t *testing.T) {
 	cfg := Defaults()
 
-	if cfg.InfluentPlugins != nil {
-		t.Fatalf("influent_plugins default = %#v, want no default", cfg.InfluentPlugins)
-	}
-	if cfg.EffluentPlugins != nil {
-		t.Fatalf("effluent_plugins default = %#v, want no default", cfg.EffluentPlugins)
-	}
 	if cfg.SetupTimezone != "UTC" {
 		t.Fatalf("setup_timezone default = %q, want UTC", cfg.SetupTimezone)
 	}
@@ -133,15 +127,12 @@ func TestLoadMissingFileIsNotAnError(t *testing.T) {
 	if cfg.SetupTimezone != want.SetupTimezone || cfg.DatabasePath != want.DatabasePath || cfg.LogLevel != want.LogLevel {
 		t.Fatalf("cfg = %#v, want defaults %#v", cfg, want)
 	}
-	if cfg.InfluentPlugins != nil || cfg.EffluentPlugins != nil {
-		t.Fatalf("plugin lists = %#v %#v, want no default", cfg.InfluentPlugins, cfg.EffluentPlugins)
-	}
 }
 
 func TestLoadYAMLOverridesSomeFieldsAndKeepsOmittedDefaults(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "klaxoff.yaml")
-	contents := []byte("influent_plugins:\n  - http\nsetup_timezone: America/New_York\n")
+	contents := []byte("setup_timezone: America/New_York\n")
 	if err := os.WriteFile(path, contents, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -155,14 +146,8 @@ func TestLoadYAMLOverridesSomeFieldsAndKeepsOmittedDefaults(t *testing.T) {
 	if gotPath != path {
 		t.Fatalf("path = %q, want %q", gotPath, path)
 	}
-	if len(cfg.InfluentPlugins) != 1 || cfg.InfluentPlugins[0] != "http" {
-		t.Fatalf("influent_plugins = %#v, want [http]", cfg.InfluentPlugins)
-	}
 	if cfg.SetupTimezone != "America/New_York" {
 		t.Fatalf("setup_timezone = %q, want America/New_York", cfg.SetupTimezone)
-	}
-	if cfg.EffluentPlugins != nil {
-		t.Fatalf("effluent_plugins = %#v, want omitted field to stay unset", cfg.EffluentPlugins)
 	}
 	if cfg.DatabasePath != "./klaxoff.db" {
 		t.Fatalf("database_path = %q, want default ./klaxoff.db", cfg.DatabasePath)
@@ -186,9 +171,6 @@ func TestLoadMissingFileLeavesDefaults(t *testing.T) {
 	want := Defaults()
 	if cfg.SetupTimezone != want.SetupTimezone || cfg.DatabasePath != want.DatabasePath || cfg.LogLevel != want.LogLevel {
 		t.Fatalf("cfg = %#v, want defaults %#v", cfg, want)
-	}
-	if cfg.InfluentPlugins != nil || cfg.EffluentPlugins != nil {
-		t.Fatalf("plugin lists = %#v %#v, want no default", cfg.InfluentPlugins, cfg.EffluentPlugins)
 	}
 }
 
@@ -231,11 +213,9 @@ func envMap(values map[string]string) func(string) (string, bool) {
 }
 
 func TestEnvOverridesFileAndDefaults(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\nsetup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\nsetup_message_log_prune_interval_seconds: 180\ndatabase_path: ./from-file.db\nlog_level: debug\n")
+	path := writeConfigFile(t, "setup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\nsetup_message_log_prune_interval_seconds: 180\ndatabase_path: ./from-file.db\nlog_level: debug\n")
 
 	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
-		"KLAXOFF_INFLUENT_PLUGINS":                         "env-in",
-		"KLAXOFF_EFFLUENT_PLUGINS":                         "env-out",
 		"KLAXOFF_SETUP_TIMEZONE":                           "Europe/Paris",
 		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS":               "10",
 		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE":               "4096",
@@ -245,12 +225,6 @@ func TestEnvOverridesFileAndDefaults(t *testing.T) {
 	}))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(cfg.InfluentPlugins) != 1 || cfg.InfluentPlugins[0] != "env-in" {
-		t.Fatalf("influent_plugins = %#v, want [env-in]", cfg.InfluentPlugins)
-	}
-	if len(cfg.EffluentPlugins) != 1 || cfg.EffluentPlugins[0] != "env-out" {
-		t.Fatalf("effluent_plugins = %#v, want [env-out]", cfg.EffluentPlugins)
 	}
 	if cfg.SetupTimezone != "Europe/Paris" {
 		t.Fatalf("setup_timezone = %q, want Europe/Paris", cfg.SetupTimezone)
@@ -273,12 +247,10 @@ func TestEnvOverridesFileAndDefaults(t *testing.T) {
 }
 
 func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - file-in\neffluent_plugins:\n  - file-out\nsetup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\nsetup_message_log_prune_interval_seconds: 180\ndatabase_path: ./from-file.db\nlog_level: debug\n")
+	path := writeConfigFile(t, "setup_timezone: America/New_York\nsetup_message_log_max_days: 14\nsetup_message_log_max_size: 2048\nsetup_message_log_prune_interval_seconds: 180\ndatabase_path: ./from-file.db\nlog_level: debug\n")
 
 	cfg, _, err := Load([]string{
 		"--config", path,
-		"--influent-plugins", "flag-in",
-		"--effluent-plugins", "flag-out",
 		"--setup-timezone", "Asia/Tokyo",
 		"--setup-message-log-max-days", "7",
 		"--setup-message-log-max-size", "8192",
@@ -286,8 +258,6 @@ func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
 		"--database-path", "./from-flag.db",
 		"--log-level", "warn",
 	}, envMap(map[string]string{
-		"KLAXOFF_INFLUENT_PLUGINS":                         "env-in",
-		"KLAXOFF_EFFLUENT_PLUGINS":                         "env-out",
 		"KLAXOFF_SETUP_TIMEZONE":                           "Europe/Paris",
 		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_DAYS":               "10",
 		"KLAXOFF_SETUP_MESSAGE_LOG_MAX_SIZE":               "4096",
@@ -297,12 +267,6 @@ func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
 	}))
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(cfg.InfluentPlugins) != 1 || cfg.InfluentPlugins[0] != "flag-in" {
-		t.Fatalf("influent_plugins = %#v, want [flag-in]", cfg.InfluentPlugins)
-	}
-	if len(cfg.EffluentPlugins) != 1 || cfg.EffluentPlugins[0] != "flag-out" {
-		t.Fatalf("effluent_plugins = %#v, want [flag-out]", cfg.EffluentPlugins)
 	}
 	if cfg.SetupTimezone != "Asia/Tokyo" {
 		t.Fatalf("setup_timezone = %q, want Asia/Tokyo", cfg.SetupTimezone)
@@ -326,10 +290,7 @@ func TestFlagOverridesEnvFileAndDefaults(t *testing.T) {
 
 func TestMissingFileSucceedsWhenPluginsComeFromEnv(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.yaml")
-	cfg, _, err := Load([]string{"--config", missing}, envMap(map[string]string{
-		"KLAXOFF_INFLUENT_PLUGINS": "http",
-		"KLAXOFF_EFFLUENT_PLUGINS": "slog",
-	}))
+	cfg, _, err := Load([]string{"--config", missing}, envMap(map[string]string{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,8 +303,6 @@ func TestMissingFileSucceedsWhenPluginsComeFromFlags(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.yaml")
 	cfg, _, err := Load([]string{
 		"--config", missing,
-		"--influent-plugins", "http",
-		"--effluent-plugins", "slog",
 	}, envMap(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -371,7 +330,7 @@ func TestSlogLevelDefaultIsError(t *testing.T) {
 }
 
 func TestLoadYAMLOpaqueInfluentConfigAndSetup(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\ninfluent_config:\n  http:\n    listen: \":9090\"\ninfluent_setup:\n  http:\n    keys:\n      - key: secret\n        sources:\n          - src\n")
+	path := writeConfigFile(t, "influent_config:\n  http:\n    listen: \":9090\"\ninfluent_setup:\n  http:\n    keys:\n      - key: secret\n        sources:\n          - src\n")
 
 	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
 	if err != nil {
@@ -386,7 +345,7 @@ func TestLoadYAMLOpaqueInfluentConfigAndSetup(t *testing.T) {
 }
 
 func TestOpaqueAdapterConfigEnvAndFlagPrecedence(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\ninfluent_config:\n  http:\n    listen: \":8081\"\ninfluent_setup:\n  http:\n    keys: []\n")
+	path := writeConfigFile(t, "influent_config:\n  http:\n    listen: \":8081\"\ninfluent_setup:\n  http:\n    keys: []\n")
 	setupFile := filepath.Join(t.TempDir(), "setup.json")
 	if err := os.WriteFile(setupFile, []byte(`{"keys":[{"key":"from-file","sources":["src"]}]}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -432,13 +391,11 @@ func TestOpaqueAdapterConfigFromEnvFileReference(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, _, err := Load([]string{
+	cfg, _, err := LoadEnviron([]string{
 		"--config", missing,
-		"--influent-plugins", "http",
-		"--effluent-plugins", "slog",
 	}, envMap(map[string]string{
 		"KLAXOFF_INFLUENT_CONFIG_HTTP": "@" + configFile,
-	}))
+	}), []string{"KLAXOFF_INFLUENT_CONFIG_HTTP=@" + configFile})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -451,8 +408,6 @@ func TestLoadEnvironDiscoversAdapterConfigNames(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.yaml")
 	cfg, _, err := LoadEnviron([]string{
 		"--config", missing,
-		"--influent-plugins", "http",
-		"--effluent-plugins", "slog",
 	}, envMap(map[string]string{
 		"KLAXOFF_INFLUENT_CONFIG_HTTP": `{"listen":":7070"}`,
 	}), []string{"KLAXOFF_INFLUENT_CONFIG_HTTP={\"listen\":\":7070\"}"})
@@ -465,7 +420,7 @@ func TestLoadEnvironDiscoversAdapterConfigNames(t *testing.T) {
 }
 
 func TestLoadYAMLOpaqueEffluentConfigAndSetup(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\neffluent_config:\n  slog:\n    backoff: 1s\neffluent_setup:\n  slog:\n    targets:\n      stderr:\n        output: stderr\n        format: text\n")
+	path := writeConfigFile(t, "effluent_config:\n  slog:\n    backoff: 1s\neffluent_setup:\n  slog:\n    targets:\n      stderr:\n        output: stderr\n        format: text\n")
 
 	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
 	if err != nil {
@@ -480,7 +435,7 @@ func TestLoadYAMLOpaqueEffluentConfigAndSetup(t *testing.T) {
 }
 
 func TestOpaqueEffluentConfigEnvAndFlagPrecedence(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\neffluent_config:\n  slog:\n    backoff: 1s\neffluent_setup:\n  slog:\n    targets: {}\n")
+	path := writeConfigFile(t, "effluent_config:\n  slog:\n    backoff: 1s\neffluent_setup:\n  slog:\n    targets: {}\n")
 	setupFile := filepath.Join(t.TempDir(), "setup.json")
 	if err := os.WriteFile(setupFile, []byte(`{"targets":{"file":{"output":"/tmp/klaxoff.log","format":"json"}}}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -543,20 +498,18 @@ func TestScopedEnvLookupUsesPluginPrefix(t *testing.T) {
 
 func TestInvalidOpaqueAdapterJSONFails(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.yaml")
-	_, _, err := Load([]string{
+	_, _, err := LoadEnviron([]string{
 		"--config", missing,
-		"--influent-plugins", "http",
-		"--effluent-plugins", "slog",
 	}, envMap(map[string]string{
 		"KLAXOFF_INFLUENT_CONFIG_HTTP": "not-json",
-	}))
+	}), []string{"KLAXOFF_INFLUENT_CONFIG_HTTP=not-json"})
 	if err == nil {
 		t.Fatal("expected invalid JSON to fail")
 	}
 }
 
 func TestSupervisionConfigPrecedenceAndValidation(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\nsupervision_health_poll_interval: 2s\nsupervision_health_failure_threshold: 4\nsupervision_restart_backoff_initial: 300ms\nsupervision_restart_backoff_max: 6s\nsupervision_dead_after_failures: 11\n")
+	path := writeConfigFile(t, "supervision_health_poll_interval: 2s\nsupervision_health_failure_threshold: 4\nsupervision_restart_backoff_initial: 300ms\nsupervision_restart_backoff_max: 6s\nsupervision_dead_after_failures: 11\n")
 
 	cfg, _, err := Load([]string{"--config", path}, envMap(map[string]string{
 		"KLAXOFF_SUPERVISION_HEALTH_POLL_INTERVAL":     "3s",
@@ -608,8 +561,6 @@ func TestSupervisionConfigPrecedenceAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg.InfluentPlugins = []string{"http"}
-	cfg.EffluentPlugins = []string{"slog"}
 	cfg.SupervisionDeadAfterFailures = 0
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected zero dead-after-failures to fail validation")
@@ -623,8 +574,6 @@ func TestSupervisionConfigPrecedenceAndValidation(t *testing.T) {
 
 func TestValidateLogRetentionAndPruneInterval(t *testing.T) {
 	cfg := Defaults()
-	cfg.InfluentPlugins = []string{"http"}
-	cfg.EffluentPlugins = []string{"slog"}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("defaults should validate: %v", err)
 	}
@@ -667,7 +616,7 @@ func TestValidateLogRetentionAndPruneInterval(t *testing.T) {
 }
 
 func TestLoadYAMLPruneIntervalAndZeroRetention(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\nsetup_message_log_max_days: 0\nsetup_message_log_max_size: 0\nsetup_message_log_prune_interval_seconds: 12\n")
+	path := writeConfigFile(t, "setup_message_log_max_days: 0\nsetup_message_log_max_size: 0\nsetup_message_log_prune_interval_seconds: 12\n")
 	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
 	if err != nil {
 		t.Fatal(err)
@@ -684,7 +633,7 @@ func TestLoadYAMLPruneIntervalAndZeroRetention(t *testing.T) {
 }
 
 func TestLoadAPIListenAndTokenPrecedence(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\napi_listen: 127.0.0.1:9000\napi_token: from-file\n")
+	path := writeConfigFile(t, "api_listen: 127.0.0.1:9000\napi_token: from-file\n")
 
 	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
 	if err != nil {
@@ -727,7 +676,7 @@ func TestLoadAPIListenAndTokenPrecedence(t *testing.T) {
 }
 
 func TestLoadEmptyAPIListenDisablesAPI(t *testing.T) {
-	path := writeConfigFile(t, "influent_plugins:\n  - http\neffluent_plugins:\n  - slog\napi_listen: \"\"\n")
+	path := writeConfigFile(t, "api_listen: \"\"\n")
 	cfg, _, err := Load([]string{"--config", path}, func(string) (string, bool) { return "", false })
 	if err != nil {
 		t.Fatal(err)
@@ -769,8 +718,6 @@ func TestLoadEmptyAPIListenDisablesAPI(t *testing.T) {
 
 func TestValidateAllowsEmptyAPITokenAndNonLoopbackListen(t *testing.T) {
 	cfg := Defaults()
-	cfg.InfluentPlugins = []string{"http"}
-	cfg.EffluentPlugins = []string{"slog"}
 	cfg.APIListen = "0.0.0.0:8082"
 	cfg.APIToken = ""
 	if err := cfg.Validate(); err != nil {

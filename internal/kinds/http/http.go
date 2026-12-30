@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/nigel-42/klaxoff/internal/influent"
 	"github.com/nigel-42/klaxoff/internal/kind"
+	"github.com/nigel-42/klaxoff/internal/kinds/httpio"
 	"github.com/nigel-42/klaxoff/internal/kinds/shared"
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
@@ -59,14 +59,14 @@ func (k *Kind) Start(ctx context.Context, rt kind.Runtime) error {
 		return err
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", influent.HandleHealthz)
+	mux.HandleFunc("GET /healthz", httpio.HandleHealthz)
 	mux.HandleFunc("POST /v1/notices", func(w http.ResponseWriter, r *http.Request) {
-		influent.HandleNoticePOST(w, r, shared.NoticeSink(rt.Sink), k.keys())
+		httpio.HandleNoticePOST(w, r, shared.NoticeSink(rt.Sink), k.keys())
 	})
 	return shared.Serve(ctx, ln, mux)
 }
 
-func (k *Kind) keys() influent.HTTPRuntimeConfig {
+func (k *Kind) keys() httpio.HTTPRuntimeConfig {
 	var rows []kind.Row
 	if k.lookup != nil {
 		rows = k.lookup()

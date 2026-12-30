@@ -126,11 +126,11 @@ func applyAdapterEnv(cfg *Config, lookupEnv func(string) (string, bool), environ
 }
 
 func influentConfigNames(cfg *Config, environ []string) []string {
-	return adapterConfigNames(cfg.InfluentPlugins, cfg.InfluentConfig, cfg.InfluentSetup, environ, influentConfigEnvPrefix, influentSetupEnvPrefix)
+	return adapterConfigNames(nil, cfg.InfluentConfig, cfg.InfluentSetup, environ, influentConfigEnvPrefix, influentSetupEnvPrefix)
 }
 
 func effluentConfigNames(cfg *Config, environ []string) []string {
-	return adapterConfigNames(cfg.EffluentPlugins, cfg.EffluentConfig, cfg.EffluentSetup, environ, effluentConfigEnvPrefix, effluentSetupEnvPrefix)
+	return adapterConfigNames(nil, cfg.EffluentConfig, cfg.EffluentSetup, environ, effluentConfigEnvPrefix, effluentSetupEnvPrefix)
 }
 
 func adapterConfigNames(plugins []string, configMap, setupMap map[string]json.RawMessage, environ []string, configPrefix, setupPrefix string) []string {

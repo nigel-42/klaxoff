@@ -1,4 +1,4 @@
-package influent
+package httpio
 
 import (
 	"crypto/rand"
@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-
-	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
 const (
@@ -150,6 +148,11 @@ func GenerateAPIKey(sources []string) (string, HTTPKeyEntry, error) {
 	return plaintext, entry, nil
 }
 
+// HashAPIKey salts and hashes a plaintext source key.
+func HashAPIKey(plaintext string, sources []string) (HTTPKeyEntry, error) {
+	return hashAPIKey(plaintext, sources)
+}
+
 func hashAPIKey(plaintext string, sources []string) (HTTPKeyEntry, error) {
 	salt := make([]byte, apiKeySaltBytes)
 	if _, err := rand.Read(salt); err != nil {
@@ -198,125 +201,4 @@ func sourceAllowed(entry HTTPKeyEntry, source string) bool {
 		}
 	}
 	return false
-}
-
-// SeedHTTPRuntimeConfig writes hashed HTTP keys only when the SQLite row is
-// empty. Plaintext setup keys are salted and hashed before they are stored.
-func SeedHTTPRuntimeConfig(store storage.Storage, setup json.RawMessage) error {
-	if store == nil {
-		return fmt.Errorf("seed http runtime config: store is required")
-	}
-	existing, err := store.GetInfluentAdapterConfig(httpAdapterName)
-	if err != nil {
-		return fmt.Errorf("seed http runtime config: %w", err)
-	}
-	if existing != nil {
-		return nil
-	}
-
-	cfg, err := runtimeConfigFromSetup(setup)
-	if err != nil {
-		return err
-	}
-	raw, err := json.Marshal(cfg)
-	if err != nil {
-		return fmt.Errorf("seed http runtime config: %w", err)
-	}
-	if err := ValidateHTTPRuntimeConfig(raw); err != nil {
-		return err
-	}
-	if err := store.SaveInfluentAdapterConfig(storage.AdapterConfig{
-		Name:        httpAdapterName,
-		Settings:    string(raw),
-		BlobVersion: httpConfigVersion,
-	}); err != nil {
-		return fmt.Errorf("seed http runtime config: %w", err)
-	}
-	return nil
-}
-
-func runtimeConfigFromSetup(setup json.RawMessage) (HTTPRuntimeConfig, error) {
-	if len(setup) == 0 {
-		return HTTPRuntimeConfig{Keys: []HTTPKeyEntry{}}, nil
-	}
-	var parsed httpSetupConfig
-	if err := json.Unmarshal(setup, &parsed); err != nil {
-		return HTTPRuntimeConfig{}, fmt.Errorf("http setup: %w", err)
-	}
-	out := HTTPRuntimeConfig{Keys: make([]HTTPKeyEntry, 0, len(parsed.Keys))}
-	for i, key := range parsed.Keys {
-		entry, err := setupKeyToEntry(key)
-		if err != nil {
-			return HTTPRuntimeConfig{}, fmt.Errorf("http setup key %d: %w", i, err)
-		}
-		out.Keys = append(out.Keys, entry)
-	}
-	return out, nil
-}
-
-func setupKeyToEntry(key httpSetupKey) (HTTPKeyEntry, error) {
-	if len(key.Sources) == 0 {
-		return HTTPKeyEntry{}, fmt.Errorf("at least one source is required")
-	}
-	plaintext := strings.TrimSpace(key.Key)
-	hasHash := strings.TrimSpace(key.Salt) != "" || strings.TrimSpace(key.Hash) != ""
-	if plaintext != "" && hasHash {
-		return HTTPKeyEntry{}, fmt.Errorf("provide either a plaintext key or a salted hash, not both")
-	}
-	if plaintext != "" {
-		return hashAPIKey(plaintext, key.Sources)
-	}
-	id := strings.TrimSpace(key.ID)
-	if id == "" {
-		generated, err := generateKeyID()
-		if err != nil {
-			return HTTPKeyEntry{}, err
-		}
-		id = generated
-	}
-	entry := HTTPKeyEntry{ID: id, Salt: key.Salt, Hash: key.Hash, Sources: append([]string(nil), key.Sources...)}
-	if err := validateHashedKey(entry); err != nil {
-		return HTTPKeyEntry{}, err
-	}
-	return entry, nil
-}
-
-func loadHTTPRuntimeConfig(store storage.Storage) (HTTPRuntimeConfig, error) {
-	if store == nil {
-		return HTTPRuntimeConfig{}, fmt.Errorf("http runtime config: store is required")
-	}
-	existing, err := store.GetInfluentAdapterConfig(httpAdapterName)
-	if err != nil {
-		return HTTPRuntimeConfig{}, err
-	}
-	if existing == nil {
-		return parseHTTPRuntimeConfig(json.RawMessage(httpAdapterEmptyRow))
-	}
-	cfg, err := parseHTTPRuntimeConfig(json.RawMessage(existing.Settings))
-	if err != nil {
-		return HTTPRuntimeConfig{}, err
-	}
-	if err := persistHTTPRuntimeConfig(store, httpAdapterName, existing.Settings, cfg); err != nil {
-		return HTTPRuntimeConfig{}, err
-	}
-	return cfg, nil
-}
-
-func persistHTTPRuntimeConfig(store storage.Storage, name, previous string, cfg any) error {
-	raw, err := json.Marshal(cfg)
-	if err != nil {
-		return err
-	}
-	if string(raw) == previous {
-		return nil
-	}
-	version := httpConfigVersion
-	if name == httpAckAdapterName {
-		version = httpAckConfigVersion
-	}
-	return store.SaveInfluentAdapterConfig(storage.AdapterConfig{
-		Name:        name,
-		Settings:    string(raw),
-		BlobVersion: version,
-	})
 }

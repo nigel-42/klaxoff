@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/nigel-42/klaxoff/internal/core"
-	"github.com/nigel-42/klaxoff/internal/influent"
 	"github.com/nigel-42/klaxoff/internal/kind"
+	"github.com/nigel-42/klaxoff/internal/kinds/httpio"
 	"github.com/nigel-42/klaxoff/internal/kinds/shared"
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
@@ -75,26 +75,26 @@ func (k *Kind) Start(ctx context.Context, rt kind.Runtime) error {
 		return err
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", influent.HandleHealthz)
+	mux.HandleFunc("GET /healthz", httpio.HandleHealthz)
 	mux.HandleFunc("POST /v1/notices", func(w http.ResponseWriter, r *http.Request) {
-		influent.HandleNoticePOST(w, r, shared.NoticeSink(rt.Sink), k.keys())
+		httpio.HandleNoticePOST(w, r, shared.NoticeSink(rt.Sink), k.keys())
 	})
 	mux.HandleFunc("GET /v1/ack/{token}", func(w http.ResponseWriter, r *http.Request) {
-		influent.HandleActionConfirm(w, r, influent.ActionKindAck)
+		httpio.HandleActionConfirm(w, r, httpio.ActionKindAck)
 	})
 	mux.HandleFunc("GET /v1/resolve/{token}", func(w http.ResponseWriter, r *http.Request) {
-		influent.HandleActionConfirm(w, r, influent.ActionKindResolve)
+		httpio.HandleActionConfirm(w, r, httpio.ActionKindResolve)
 	})
 	mux.HandleFunc("POST /v1/ack/{token}", func(w http.ResponseWriter, r *http.Request) {
-		influent.HandleActionPOST(w, r, shared.ActionSink(rt.Actions), influent.ActionKindAck)
+		httpio.HandleActionPOST(w, r, shared.ActionSink(rt.Actions), httpio.ActionKindAck)
 	})
 	mux.HandleFunc("POST /v1/resolve/{token}", func(w http.ResponseWriter, r *http.Request) {
-		influent.HandleActionPOST(w, r, shared.ActionSink(rt.Actions), influent.ActionKindResolve)
+		httpio.HandleActionPOST(w, r, shared.ActionSink(rt.Actions), httpio.ActionKindResolve)
 	})
 	return shared.Serve(ctx, ln, mux)
 }
 
-func (k *Kind) keys() influent.HTTPRuntimeConfig {
+func (k *Kind) keys() httpio.HTTPRuntimeConfig {
 	var sources []kind.Row
 	if k.lookup != nil {
 		sources, _ = k.lookup()

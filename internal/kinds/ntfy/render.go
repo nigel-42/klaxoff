@@ -1,12 +1,14 @@
-package effluent
+package ntfy
 
 import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nigel-42/klaxoff/internal/effluent"
 )
 
-func (a *ntfyAdapter) renderNtfyPayload(target ntfyTargetConfig, delivery Delivery) (ntfyPublish, error) {
+func (a *Kind) renderNtfyPayload(target targetConfig, delivery effluent.Delivery) (ntfyPublish, error) {
 	payload := ntfyPublish{
 		Topic: target.Topic,
 		Click: target.ClickURL,
@@ -64,7 +66,7 @@ func ntfyFooter(subject, source string, level *int) string {
 	return strings.Join(parts, " · ")
 }
 
-func (a *ntfyAdapter) lookupLevel(delivery Delivery) *int {
+func (a *Kind) lookupLevel(delivery effluent.Delivery) *int {
 	if delivery.CaseID == nil || a.store == nil {
 		return nil
 	}
@@ -76,7 +78,7 @@ func (a *ntfyAdapter) lookupLevel(delivery Delivery) *int {
 	return &level
 }
 
-func digestTopic(delivery Delivery) string {
+func digestTopic(delivery effluent.Delivery) string {
 	if delivery.Topic != "" {
 		return delivery.Topic
 	}
@@ -86,7 +88,7 @@ func digestTopic(delivery Delivery) string {
 	return ""
 }
 
-func digestLines(delivery Delivery) []string {
+func digestLines(delivery effluent.Delivery) []string {
 	lines := make([]string, 0, len(delivery.Digest))
 	for _, item := range delivery.Digest {
 		line := strings.TrimSpace(item.Title)
@@ -105,7 +107,7 @@ func digestLines(delivery Delivery) []string {
 	return lines
 }
 
-func digestSeverity(delivery Delivery) string {
+func digestSeverity(delivery effluent.Delivery) string {
 	best := ""
 	bestRank := -1
 	for _, item := range delivery.Digest {
@@ -118,7 +120,7 @@ func digestSeverity(delivery Delivery) string {
 	return best
 }
 
-func digestPriority(delivery Delivery) int {
+func digestPriority(delivery effluent.Delivery) int {
 	return ntfyPriority(digestSeverity(delivery))
 }
 

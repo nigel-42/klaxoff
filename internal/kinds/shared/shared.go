@@ -13,8 +13,8 @@ import (
 
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/effluent"
-	"github.com/nigel-42/klaxoff/internal/influent"
 	"github.com/nigel-42/klaxoff/internal/kind"
+	"github.com/nigel-42/klaxoff/internal/kinds/httpio"
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
@@ -82,12 +82,7 @@ type KindAdapter struct {
 	Lookup func(name string) (kind.Row, bool)
 }
 
-func (a KindAdapter) Name() string                                                { return "" }
-func (a KindAdapter) Prepare(context.Context, effluent.Options) error             { return nil }
-func (a KindAdapter) Start(context.Context) error                                 { return nil }
-func (a KindAdapter) Health(context.Context) error                                { return nil }
-func (a KindAdapter) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) { return raw, nil }
-func (a KindAdapter) SupportsDeliveryReceipts() bool                              { return false }
+func (a KindAdapter) SupportsDeliveryReceipts() bool { return false }
 func (a KindAdapter) Backoff(attempt int) time.Duration {
 	delay := time.Second
 	for i := 1; i < attempt; i++ {
@@ -139,14 +134,14 @@ func RotateSourceKey(store storage.Storage, table, name string, row *kind.Row) k
 }
 
 // KeysFromRows builds hashed HTTP keys from enabled source rows.
-func KeysFromRows(rows []kind.Row, requireEnabled bool) influent.HTTPRuntimeConfig {
-	cfg := influent.HTTPRuntimeConfig{}
+func KeysFromRows(rows []kind.Row, requireEnabled bool) httpio.HTTPRuntimeConfig {
+	cfg := httpio.HTTPRuntimeConfig{}
 	for _, row := range rows {
 		plain, _ := row.Secrets["key"].(string)
 		if plain == "" || (requireEnabled && !row.Enabled) {
 			continue
 		}
-		entry, err := influent.HashAPIKey(plain, []string{row.Name})
+		entry, err := httpio.HashAPIKey(plain, []string{row.Name})
 		if err != nil {
 			continue
 		}
@@ -174,10 +169,10 @@ func (s actionAdapter) SubmitAction(ctx context.Context, action core.UserAction)
 }
 
 // NoticeSink adapts a kind sink to the influent notice handler.
-func NoticeSink(sink kind.NoticeSink) influent.Sink { return sinkAdapter{sink} }
+func NoticeSink(sink kind.NoticeSink) httpio.NoticeSink { return sinkAdapter{sink} }
 
-// ActionSink adapts a kind action sink to the influent action handler.
-func ActionSink(sink kind.ActionSink) influent.ActionSink { return actionAdapter{sink} }
+// ActionSink adapts a kind action sink to the HTTP action handler.
+func ActionSink(sink kind.ActionSink) httpio.ActionSink { return actionAdapter{sink} }
 
 // Serve runs an HTTP listener until ctx is cancelled.
 func Serve(ctx context.Context, ln net.Listener, mux http.Handler) error {

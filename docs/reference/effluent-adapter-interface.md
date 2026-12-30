@@ -1,16 +1,10 @@
 # Effluent adapter interface
 
-Effluent adapters are compiled into the binary and run as in-process goroutines. Package: `github.com/nigel-42/klaxoff/internal/effluent`.
+Effluent kinds are compiled into the binary under `internal/kinds/`. Core sends through the kind send contract in `internal/effluent`.
 
 ## Registration
 
-```go
-func init() {
-    effluent.RegisterCompiled("<name>", func() effluent.Adapter { return &adapter{} })
-}
-```
-
-The adapter runs only when `<name>` is listed in `effluent_plugins`. Launch fails when an enabled name is unknown. Sends aimed at an adapter that is not running are retried, then given up.
+Kinds register themselves with `kind.Register` from `init()`. Every compiled kind is always available. There is no enabled-plugin list. Sends aimed at a missing target are retried, then given up.
 
 Optional CLI: `adaptercli.Register(adaptercli.DirectionEffluent, "<name>", "<command>", fn)`. Invocation: `klaxoff effluent <name> <command>`.
 

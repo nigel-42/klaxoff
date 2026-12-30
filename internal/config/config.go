@@ -47,14 +47,12 @@ const (
 // empty database on first launch and are not the ongoing configured state of
 // those settings.
 type Config struct {
-	InfluentPlugins                     []string `yaml:"influent_plugins"`
-	EffluentPlugins                     []string `yaml:"effluent_plugins"`
-	SetupTimezone                       string   `yaml:"setup_timezone"`
-	SetupMessageLogMaxDays              int      `yaml:"setup_message_log_max_days"`
-	SetupMessageLogMaxSize              int64    `yaml:"setup_message_log_max_size"`
-	SetupMessageLogPruneIntervalSeconds int      `yaml:"setup_message_log_prune_interval_seconds"`
-	DatabasePath                        string   `yaml:"database_path"`
-	LogLevel                            string   `yaml:"log_level"`
+	SetupTimezone                       string `yaml:"setup_timezone"`
+	SetupMessageLogMaxDays              int    `yaml:"setup_message_log_max_days"`
+	SetupMessageLogMaxSize              int64  `yaml:"setup_message_log_max_size"`
+	SetupMessageLogPruneIntervalSeconds int    `yaml:"setup_message_log_prune_interval_seconds"`
+	DatabasePath                        string `yaml:"database_path"`
+	LogLevel                            string `yaml:"log_level"`
 
 	SupervisionHealthPollInterval     time.Duration `yaml:"supervision_health_poll_interval"`
 	SupervisionHealthFailureThreshold int           `yaml:"supervision_health_failure_threshold"`
@@ -150,10 +148,6 @@ type MuteSeed struct {
 type parsedFlags struct {
 	configPath                             string
 	configPathSet                          bool
-	influentPlugins                        string
-	influentSet                            bool
-	effluentPlugins                        string
-	effluentSet                            bool
 	setupTimezone                          string
 	setupTimezoneSet                       bool
 	setupMessageLogMaxDays                 string
@@ -214,8 +208,6 @@ func parseFlags(args []string) (parsedFlags, error) {
 	fs.SetOutput(io.Discard)
 
 	configPath := fs.String("config", "", "path to the config file")
-	influentPlugins := fs.String("influent-plugins", "", "enabled influent adapters")
-	effluentPlugins := fs.String("effluent-plugins", "", "enabled effluent channels")
 	setupTimezone := fs.String("setup-timezone", "", "database setup time zone used only to seed an empty database")
 	setupMessageLogMaxDays := fs.String("setup-message-log-max-days", "", "database setup log retention days used only to seed an empty database")
 	setupMessageLogMaxSize := fs.String("setup-message-log-max-size", "", "database setup log retention size used only to seed an empty database")
@@ -245,8 +237,6 @@ func parseFlags(args []string) (parsedFlags, error) {
 
 	parsed := parsedFlags{
 		configPath:                          *configPath,
-		influentPlugins:                     *influentPlugins,
-		effluentPlugins:                     *effluentPlugins,
 		setupTimezone:                       *setupTimezone,
 		setupMessageLogMaxDays:              *setupMessageLogMaxDays,
 		setupMessageLogMaxSize:              *setupMessageLogMaxSize,
@@ -271,10 +261,6 @@ func parseFlags(args []string) (parsedFlags, error) {
 		switch f.Name {
 		case "config":
 			parsed.configPathSet = true
-		case "influent-plugins":
-			parsed.influentSet = true
-		case "effluent-plugins":
-			parsed.effluentSet = true
 		case "setup-timezone":
 			parsed.setupTimezoneSet = true
 		case "setup-message-log-max-days":
@@ -353,12 +339,6 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 	if lookupEnv == nil {
 		return nil
 	}
-	if value, ok := lookupEnv("KLAXOFF_INFLUENT_PLUGINS"); ok {
-		cfg.InfluentPlugins = parseList(value)
-	}
-	if value, ok := lookupEnv("KLAXOFF_EFFLUENT_PLUGINS"); ok {
-		cfg.EffluentPlugins = parseList(value)
-	}
 	if value, ok := lookupEnv("KLAXOFF_SETUP_TIMEZONE"); ok {
 		cfg.SetupTimezone = value
 	}
@@ -409,12 +389,6 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 }
 
 func applyFlags(cfg *Config, parsed parsedFlags) error {
-	if parsed.influentSet {
-		cfg.InfluentPlugins = parseList(parsed.influentPlugins)
-	}
-	if parsed.effluentSet {
-		cfg.EffluentPlugins = parseList(parsed.effluentPlugins)
-	}
 	if parsed.setupTimezoneSet {
 		cfg.SetupTimezone = parsed.setupTimezone
 	}

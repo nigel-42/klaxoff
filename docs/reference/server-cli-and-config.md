@@ -41,24 +41,11 @@ Adapter opaque blobs use the same order: YAML map, then `KLAXOFF_*_CONFIG_*` / `
 
 The config file may include `kinds`, `targets`, `sources`, and `ack_sources`. Missing rows and kind settings are created on launch and never overwritten. `${ENV_VAR}` expands only inside `secrets` blocks.
 
-## Required settings
-
-After all layers resolve, launch fails unless both lists are non-empty:
-
-- `influent_plugins`
-- `effluent_plugins`
-
-Plugin lists have no built-in default. YAML uses a sequence. Environment variables and flags use a comma-separated list; empty items are dropped.
-
-Launch fails when an enabled influent or effluent plugin name is not in the compiled registry. Duplicate names in a list are skipped.
-
 ## Core launch keys
 
 | YAML key | Flag | Environment | Type | Default |
 | --- | --- | --- | --- | --- |
 | *(path only)* | `--config` | `KLAXOFF_CONFIG` | path | `./klaxoff.yaml` |
-| `influent_plugins` | `--influent-plugins` | `KLAXOFF_INFLUENT_PLUGINS` | list | none (required) |
-| `effluent_plugins` | `--effluent-plugins` | `KLAXOFF_EFFLUENT_PLUGINS` | list | none (required) |
 | `database_path` | `--database-path` | `KLAXOFF_DATABASE_PATH` | path | `./klaxoff.db` |
 | `log_level` | `--log-level` | `KLAXOFF_LOG_LEVEL` | string | `error` |
 | `setup_timezone` | `--setup-timezone` | `KLAXOFF_SETUP_TIMEZONE` | string | `UTC` |

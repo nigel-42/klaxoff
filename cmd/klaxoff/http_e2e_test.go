@@ -56,26 +56,15 @@ func TestHTTPEndToEndStartupHealthAuthValidationAndSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setup, err := json.Marshal(map[string]any{
-		"keys": []map[string]any{{
-			"key":     plaintext,
-			"sources": []string{"https://status.example/hypervisor1"},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	listen := freeTCPAddr(t)
+	seedListen(t, store, "http", listen)
+	seedSource(t, store, "http", "https://status.example/hypervisor1", plaintext)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
-		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http"},
-			InfluentConfig:  map[string]json.RawMessage{"http": json.RawMessage(`{"listen":"` + listen + `"}`)},
-			InfluentSetup:   map[string]json.RawMessage{"http": setup},
-		}, store, logger, influent.CompiledRegistry(), noEnv)
+		done <- serve(ctx, config.Config{}, store, logger)
 	}()
 	defer func() {
 		cancel()
@@ -209,23 +198,15 @@ func TestHTTPTemporarySubmitReturns503(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	setup, err := json.Marshal(map[string]any{
-		"keys": []map[string]any{{"key": plaintext, "sources": []string{"src"}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	listen := freeTCPAddr(t)
+	seedListen(t, store, "http", listen)
+	seedSource(t, store, "http", "src", plaintext)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
-		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http"},
-			InfluentConfig:  map[string]json.RawMessage{"http": json.RawMessage(`{"listen":"` + listen + `"}`)},
-			InfluentSetup:   map[string]json.RawMessage{"http": setup},
-		}, store, logger, influent.CompiledRegistry(), noEnv)
+		done <- serve(ctx, config.Config{}, store, logger)
 	}()
 	defer func() {
 		cancel()

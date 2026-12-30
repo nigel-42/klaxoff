@@ -6,45 +6,6 @@ import (
 	"strconv"
 )
 
-func (s *Store) GetInfluentAdapterConfig(name string) (*AdapterConfig, error) {
-	return s.legacyKindBlob(name)
-}
-func (s *Store) SaveInfluentAdapterConfig(cfg AdapterConfig) error { return s.saveLegacyKindBlob(cfg) }
-func (s *Store) ListInfluentAdapterConfig() ([]AdapterConfig, error) {
-	return s.listLegacyKindBlobs()
-}
-func (s *Store) GetEffluentAdapterConfig(name string) (*AdapterConfig, error) {
-	return s.legacyKindBlob(name)
-}
-func (s *Store) SaveEffluentAdapterConfig(cfg AdapterConfig) error { return s.saveLegacyKindBlob(cfg) }
-func (s *Store) ListEffluentAdapterConfig() ([]AdapterConfig, error) {
-	return s.listLegacyKindBlobs()
-}
-
-func (s *Store) legacyKindBlob(name string) (*AdapterConfig, error) {
-	got, err := s.GetKindSettings(name)
-	if err != nil || got == nil {
-		return nil, err
-	}
-	return &AdapterConfig{Name: name, Settings: got.Settings, BlobVersion: got.SettingsVersion}, nil
-}
-
-func (s *Store) saveLegacyKindBlob(cfg AdapterConfig) error {
-	return s.SaveKindSettings(KindSettings{Kind: cfg.Name, SettingsVersion: cfg.BlobVersion, Settings: cfg.Settings, Secrets: "{}"})
-}
-
-func (s *Store) listLegacyKindBlobs() ([]AdapterConfig, error) {
-	items, err := s.ListKindSettings()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]AdapterConfig, 0, len(items))
-	for _, item := range items {
-		out = append(out, AdapterConfig{Name: item.Kind, Settings: item.Settings, BlobVersion: item.SettingsVersion})
-	}
-	return out, nil
-}
-
 func (s *Store) GetTimezone() (string, error) {
 	value, ok, err := s.setting(settingTimezone)
 	if err != nil {

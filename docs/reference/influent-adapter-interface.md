@@ -1,16 +1,10 @@
 # Influent adapter interface
 
-Influent adapters are compiled into the binary and run as in-process goroutines. Package: `github.com/nigel-42/klaxoff/internal/influent`.
+Influent kinds are compiled into the binary under `internal/kinds/`. Notice intake and keygen remain available through the HTTP kinds and `klaxoff influent <name> keygen`.
 
 ## Registration
 
-```go
-func init() {
-    influent.RegisterCompiled("<name>", func() influent.Adapter { return &adapter{} })
-}
-```
-
-`RegisterCompiled` adds the factory to the production registry. The adapter runs only when `<name>` is listed in `influent_plugins`.
+Kinds register themselves with `kind.Register` from `init()`. Every compiled kind is always available. There is no enabled-plugin list.
 
 Optional CLI:
 

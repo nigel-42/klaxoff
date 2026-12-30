@@ -2,9 +2,7 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,21 +17,6 @@ type testEffluent struct {
 	receipts bool
 	fail     error
 	sends    []effluent.Delivery
-}
-
-func (a *testEffluent) Name() string { return a.name }
-
-func (a *testEffluent) Prepare(ctx context.Context, opts effluent.Options) error { return nil }
-
-func (a *testEffluent) Start(ctx context.Context) error {
-	<-ctx.Done()
-	return nil
-}
-
-func (a *testEffluent) Health(ctx context.Context) error { return nil }
-
-func (a *testEffluent) ValidateConfig(raw json.RawMessage) (json.RawMessage, error) {
-	return raw, nil
 }
 
 func (a *testEffluent) SupportsDeliveryReceipts() bool { return a.receipts }
@@ -335,62 +318,6 @@ func TestDigestOutputLogLeavesCaseIDEmpty(t *testing.T) {
 	}
 	if len(logs) != 1 || logs[0].CaseID != nil {
 		t.Fatalf("digest output log = %#v, want empty case_id", logs)
-	}
-}
-
-func TestPublishHandlersReplaceLists(t *testing.T) {
-	h, store := newTestHandler(t)
-	if err := h.PublishSources(context.Background(), "http", []string{"src-a"}); err != nil {
-		t.Fatal(err)
-	}
-	sources, err := store.ListSources("http")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sources) != 1 || sources[0] != "src-a" {
-		t.Fatalf("sources = %#v", sources)
-	}
-	if err := h.PublishTargets(context.Background(), "slog", []string{"ops"}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := store.GetTarget("slog", "ops")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got == nil {
-		t.Fatal("published target missing")
-	}
-	if err := h.PublishAckSources(context.Background(), "http-ack", []string{"web"}); err != nil {
-		t.Fatal(err)
-	}
-	ackSources, err := store.ListAckSources("http-ack")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(ackSources) != 1 || ackSources[0] != "web" {
-		t.Fatalf("ack sources = %#v", ackSources)
-	}
-}
-
-func TestPublishAckSourcesFailureEmitsWarning(t *testing.T) {
-	h, store := newTestHandler(t)
-	err := BoundAckSourcePublisher{Handler: h, Adapter: ""}.PublishAckSources(context.Background(), []string{"web"})
-	if err == nil {
-		t.Fatal("expected publish ack sources to fail")
-	}
-	logs, err := store.ReadInputLog()
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, entry := range logs {
-		if strings.Contains(entry.Payload, ackSourceUpdateFailure) {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected %s warning in input log, got %#v", ackSourceUpdateFailure, logs)
 	}
 }
 

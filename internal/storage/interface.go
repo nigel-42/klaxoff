@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"context"
 	"time"
 )
 
@@ -80,15 +79,11 @@ type Storage interface {
 	MarkTargetDead(adapter, name string) error
 	RestartTarget(adapter, name string) error
 	TargetDead(adapter, name string) (bool, error)
-	PublishTargets(ctx context.Context, adapter string, targets []string) error
-
 	ListSources(adapter string) ([]string, error)
 	ListAllSources() ([]Source, error)
-	PublishSources(ctx context.Context, adapter string, sources []string) error
 
 	ListAckSources(adapter string) ([]string, error)
 	ListAllAckSources() ([]AckSource, error)
-	PublishAckSources(ctx context.Context, adapter string, ackSources []string) error
 	AckSourcePublished(adapter, name string) (bool, error)
 
 	GetCaseAck(caseID int64, adapter, target string) (*CaseAck, error)
@@ -111,13 +106,6 @@ type Storage interface {
 	RemoveHeldMessage(id int64) error
 	RemoveHeldMessagesForCase(caseID int64) error
 	RemoveHeldMessagesForTarget(adapter, target string) error
-
-	GetInfluentAdapterConfig(name string) (*AdapterConfig, error)
-	SaveInfluentAdapterConfig(cfg AdapterConfig) error
-	ListInfluentAdapterConfig() ([]AdapterConfig, error)
-	GetEffluentAdapterConfig(name string) (*AdapterConfig, error)
-	SaveEffluentAdapterConfig(cfg AdapterConfig) error
-	ListEffluentAdapterConfig() ([]AdapterConfig, error)
 
 	GetKindSettings(kind string) (*KindSettings, error)
 	SaveKindSettings(item KindSettings) error
@@ -337,14 +325,6 @@ type HeldMessage struct {
 	HeldAt           time.Time
 	ResolutionNotice bool
 	DeliveryContent
-}
-
-// AdapterConfig is a plugin settings blob and its version. Storage saves the
-// blob as given; the core asks the plugin to validate before calling save.
-type AdapterConfig struct {
-	Name        string
-	Settings    string
-	BlobVersion int
 }
 
 // RetentionSettings are the log prune thresholds. Defaults are 30 days and

@@ -32,34 +32,19 @@ func TestAdminAPILifecycleEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpSetup, err := json.Marshal(map[string]any{
-		"keys": []map[string]any{{"key": plaintext, "sources": []string{"src"}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
+	seedListen(t, store, "http", httpListen)
+	seedListen(t, store, "http-ack", ackListen)
+	seedSource(t, store, "http", "src", plaintext)
+	seedSlogTarget(t, store, "ops", "stderr", "text", 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
 		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http", "http-ack"},
-			EffluentPlugins: []string{"slog"},
-			InfluentConfig: map[string]json.RawMessage{
-				"http":     json.RawMessage(`{"listen":"` + httpListen + `"}`),
-				"http-ack": json.RawMessage(`{"listen":"` + ackListen + `"}`),
-			},
-			InfluentSetup: map[string]json.RawMessage{
-				"http":     httpSetup,
-				"http-ack": json.RawMessage(`{"keys":[],"ack_sources":{}}`),
-			},
-			EffluentSetup: map[string]json.RawMessage{
-				"slog": json.RawMessage(`{"targets":{"ops":{"output":"stderr","format":"text"}}}`),
-			},
 			APIListen: apiListen,
 			APIToken:  "admin-token",
-		}, store, logger, influent.CompiledRegistry(), noEnv)
+		}, store, logger)
 	}()
 	defer func() {
 		cancel()
@@ -186,17 +171,15 @@ func TestAdminAPIDisabledListen(t *testing.T) {
 	defer store.Close()
 
 	listen := freeTCPAddr(t)
+	seedListen(t, store, "http", listen)
+	seedSource(t, store, "http", "src", "unused")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
 		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http"},
-			EffluentPlugins: []string{"slog"},
-			InfluentConfig:  map[string]json.RawMessage{"http": json.RawMessage(`{"listen":"` + listen + `"}`)},
-			EffluentSetup:   map[string]json.RawMessage{"slog": json.RawMessage(`{"targets":{"ops":{"output":"stderr","format":"text"}}}`)},
-			APIListen:       "",
-		}, store, logger, influent.CompiledRegistry(), noEnv)
+			APIListen: "",
+		}, store, logger)
 	}()
 	defer func() {
 		cancel()
