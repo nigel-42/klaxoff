@@ -111,15 +111,8 @@ func TestAdminAPILifecycleEndToEnd(t *testing.T) {
 		t.Fatalf("put topic = %d", status)
 	}
 
-	if status := apiJSON(t, http.MethodPut, apiBase+"/effluent/slog/targets/alerts", "admin-token", map[string]any{"output": "stdout", "format": "text"}); status != http.StatusOK {
-		t.Fatalf("put slog target = %d", status)
-	}
-
-	if status := apiJSON(t, http.MethodPost, apiBase+"/influent/http/keys", "admin-token", map[string]any{"sources": []string{"src-live"}}); status != http.StatusCreated {
-		t.Fatalf("create http key = %d", status)
-	}
-	if status := apiJSON(t, http.MethodPut, apiBase+"/influent/http-ack/ack-sources/mail", "admin-token", map[string]any{"base_url": "http://" + ackListen}); status != http.StatusOK {
-		t.Fatalf("put ack source = %d", status)
+	if status := apiJSON(t, http.MethodGet, apiBase+"/core/targets", "admin-token", nil); status != http.StatusOK {
+		t.Fatalf("list targets = %d", status)
 	}
 
 	when := time.Now().UTC().Format(time.RFC3339)
@@ -158,11 +151,11 @@ func TestAdminAPILifecycleEndToEnd(t *testing.T) {
 	if status := apiJSON(t, http.MethodPost, apiBase+"/core/logs/prune", "admin-token", nil); status != http.StatusOK {
 		t.Fatalf("prune = %d", status)
 	}
-	if status := apiJSON(t, http.MethodGet, apiBase+"/core/adapters", "admin-token", nil); status != http.StatusOK {
-		t.Fatalf("adapters = %d", status)
+	if status := apiJSON(t, http.MethodGet, apiBase+"/core/kinds", "admin-token", nil); status != http.StatusOK {
+		t.Fatalf("kinds = %d", status)
 	}
-	if status := apiJSON(t, http.MethodPost, apiBase+"/core/adapters/influent/http/restart", "admin-token", nil); status != http.StatusOK {
-		t.Fatalf("restart adapter = %d", status)
+	if status := apiJSON(t, http.MethodGet, apiBase+"/core/sources", "admin-token", nil); status != http.StatusOK {
+		t.Fatalf("list sources = %d", status)
 	}
 	waitForHTTP(t, "http://"+httpListen+"/healthz")
 

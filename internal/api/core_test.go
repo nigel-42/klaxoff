@@ -130,13 +130,9 @@ func TestCoreRoutesSettingsTopicsCasesLogsAndConfig(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("targets = %d %s", rec.Code, rec.Body.String())
 	}
-	rec = doJSON(t, h, http.MethodPut, "/core/targets/slog/ops/consolidation", map[string]any{"consolidation_quantity": 3, "consolidation_period_seconds": 3600}, "launch-secret")
+	rec = doJSON(t, h, http.MethodGet, "/core/kinds", nil, "launch-secret")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("consolidation = %d %s", rec.Code, rec.Body.String())
-	}
-	rec = doJSON(t, h, http.MethodPost, "/core/targets/slog/ops/restart", nil, "launch-secret")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("restart target = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("kinds = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = doJSON(t, h, http.MethodGet, "/core/sources", nil, "launch-secret")
 	if rec.Code != http.StatusOK {
@@ -145,10 +141,6 @@ func TestCoreRoutesSettingsTopicsCasesLogsAndConfig(t *testing.T) {
 	rec = doJSON(t, h, http.MethodGet, "/core/ack-sources", nil, "launch-secret")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("ack-sources = %d", rec.Code)
-	}
-	rec = doJSON(t, h, http.MethodGet, "/core/adapters", nil, "launch-secret")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("adapters = %d", rec.Code)
 	}
 	rec = doJSON(t, h, http.MethodGet, "/core/logs/input?limit=10", nil, "launch-secret")
 	if rec.Code != http.StatusOK {

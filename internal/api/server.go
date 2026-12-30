@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nigel-42/klaxoff/internal/config"
+	"github.com/nigel-42/klaxoff/internal/configsvc"
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/storage"
 	"github.com/nigel-42/klaxoff/internal/supervise"
@@ -25,6 +26,7 @@ type Server struct {
 	handler    *core.Handler
 	store      storage.Storage
 	supervisor *supervise.Supervisor
+	configsvc  *configsvc.Service
 	logger     *slog.Logger
 	token      string
 	listen     string
@@ -40,6 +42,7 @@ type Options struct {
 	Handler    *core.Handler
 	Store      storage.Storage
 	Supervisor *supervise.Supervisor
+	ConfigSvc  *configsvc.Service
 	Logger     *slog.Logger
 }
 
@@ -54,17 +57,23 @@ func New(opts Options) *Server {
 		handler:    opts.Handler,
 		store:      opts.Store,
 		supervisor: opts.Supervisor,
+		configsvc:  opts.ConfigSvc,
 		logger:     logger,
 		token:      opts.Config.APIToken,
 		listen:     opts.Config.APIListen,
 	}
 }
 
+// SetSupervisor attaches the legacy supervisor used by older tests.
+func (s *Server) SetSupervisor(supervisor *supervise.Supervisor) {
+	s.supervisor = supervisor
+}
+
 // Handler returns the authenticated HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerCoreRoutes(mux)
-	s.registerAdapterRoutes(mux)
+	s.registerKindRoutes(mux)
 	return s.authorize(mux)
 }
 
