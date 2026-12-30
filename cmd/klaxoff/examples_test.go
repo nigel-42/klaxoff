@@ -41,6 +41,35 @@ func TestDiscordReferenceLinksResolve(t *testing.T) {
 	assertDocLinks(t, filepath.Join("..", "..", "docs", "reference", "discord.md"))
 }
 
+func TestSMTPExampleLoadsAndValidates(t *testing.T) {
+	t.Setenv("KLAXOFF_HTTP_ACK_KEY", "example-api-key")
+	t.Setenv("KLAXOFF_SMTP_PASSWORD", "example-smtp-password")
+	cfg, _, err := config.Load([]string{"--config", filepath.Join("..", "..", "docs", "examples", "smtp.yaml")}, os.LookupEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := storage.Open(filepath.Join(t.TempDir(), "klaxoff.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	svc, err := configsvc.New(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seedFromConfig(cfg, store, svc, os.LookupEnv); err != nil {
+		t.Fatal(err)
+	}
+	row, err := store.GetKindRowByName(storage.RowTableTargets, "smtp", "ops")
+	if err != nil || row == nil {
+		t.Fatalf("smtp target: %v", err)
+	}
+}
+
+func TestSMTPReferenceLinksResolve(t *testing.T) {
+	assertDocLinks(t, filepath.Join("..", "..", "docs", "reference", "smtp.md"))
+}
+
 func assertDocLinks(t *testing.T, path string) {
 	t.Helper()
 	data, err := os.ReadFile(path)

@@ -1,0 +1,44 @@
+kinds:
+  http-ack:
+    settings:
+      listen: ":8081"
+  smtp:
+    settings:
+      host: smtp.example.com
+      username: mailer
+      from_address: klaxoff@example.com
+    secrets:
+      password: ${KLAXOFF_SMTP_PASSWORD}
+
+sources:
+  - kind: http-ack
+    name: example
+    secrets:
+      key: ${KLAXOFF_HTTP_ACK_KEY}
+
+ack_sources:
+  - kind: http-ack
+    name: ops
+    settings:
+      base_url: http://127.0.0.1:8081
+
+targets:
+  - kind: smtp
+    name: ops
+    settings:
+      to: ["ops@example.com"]
+      actor: ops
+
+setup_topics:
+  example:
+    routes:
+      - severity: critical
+        levels:
+          - level: 0
+            ack_timeout_seconds: 3600
+            ack_sources: ["http-ack/ops"]
+            targets:
+              - adapter: smtp
+                target: ops
+                repeat_seconds: 1800
+                resolution_notice: true

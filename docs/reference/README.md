@@ -17,4 +17,5 @@ These manuals document launch knobs, stored settings, Go/HTTP interfaces, and th
 | [builtin-adapters.md](builtin-adapters.md) | Built-in `http`, `http-ack`, `slog`, and `ntfy` kinds |
 | [ntfy.md](ntfy.md) | Built-in `ntfy` effluent kind |
 | [discord.md](discord.md) | Built-in `discord` effluent kind |
+| [smtp.md](smtp.md) | Built-in `smtp` effluent kind |
 | [storage-interface.md](storage-interface.md) | `storage.Storage` contract and SQLite schema version 1 |

@@ -203,7 +203,7 @@ Targets to add soon after:
 
 Targets are mostly people and devices. The modular design should be able to reach anything.
 
-The slog effluent kind writes notifications as log messages. The Discord effluent kind posts one embed per delivery to a webhook. SMTP is covered separately. See [docs/reference/discord.md](reference/discord.md).
+The slog effluent kind writes notifications as log messages. The Discord effluent kind posts one embed per delivery to a webhook. The SMTP effluent kind sends multipart email through one configured mail server. See [docs/reference/discord.md](reference/discord.md) and [docs/reference/smtp.md](reference/smtp.md).
 
 Every effluent kind sends through `Send`. Retry settings live on the kind: backoff, backoff max, give-up after, and dead-after consecutive failures. Core asks the kind for those values. Effluent kinds register themselves at startup. There is no enabled-kind list.
 
