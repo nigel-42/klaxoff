@@ -20,6 +20,7 @@ import (
 	_ "github.com/nigel-42/klaxoff/internal/kinds/httpack"
 	_ "github.com/nigel-42/klaxoff/internal/kinds/ntfy"
 	_ "github.com/nigel-42/klaxoff/internal/kinds/slog"
+	_ "github.com/nigel-42/klaxoff/internal/kinds/smtp"
 	"github.com/nigel-42/klaxoff/internal/reconcile"
 	"github.com/nigel-42/klaxoff/internal/storage"
 	"github.com/nigel-42/klaxoff/internal/version"
