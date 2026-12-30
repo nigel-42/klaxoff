@@ -1,0 +1,38 @@
+kinds:
+  http-ack:
+    settings:
+      listen: ":8081"
+
+sources:
+  - kind: http-ack
+    name: example
+    secrets:
+      key: ${KLAXOFF_HTTP_ACK_KEY}
+
+ack_sources:
+  - kind: http-ack
+    name: ops
+    settings:
+      base_url: http://127.0.0.1:8081
+
+targets:
+  - kind: discord
+    name: ops
+    secrets:
+      webhook_url: ${KLAXOFF_DISCORD_WEBHOOK}
+    settings:
+      actor: ops
+
+setup_topics:
+  example:
+    routes:
+      - severity: critical
+        levels:
+          - level: 0
+            ack_timeout_seconds: 3600
+            ack_sources: ["http-ack/ops"]
+            targets:
+              - adapter: discord
+                target: ops
+                repeat_seconds: 1800
+                resolution_notice: true

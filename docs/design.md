@@ -203,7 +203,7 @@ Targets to add soon after:
 
 Targets are mostly people and devices. The modular design should be able to reach anything.
 
-The slog effluent adapter, which writes notifications as log messages, is the first effluent adapter to build, before SMTP. It is a debugging and proof-of-concept tool and a very simple effluent adapter used to settle the shape of effluent adapters, and quicker than SMTP for the alpha version. SMTP is deferred to a future time. See [docs/planning/slogEffluent.md](planning/slogEffluent.md).
+The slog effluent kind writes notifications as log messages. The Discord effluent kind posts one embed per delivery to a webhook. SMTP is covered separately. See [docs/reference/discord.md](reference/discord.md).
 
 Every effluent kind sends through `Send`. Retry settings live on the kind: backoff, backoff max, give-up after, and dead-after consecutive failures. Core asks the kind for those values. Effluent kinds register themselves at startup. There is no enabled-kind list.
 
