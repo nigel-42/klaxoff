@@ -105,32 +105,74 @@ func currentSchemaStatements() []string {
 			ack_timeout_seconds INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (topic, severity, level)
 		)`,
+		`CREATE TABLE targets (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			settings_version INTEGER NOT NULL DEFAULT 1,
+			settings TEXT NOT NULL DEFAULT '{}',
+			secrets TEXT NOT NULL DEFAULT '{}',
+			consolidation_quantity INTEGER,
+			consolidation_period_seconds INTEGER,
+			dead INTEGER NOT NULL DEFAULT 0,
+			UNIQUE (kind, name)
+		)`,
+		`CREATE TABLE sources (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			settings_version INTEGER NOT NULL DEFAULT 1,
+			settings TEXT NOT NULL DEFAULT '{}',
+			secrets TEXT NOT NULL DEFAULT '{}',
+			UNIQUE (kind, name)
+		)`,
+		`CREATE TABLE ack_sources (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind TEXT NOT NULL,
+			name TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			settings_version INTEGER NOT NULL DEFAULT 1,
+			settings TEXT NOT NULL DEFAULT '{}',
+			secrets TEXT NOT NULL DEFAULT '{}',
+			UNIQUE (kind, name)
+		)`,
+		`CREATE TABLE kind_settings (
+			kind TEXT PRIMARY KEY,
+			settings_version INTEGER NOT NULL DEFAULT 1,
+			settings TEXT NOT NULL DEFAULT '{}',
+			secrets TEXT NOT NULL DEFAULT '{}'
+		)`,
 		`CREATE TABLE level_ack_sources (
 			topic TEXT NOT NULL,
 			severity TEXT NOT NULL,
 			level INTEGER NOT NULL,
-			adapter TEXT NOT NULL,
-			name TEXT NOT NULL,
-			PRIMARY KEY (topic, severity, level, adapter, name)
+			ack_source_id INTEGER NOT NULL REFERENCES ack_sources(id),
+			PRIMARY KEY (topic, severity, level, ack_source_id)
 		)`,
 		`CREATE TABLE level_targets (
 			topic TEXT NOT NULL,
 			severity TEXT NOT NULL,
 			level INTEGER NOT NULL,
-			adapter TEXT NOT NULL,
-			target TEXT NOT NULL,
+			target_id INTEGER NOT NULL REFERENCES targets(id),
 			repeat_seconds INTEGER,
 			resolution_notice INTEGER NOT NULL DEFAULT 0,
 			consolidation_quantity INTEGER,
 			consolidation_period_seconds INTEGER,
-			PRIMARY KEY (topic, severity, level, adapter, target)
+			PRIMARY KEY (topic, severity, level, target_id)
 		)`,
 		`CREATE TABLE mute_rules (
 			topic TEXT NOT NULL,
 			severity TEXT NOT NULL,
 			level INTEGER NOT NULL,
-			adapter TEXT NOT NULL,
-			target TEXT NOT NULL,
+			target_id INTEGER NOT NULL REFERENCES targets(id),
 			position INTEGER NOT NULL,
 			days TEXT,
 			start_time TEXT,
@@ -138,15 +180,7 @@ func currentSchemaStatements() []string {
 			date TEXT,
 			from_at TEXT,
 			until_at TEXT,
-			PRIMARY KEY (topic, severity, level, adapter, target, position)
-		)`,
-		`CREATE TABLE targets (
-			adapter TEXT NOT NULL,
-			name TEXT NOT NULL,
-			consolidation_quantity INTEGER,
-			consolidation_period_seconds INTEGER,
-			dead INTEGER NOT NULL DEFAULT 0,
-			PRIMARY KEY (adapter, name)
+			PRIMARY KEY (topic, severity, level, target_id, position)
 		)`,
 		`CREATE TABLE case_acks (
 			case_id INTEGER NOT NULL REFERENCES cases(id),
@@ -175,16 +209,6 @@ func currentSchemaStatements() []string {
 			kind TEXT NOT NULL DEFAULT 'notice',
 			digest TEXT
 		)`,
-		`CREATE TABLE sources (
-			adapter TEXT NOT NULL,
-			name TEXT NOT NULL,
-			PRIMARY KEY (adapter, name)
-		)`,
-		`CREATE TABLE ack_sources (
-			adapter TEXT NOT NULL,
-			name TEXT NOT NULL,
-			PRIMARY KEY (adapter, name)
-		)`,
 		`CREATE TABLE action_tokens (
 			token_hash TEXT PRIMARY KEY,
 			salt TEXT NOT NULL,
@@ -193,16 +217,6 @@ func currentSchemaStatements() []string {
 			target TEXT NOT NULL,
 			action_kind TEXT NOT NULL,
 			created_at TEXT NOT NULL
-		)`,
-		`CREATE TABLE influent_adapter_config (
-			name TEXT PRIMARY KEY,
-			settings TEXT NOT NULL,
-			blob_version INTEGER NOT NULL
-		)`,
-		`CREATE TABLE effluent_adapter_config (
-			name TEXT PRIMARY KEY,
-			settings TEXT NOT NULL,
-			blob_version INTEGER NOT NULL
 		)`,
 		`CREATE TABLE settings (
 			key TEXT PRIMARY KEY,

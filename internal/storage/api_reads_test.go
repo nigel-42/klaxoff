@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -53,7 +52,6 @@ func TestGetCaseLookupAndMissing(t *testing.T) {
 
 func TestListScheduledHeldSourcesAndAckSources(t *testing.T) {
 	store := openTestStore(t)
-	ctx := context.Background()
 
 	scheduled, err := store.ListScheduledMessages()
 	if err != nil {
@@ -133,10 +131,10 @@ func TestListScheduledHeldSourcesAndAckSources(t *testing.T) {
 		t.Fatalf("ListHeldMessagesForCase = %#v", heldForCase)
 	}
 
-	if err := store.PublishSources(ctx, "http", []string{"src-b", "src-a"}); err != nil {
+	if err := seedSources(store, "http", "src-b", "src-a"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PublishSources(ctx, "http-ack", []string{"src-c"}); err != nil {
+	if err := seedSources(store, "http-ack", "src-c"); err != nil {
 		t.Fatal(err)
 	}
 	allSources, err := store.ListAllSources()
@@ -147,7 +145,7 @@ func TestListScheduledHeldSourcesAndAckSources(t *testing.T) {
 		t.Fatalf("ListAllSources = %#v", allSources)
 	}
 
-	if err := store.PublishAckSources(ctx, "http-ack", []string{"mail", "chat"}); err != nil {
+	if err := seedAcks(store, "http-ack", "mail", "chat"); err != nil {
 		t.Fatal(err)
 	}
 	allAcks, err := store.ListAllAckSources()
@@ -258,4 +256,22 @@ func TestSchemaVersionStaysOneAfterAPIReads(t *testing.T) {
 	if version != 1 {
 		t.Fatalf("schema version = %d, want 1", version)
 	}
+}
+
+func seedSources(store *Store, kind string, names ...string) error {
+	for _, name := range names {
+		if _, err := store.EnsureKindRow(RowTableSources, kind, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func seedAcks(store *Store, kind string, names ...string) error {
+	for _, name := range names {
+		if _, err := store.EnsureKindRow(RowTableAckSources, kind, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -37,6 +37,18 @@ func (h *Handler) sendOutboxEntry(ctx context.Context, entry storage.OutboxEntry
 		}
 		return nil
 	}
+	if target, err := h.Store.GetTarget(entry.Adapter, entry.Target); err != nil {
+		return Temporary(err)
+	} else if target != nil && !target.Enabled {
+		h.log().Info("skipping delivery to disabled target", "adapter", entry.Adapter, "target", entry.Target)
+		if err := h.writeOutputLog(entry, now, "dropped", ""); err != nil {
+			return err
+		}
+		if err := h.Store.AcknowledgeReceipt(entry.ID); err != nil {
+			return Temporary(err)
+		}
+		return nil
+	}
 
 	adapter := h.effluentAdapter(entry.Adapter)
 	if adapter == nil {

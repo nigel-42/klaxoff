@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"context"
 	"testing"
 	"time"
 )
@@ -61,49 +60,6 @@ func TestFreshSchemaStoresLevelAckTimeoutAndAckSources(t *testing.T) {
 	}
 	if targetAck != 0 {
 		t.Fatal("level_targets still stores a per-target ack timeout")
-	}
-}
-
-func TestPublishAckSourcesReplacesAdapterList(t *testing.T) {
-	store := openTestStore(t)
-	ctx := context.Background()
-	if err := store.PublishAckSources(ctx, "http-ack", []string{"web", "chat"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.PublishSources(ctx, "http-ack", []string{"src"}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := store.ListAckSources("http-ack")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[0] != "chat" || got[1] != "web" {
-		t.Fatalf("ack sources = %#v", got)
-	}
-	sources, err := store.ListSources("http-ack")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sources) != 1 || sources[0] != "src" {
-		t.Fatalf("notice sources = %#v", sources)
-	}
-	ok, err := store.AckSourcePublished("http-ack", "web")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ok {
-		t.Fatal("expected published ack source")
-	}
-
-	if err := store.PublishAckSources(ctx, "http-ack", []string{"web"}); err != nil {
-		t.Fatal(err)
-	}
-	got, err = store.ListAckSources("http-ack")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0] != "web" {
-		t.Fatalf("replaced ack sources = %#v", got)
 	}
 }
 
@@ -186,9 +142,14 @@ func TestActionTokenMintLookupRetentionAndCleanup(t *testing.T) {
 	if _, err := store.CreateTarget(Target{Adapter: "slog", Name: "ops"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PublishTargets(context.Background(), "slog", []string{}); err != nil {
+	target, err := store.GetTarget("slog", "ops")
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.DeleteTarget("slog", "ops"); err != nil {
+		t.Fatal(err)
+	}
+	_ = target
 	listed, err = store.ListActionTokens()
 	if err != nil {
 		t.Fatal(err)

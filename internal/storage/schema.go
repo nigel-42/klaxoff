@@ -41,19 +41,21 @@ var currentSchema = []tableSchema{
 		"topic", "severity", "level", "duration_seconds", "skip_cross_topic", "ack_timeout_seconds",
 	}},
 	{name: "level_ack_sources", columns: []string{
-		"topic", "severity", "level", "adapter", "name",
+		"topic", "severity", "level", "ack_source_id",
 	}},
 	{name: "level_targets", columns: []string{
-		"topic", "severity", "level", "adapter", "target",
+		"topic", "severity", "level", "target_id",
 		"repeat_seconds", "resolution_notice",
 		"consolidation_quantity", "consolidation_period_seconds",
 	}},
 	{name: "mute_rules", columns: []string{
-		"topic", "severity", "level", "adapter", "target", "position",
+		"topic", "severity", "level", "target_id", "position",
 		"days", "start_time", "end_time", "date", "from_at", "until_at",
 	}},
 	{name: "targets", columns: []string{
-		"adapter", "name", "consolidation_quantity", "consolidation_period_seconds", "dead",
+		"id", "kind", "name", "enabled", "created_at", "updated_at",
+		"settings_version", "settings", "secrets",
+		"consolidation_quantity", "consolidation_period_seconds", "dead",
 	}},
 	{name: "case_acks", columns: []string{
 		"case_id", "adapter", "target", "acked_at",
@@ -64,19 +66,18 @@ var currentSchema = []tableSchema{
 		"time", "received_at", "title", "body", "kind", "digest",
 	}},
 	{name: "sources", columns: []string{
-		"adapter", "name",
+		"id", "kind", "name", "enabled", "created_at", "updated_at",
+		"settings_version", "settings", "secrets",
 	}},
 	{name: "ack_sources", columns: []string{
-		"adapter", "name",
+		"id", "kind", "name", "enabled", "created_at", "updated_at",
+		"settings_version", "settings", "secrets",
+	}},
+	{name: "kind_settings", columns: []string{
+		"kind", "settings_version", "settings", "secrets",
 	}},
 	{name: "action_tokens", columns: []string{
 		"token_hash", "salt", "case_id", "adapter", "target", "action_kind", "created_at",
-	}},
-	{name: "influent_adapter_config", columns: []string{
-		"name", "settings", "blob_version",
-	}},
-	{name: "effluent_adapter_config", columns: []string{
-		"name", "settings", "blob_version",
 	}},
 	{name: "settings", columns: []string{
 		"key", "value",

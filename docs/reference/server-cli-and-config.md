@@ -1,6 +1,6 @@
 # Server CLI and config
 
-Klaxoff is one Go binary. Enabled adapters run as in-process goroutines. This manual covers launch knobs only.
+Klaxoff is one Go binary. Compiled-in kinds run as in-process goroutines. This manual covers launch knobs only.
 
 ## Invocation
 
@@ -11,9 +11,9 @@ klaxoff version
 klaxoff <influent|effluent> <adapter> <command> [command-flags]
 ```
 
-The adapter CLI form does not load config, open the database, or require the adapter to be enabled. Unknown adapter commands exit `1`.
+The adapter CLI form does not load config or open the database. Unknown adapter commands exit `1`.
 
-`klaxoff healthcheck` loads the same config path, environment, and flags as a normal launch, then calls `GET /core/health` on the resolved `api_listen`. It does not open the database and does not require plugin lists. Wildcard listen hosts (`0.0.0.0`, `::`, or an empty host such as `:8082`) are dialed on loopback. HTTP `200` exits `0`. Any other result exits `1` and writes `klaxoff: <error>` to stderr. An explicit empty `api_listen` disables the admin API; the healthcheck then exits `1` with `admin API is disabled (api_listen is empty)`.
+`klaxoff healthcheck` loads the same config path, environment, and flags as a normal launch, then calls `GET /core/health` on the resolved `api_listen`. It does not open the database. Wildcard listen hosts (`0.0.0.0`, `::`, or an empty host such as `:8082`) are dialed on loopback. HTTP `200` exits `0`. Any other result exits `1` and writes `klaxoff: <error>` to stderr. An explicit empty `api_listen` disables the admin API; the healthcheck then exits `1` with `admin API is disabled (api_listen is empty)`.
 
 `klaxoff version` prints `version`, `commit`, and `build_time` from the stamped binary identity and exits `0`. It does not load config or open the database. Startup logs the same three fields through slog.
 
@@ -33,28 +33,19 @@ A missing config file is not an error. Any other read error fails launch.
 
 `defaults < file < env < flags`
 
-Adapter opaque blobs use the same order: YAML map, then `KLAXOFF_*_CONFIG_*` / `KLAXOFF_*_SETUP_*`, then `--*-config` / `--*-setup`.
+`setup_topics`, `kinds`, `targets`, `sources`, and `ack_sources` are YAML-only. There is no environment variable or flag for them.
 
-`setup_topics` is YAML-only. There is no environment variable or flag for it.
+Legacy adapter launch keys, flags, and environment variables fail launch. The error names the key and points at `kinds`, `targets`, `sources`, and `ack_sources`.
 
-## Required settings
+## Kind seeding
 
-After all layers resolve, launch fails unless both lists are non-empty:
-
-- `influent_plugins`
-- `effluent_plugins`
-
-Plugin lists have no built-in default. YAML uses a sequence. Environment variables and flags use a comma-separated list; empty items are dropped.
-
-Launch fails when an enabled influent or effluent plugin name is not in the compiled registry. Duplicate names in a list are skipped.
+The config file may include `kinds`, `targets`, `sources`, and `ack_sources`. Missing rows and kind settings are created on launch and never overwritten. `${ENV_VAR}` expands only inside `secrets` blocks.
 
 ## Core launch keys
 
 | YAML key | Flag | Environment | Type | Default |
 | --- | --- | --- | --- | --- |
 | *(path only)* | `--config` | `KLAXOFF_CONFIG` | path | `./klaxoff.yaml` |
-| `influent_plugins` | `--influent-plugins` | `KLAXOFF_INFLUENT_PLUGINS` | list | none (required) |
-| `effluent_plugins` | `--effluent-plugins` | `KLAXOFF_EFFLUENT_PLUGINS` | list | none (required) |
 | `database_path` | `--database-path` | `KLAXOFF_DATABASE_PATH` | path | `./klaxoff.db` |
 | `log_level` | `--log-level` | `KLAXOFF_LOG_LEVEL` | string | `error` |
 | `setup_timezone` | `--setup-timezone` | `KLAXOFF_SETUP_TIMEZONE` | string | `UTC` |
@@ -89,30 +80,6 @@ Launch validation (`config.Validate`) also checks the log setup values:
 
 Operational logs use a slog text handler on stderr.
 
-## Adapter opaque config
-
-Core does not parse adapter schemas.
-
-| YAML key | Flag | Environment |
-| --- | --- | --- |
-| `influent_config.<name>` | `--influent-config <name>=<json\|@file>` | `KLAXOFF_INFLUENT_CONFIG_<UPPER_NAME>` |
-| `influent_setup.<name>` | `--influent-setup <name>=<json\|@file>` | `KLAXOFF_INFLUENT_SETUP_<UPPER_NAME>` |
-| `effluent_config.<name>` | `--effluent-config <name>=<json\|@file>` | `KLAXOFF_EFFLUENT_CONFIG_<UPPER_NAME>` |
-| `effluent_setup.<name>` | `--effluent-setup <name>=<json\|@file>` | `KLAXOFF_EFFLUENT_SETUP_<UPPER_NAME>` |
-
-`<UPPER_NAME>` is `config.EnvName`: uppercase, hyphens become underscores (`http-ack` → `HTTP_ACK`).
-
-YAML values are nested maps converted to JSON bytes. Environment and flag values are JSON, or `@/path` whose file contents must be valid JSON. Flags are repeatable.
-
-`*_config` is launch-only and is never written to SQLite. `*_setup` seeds adapter runtime config; see below.
-
-For each enabled plugin `<name>`, core passes a scoped lookup:
-
-- influent: `KLAXOFF_INFLUENT_<UPPER_NAME>_` + suffix
-- effluent: `KLAXOFF_EFFLUENT_<UPPER_NAME>_` + suffix
-
-The adapter asks for a suffix such as `LISTEN`. Core does not name adapter-specific variables. Built-in suffixes are listed in [builtin-adapters.md](builtin-adapters.md).
-
 ## Seeding
 
 ### `setup_timezone`, `setup_message_log_max_days`, `setup_message_log_max_size`, `setup_message_log_prune_interval_seconds`
@@ -123,17 +90,9 @@ Empty `setup_timezone` is stored as `UTC`.
 
 These setup values are not the ongoing configured state. Stored keys and defaults are in [core-knobs-and-topics.md](core-knobs-and-topics.md).
 
-### `influent_setup.<name>` / `effluent_setup.<name>`
+### `kinds`, `targets`, `sources`, and `ack_sources`
 
-Each built-in adapter seeds its own SQLite blob during `Prepare` only when that adapter has no stored row:
-
-| Adapter | Table | Empty-setup seed |
-| --- | --- | --- |
-| `http` | `influent_adapter_config` | `{"keys":[]}` |
-| `http-ack` | `influent_adapter_config` | `{"keys":[],"ack_sources":{}}` |
-| `slog` | `effluent_adapter_config` | `{"targets":{}}` |
-
-If a row already exists, setup is ignored. Adapter-specific setup schemas are in [builtin-adapters.md](builtin-adapters.md).
+Launch creates a kind settings row only when that kind has none stored, and creates a target, source, or ack-source row only when that kind and name do not already exist. Existing rows are left unchanged. `${ENV_VAR}` expands only inside `secrets` blocks. An unknown kind or invalid entry fails launch with per-field errors.
 
 ### `setup_topics`
 
@@ -188,8 +147,8 @@ Mute `days` match the first three letters of the weekday, case-insensitive. `sta
 
 The process listens for `SIGINT` (`os.Interrupt`) and `SIGTERM`. On cancel:
 
-1. adapter run contexts are cancelled
-2. adapters stop
+1. kind run contexts are cancelled
+2. kinds stop
 3. the admin API stops accepting new requests and waits up to 5s for in-flight handlers
 4. the due-message loop exits
 5. the log-pruner goroutine stops after any in-progress prune pass finishes
@@ -201,7 +160,7 @@ A send interrupted by shutdown leaves the outbox row, does not count as a send f
 
 | Condition | stderr | Exit |
 | --- | --- | --- |
-| Flag parse, config load/validate, log level, storage open/seed, unknown plugin, adapter `Prepare` | `klaxoff: <error>` | `1` |
+| Flag parse, config load/validate, log level, storage open/seed, legacy adapter launch key | `klaxoff: <error>` | `1` |
 | Unknown adapter CLI command | `klaxoff: unknown <direction> adapter command <adapter> <command>` | `1` |
 | Adapter CLI command failure | adapter-defined | adapter return code |
 | `healthcheck` success (`GET /core/health` returns `200`) | empty | `0` |
@@ -209,4 +168,4 @@ A send interrupted by shutdown leaves the outbox row, does not count as a send f
 | `version` | empty (`version`, `commit`, and `build_time` go to stdout) | `0` |
 | Clean signal shutdown | slog `klaxoff shutting down` | `0` |
 
-Initial adapter `Prepare` failures fail launch. After the run loop starts, a runtime adapter failure restarts that adapter; see [core-knobs-and-topics.md](core-knobs-and-topics.md).
+After the run loop starts, a kind listener failure is retried by the reconciler; see [core-knobs-and-topics.md](core-knobs-and-topics.md).

@@ -2,7 +2,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -47,14 +46,12 @@ const (
 // empty database on first launch and are not the ongoing configured state of
 // those settings.
 type Config struct {
-	InfluentPlugins                     []string `yaml:"influent_plugins"`
-	EffluentPlugins                     []string `yaml:"effluent_plugins"`
-	SetupTimezone                       string   `yaml:"setup_timezone"`
-	SetupMessageLogMaxDays              int      `yaml:"setup_message_log_max_days"`
-	SetupMessageLogMaxSize              int64    `yaml:"setup_message_log_max_size"`
-	SetupMessageLogPruneIntervalSeconds int      `yaml:"setup_message_log_prune_interval_seconds"`
-	DatabasePath                        string   `yaml:"database_path"`
-	LogLevel                            string   `yaml:"log_level"`
+	SetupTimezone                       string `yaml:"setup_timezone"`
+	SetupMessageLogMaxDays              int    `yaml:"setup_message_log_max_days"`
+	SetupMessageLogMaxSize              int64  `yaml:"setup_message_log_max_size"`
+	SetupMessageLogPruneIntervalSeconds int    `yaml:"setup_message_log_prune_interval_seconds"`
+	DatabasePath                        string `yaml:"database_path"`
+	LogLevel                            string `yaml:"log_level"`
 
 	SupervisionHealthPollInterval     time.Duration `yaml:"supervision_health_poll_interval"`
 	SupervisionHealthFailureThreshold int           `yaml:"supervision_health_failure_threshold"`
@@ -65,22 +62,28 @@ type Config struct {
 	APIListen                         string        `yaml:"api_listen"`
 	APIToken                          string        `yaml:"api_token"`
 
-	// InfluentConfig holds opaque launch-only adapter config keyed by plugin
-	// name. Core does not parse adapter schemas.
-	InfluentConfig map[string]json.RawMessage `yaml:"-"`
-	// InfluentSetup holds opaque runtime adapter setup keyed by plugin name.
-	// Values seed an empty SQLite row on first launch.
-	InfluentSetup map[string]json.RawMessage `yaml:"-"`
-
-	// EffluentConfig holds opaque launch-only adapter config keyed by plugin
-	// name. Core does not parse adapter schemas.
-	EffluentConfig map[string]json.RawMessage `yaml:"-"`
-	// EffluentSetup holds opaque runtime adapter setup keyed by plugin name.
-	// Values seed effluent_adapter_config only when that adapter has no stored row.
-	EffluentSetup map[string]json.RawMessage `yaml:"-"`
-
 	// SetupTopics seeds topic configuration for topics that are not already stored.
 	SetupTopics map[string]TopicSeed `yaml:"setup_topics"`
+
+	Kinds      map[string]KindSeed `yaml:"kinds"`
+	Targets    []RowSeed           `yaml:"targets"`
+	Sources    []RowSeed           `yaml:"sources"`
+	AckSources []RowSeed           `yaml:"ack_sources"`
+}
+
+// KindSeed is launch seed data for one kind's settings.
+type KindSeed struct {
+	Settings map[string]any `yaml:"settings"`
+	Secrets  map[string]any `yaml:"secrets"`
+}
+
+// RowSeed is launch seed data for one target, source, or ack source.
+type RowSeed struct {
+	Kind     string         `yaml:"kind"`
+	Name     string         `yaml:"name"`
+	Enabled  *bool          `yaml:"enabled"`
+	Settings map[string]any `yaml:"settings"`
+	Secrets  map[string]any `yaml:"secrets"`
 }
 
 // TopicSeed is launch-config topic configuration used only to fill a topic
@@ -130,10 +133,6 @@ type MuteSeed struct {
 type parsedFlags struct {
 	configPath                             string
 	configPathSet                          bool
-	influentPlugins                        string
-	influentSet                            bool
-	effluentPlugins                        string
-	effluentSet                            bool
 	setupTimezone                          string
 	setupTimezoneSet                       bool
 	setupMessageLogMaxDays                 string
@@ -146,10 +145,6 @@ type parsedFlags struct {
 	databasePathSet                        bool
 	logLevel                               string
 	logLevelSet                            bool
-	influentConfig                         namedJSONFlags
-	influentSetup                          namedJSONFlags
-	effluentConfig                         namedJSONFlags
-	effluentSetup                          namedJSONFlags
 
 	supervisionHealthPollInterval        string
 	supervisionHealthPollIntervalSet     bool
@@ -169,7 +164,7 @@ type parsedFlags struct {
 	apiTokenSet                          bool
 }
 
-// Defaults returns the built-in core settings. Plugin lists have no default.
+// Defaults returns the built-in core settings.
 func Defaults() Config {
 	return Config{
 		SetupTimezone:                       DefaultSetupTimezone,
@@ -194,22 +189,12 @@ func parseFlags(args []string) (parsedFlags, error) {
 	fs.SetOutput(io.Discard)
 
 	configPath := fs.String("config", "", "path to the config file")
-	influentPlugins := fs.String("influent-plugins", "", "enabled influent adapters")
-	effluentPlugins := fs.String("effluent-plugins", "", "enabled effluent channels")
 	setupTimezone := fs.String("setup-timezone", "", "database setup time zone used only to seed an empty database")
 	setupMessageLogMaxDays := fs.String("setup-message-log-max-days", "", "database setup log retention days used only to seed an empty database")
 	setupMessageLogMaxSize := fs.String("setup-message-log-max-size", "", "database setup log retention size used only to seed an empty database")
 	setupMessageLogPruneIntervalSeconds := fs.String("setup-message-log-prune-interval-seconds", "", "database setup log prune interval used only to seed an empty database")
 	databasePath := fs.String("database-path", "", "SQLite file path")
 	logLevel := fs.String("log-level", "", "operational log level")
-	var influentConfig namedJSONFlags
-	var influentSetup namedJSONFlags
-	fs.Var(&influentConfig, "influent-config", "opaque influent launch config as <name>=<json|@file>")
-	fs.Var(&influentSetup, "influent-setup", "opaque influent setup as <name>=<json|@file>")
-	var effluentConfig namedJSONFlags
-	var effluentSetup namedJSONFlags
-	fs.Var(&effluentConfig, "effluent-config", "opaque effluent launch config as <name>=<json|@file>")
-	fs.Var(&effluentSetup, "effluent-setup", "opaque effluent setup as <name>=<json|@file>")
 	supervisionHealthPollInterval := fs.String("supervision-health-poll-interval", "", "adapter health poll interval")
 	supervisionHealthFailureThreshold := fs.String("supervision-health-failure-threshold", "", "consecutive healthcheck failures before restart")
 	supervisionRestartBackoffInitial := fs.String("supervision-restart-backoff-initial", "", "initial adapter restart backoff")
@@ -225,18 +210,12 @@ func parseFlags(args []string) (parsedFlags, error) {
 
 	parsed := parsedFlags{
 		configPath:                          *configPath,
-		influentPlugins:                     *influentPlugins,
-		effluentPlugins:                     *effluentPlugins,
 		setupTimezone:                       *setupTimezone,
 		setupMessageLogMaxDays:              *setupMessageLogMaxDays,
 		setupMessageLogMaxSize:              *setupMessageLogMaxSize,
 		setupMessageLogPruneIntervalSeconds: *setupMessageLogPruneIntervalSeconds,
 		databasePath:                        *databasePath,
 		logLevel:                            *logLevel,
-		influentConfig:                      influentConfig,
-		influentSetup:                       influentSetup,
-		effluentConfig:                      effluentConfig,
-		effluentSetup:                       effluentSetup,
 
 		supervisionHealthPollInterval:     *supervisionHealthPollInterval,
 		supervisionHealthFailureThreshold: *supervisionHealthFailureThreshold,
@@ -251,10 +230,6 @@ func parseFlags(args []string) (parsedFlags, error) {
 		switch f.Name {
 		case "config":
 			parsed.configPathSet = true
-		case "influent-plugins":
-			parsed.influentSet = true
-		case "effluent-plugins":
-			parsed.effluentSet = true
 		case "setup-timezone":
 			parsed.setupTimezoneSet = true
 		case "setup-message-log-max-days":
@@ -333,12 +308,6 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 	if lookupEnv == nil {
 		return nil
 	}
-	if value, ok := lookupEnv("KLAXOFF_INFLUENT_PLUGINS"); ok {
-		cfg.InfluentPlugins = parseList(value)
-	}
-	if value, ok := lookupEnv("KLAXOFF_EFFLUENT_PLUGINS"); ok {
-		cfg.EffluentPlugins = parseList(value)
-	}
 	if value, ok := lookupEnv("KLAXOFF_SETUP_TIMEZONE"); ok {
 		cfg.SetupTimezone = value
 	}
@@ -389,12 +358,6 @@ func applyEnv(cfg *Config, lookupEnv func(string) (string, bool)) error {
 }
 
 func applyFlags(cfg *Config, parsed parsedFlags) error {
-	if parsed.influentSet {
-		cfg.InfluentPlugins = parseList(parsed.influentPlugins)
-	}
-	if parsed.effluentSet {
-		cfg.EffluentPlugins = parseList(parsed.effluentPlugins)
-	}
 	if parsed.setupTimezoneSet {
 		cfg.SetupTimezone = parsed.setupTimezone
 	}
@@ -466,10 +429,12 @@ func Load(args []string, lookupEnv func(string) (string, bool)) (Config, string,
 	return LoadEnviron(args, lookupEnv, nil)
 }
 
-// LoadEnviron is Load with an optional environment listing used to discover
-// opaque adapter config names from KLAXOFF_INFLUENT_CONFIG_* and
-// KLAXOFF_INFLUENT_SETUP_*.
+// LoadEnviron is Load with an environment listing used to reject removed
+// adapter launch variables.
 func LoadEnviron(args []string, lookupEnv func(string) (string, bool), environ []string) (Config, string, error) {
+	if err := rejectLegacyLaunch(args, lookupEnv, environ); err != nil {
+		return Config{}, "", err
+	}
 	parsed, err := parseFlags(args)
 	if err != nil {
 		return Config{}, "", err
@@ -493,12 +458,6 @@ func LoadEnviron(args []string, lookupEnv func(string) (string, bool), environ [
 	if err := applyFlags(&cfg, parsed); err != nil {
 		return Config{}, path, err
 	}
-	if err := applyAdapterEnv(&cfg, lookupEnv, environ); err != nil {
-		return Config{}, path, err
-	}
-	if err := applyAdapterFlags(&cfg, parsed); err != nil {
-		return Config{}, path, err
-	}
 	return cfg, path, nil
 }
 
@@ -510,41 +469,11 @@ func loadConfigFile(data []byte, cfg *Config) error {
 	if err := yaml.Load(data, &raw); err != nil {
 		return err
 	}
-	configMap, err := yamlSubtreeToJSONMap(raw["influent_config"])
-	if err != nil {
-		return fmt.Errorf("influent_config: %w", err)
-	}
-	setupMap, err := yamlSubtreeToJSONMap(raw["influent_setup"])
-	if err != nil {
-		return fmt.Errorf("influent_setup: %w", err)
-	}
-	cfg.InfluentConfig = configMap
-	cfg.InfluentSetup = setupMap
-	effluentConfigMap, err := yamlSubtreeToJSONMap(raw["effluent_config"])
-	if err != nil {
-		return fmt.Errorf("effluent_config: %w", err)
-	}
-	effluentSetupMap, err := yamlSubtreeToJSONMap(raw["effluent_setup"])
-	if err != nil {
-		return fmt.Errorf("effluent_setup: %w", err)
-	}
-	cfg.EffluentConfig = effluentConfigMap
-	cfg.EffluentSetup = effluentSetupMap
-	return nil
+	return rejectLegacyConfigKeys(raw)
 }
 
 // Validate checks that required settings are present after all layers resolve.
 func (c Config) Validate() error {
-	var missing []string
-	if len(c.InfluentPlugins) == 0 {
-		missing = append(missing, "influent_plugins")
-	}
-	if len(c.EffluentPlugins) == 0 {
-		missing = append(missing, "effluent_plugins")
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
-	}
 	if err := c.validateSupervision(); err != nil {
 		return err
 	}

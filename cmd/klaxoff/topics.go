@@ -36,9 +36,13 @@ func topicSeedsFromConfig(cfg config.Config) []storage.TopicConfig {
 					AckSources:        append([]string(nil), level.AckSources...),
 				}
 				for _, target := range level.Targets {
+					adapter, name := target.Adapter, target.Target
+					if target.Adapter == "" {
+						adapter, name = splitKindName(target.Target, target.Adapter, target.Target)
+					}
 					lt := storage.LevelTarget{
-						Adapter:                    target.Adapter,
-						Target:                     target.Target,
+						Adapter:                    adapter,
+						Target:                     name,
 						RepeatSeconds:              target.RepeatSeconds,
 						ResolutionNotice:           target.ResolutionNotice,
 						ConsolidationQuantity:      target.ConsolidationQuantity,

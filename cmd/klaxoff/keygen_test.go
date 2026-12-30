@@ -37,9 +37,8 @@ func TestAdapterCLIDoesNotNeedDatabaseOrEnabledAdapter(t *testing.T) {
 
 func TestTopLevelKeygenIsRemoved(t *testing.T) {
 	var stderr bytes.Buffer
-	code := run([]string{"keygen", "--source", "src"}, func(string) (string, bool) { return "", false }, nil, &stderr)
-	if code == 0 {
-		t.Fatal("expected top-level keygen to fail")
+	if _, handled := dispatchAdapterCLI([]string{"keygen", "--source", "src"}, &bytes.Buffer{}, &stderr); handled {
+		t.Fatal("expected top-level keygen to stay removed")
 	}
 }
 

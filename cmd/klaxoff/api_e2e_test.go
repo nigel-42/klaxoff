@@ -32,34 +32,19 @@ func TestAdminAPILifecycleEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	httpSetup, err := json.Marshal(map[string]any{
-		"keys": []map[string]any{{"key": plaintext, "sources": []string{"src"}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
+	seedListen(t, store, "http", httpListen)
+	seedListen(t, store, "http-ack", ackListen)
+	seedSource(t, store, "http", "src", plaintext)
+	seedSlogTarget(t, store, "ops", "stderr", "text", 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
 		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http", "http-ack"},
-			EffluentPlugins: []string{"slog"},
-			InfluentConfig: map[string]json.RawMessage{
-				"http":     json.RawMessage(`{"listen":"` + httpListen + `"}`),
-				"http-ack": json.RawMessage(`{"listen":"` + ackListen + `"}`),
-			},
-			InfluentSetup: map[string]json.RawMessage{
-				"http":     httpSetup,
-				"http-ack": json.RawMessage(`{"keys":[],"ack_sources":{}}`),
-			},
-			EffluentSetup: map[string]json.RawMessage{
-				"slog": json.RawMessage(`{"targets":{"ops":{"output":"stderr","format":"text"}}}`),
-			},
 			APIListen: apiListen,
 			APIToken:  "admin-token",
-		}, store, logger, influent.CompiledRegistry(), noEnv)
+		}, store, logger)
 	}()
 	defer func() {
 		cancel()
@@ -111,14 +96,14 @@ func TestAdminAPILifecycleEndToEnd(t *testing.T) {
 		t.Fatalf("put topic = %d", status)
 	}
 
-	if status := apiJSON(t, http.MethodPut, apiBase+"/effluent/slog/targets/alerts", "admin-token", map[string]any{"output": "stdout", "format": "text"}); status != http.StatusOK {
+	if status := apiJSON(t, http.MethodPost, apiBase+"/core/targets", "admin-token", map[string]any{"kind": "slog", "name": "alerts", "settings": map[string]any{"output": "stdout", "format": "text"}}); status != http.StatusCreated {
 		t.Fatalf("put slog target = %d", status)
 	}
 
-	if status := apiJSON(t, http.MethodPost, apiBase+"/influent/http/keys", "admin-token", map[string]any{"sources": []string{"src-live"}}); status != http.StatusCreated {
+	if status := apiJSON(t, http.MethodPost, apiBase+"/core/sources", "admin-token", map[string]any{"kind": "http", "name": "src-live", "secrets": map[string]any{"key": "live-key"}}); status != http.StatusCreated {
 		t.Fatalf("create http key = %d", status)
 	}
-	if status := apiJSON(t, http.MethodPut, apiBase+"/influent/http-ack/ack-sources/mail", "admin-token", map[string]any{"base_url": "http://" + ackListen}); status != http.StatusOK {
+	if status := apiJSON(t, http.MethodPost, apiBase+"/core/ack-sources", "admin-token", map[string]any{"kind": "http-ack", "name": "mail", "settings": map[string]any{"base_url": "http://" + ackListen}}); status != http.StatusCreated {
 		t.Fatalf("put ack source = %d", status)
 	}
 
@@ -158,10 +143,10 @@ func TestAdminAPILifecycleEndToEnd(t *testing.T) {
 	if status := apiJSON(t, http.MethodPost, apiBase+"/core/logs/prune", "admin-token", nil); status != http.StatusOK {
 		t.Fatalf("prune = %d", status)
 	}
-	if status := apiJSON(t, http.MethodGet, apiBase+"/core/adapters", "admin-token", nil); status != http.StatusOK {
-		t.Fatalf("adapters = %d", status)
+	if status := apiJSON(t, http.MethodGet, apiBase+"/core/kinds", "admin-token", nil); status != http.StatusOK {
+		t.Fatalf("kinds = %d", status)
 	}
-	if status := apiJSON(t, http.MethodPost, apiBase+"/core/adapters/influent/http/restart", "admin-token", nil); status != http.StatusOK {
+	if status := apiJSON(t, http.MethodPost, apiBase+"/core/kinds/http/actions/restart", "admin-token", map[string]any{}); status != http.StatusOK {
 		t.Fatalf("restart adapter = %d", status)
 	}
 	waitForHTTP(t, "http://"+httpListen+"/healthz")
@@ -186,17 +171,15 @@ func TestAdminAPIDisabledListen(t *testing.T) {
 	defer store.Close()
 
 	listen := freeTCPAddr(t)
+	seedListen(t, store, "http", listen)
+	seedSource(t, store, "http", "src", "unused")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
 		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http"},
-			EffluentPlugins: []string{"slog"},
-			InfluentConfig:  map[string]json.RawMessage{"http": json.RawMessage(`{"listen":"` + listen + `"}`)},
-			EffluentSetup:   map[string]json.RawMessage{"slog": json.RawMessage(`{"targets":{"ops":{"output":"stderr","format":"text"}}}`)},
-			APIListen:       "",
-		}, store, logger, influent.CompiledRegistry(), noEnv)
+			APIListen: "",
+		}, store, logger)
 	}()
 	defer func() {
 		cancel()

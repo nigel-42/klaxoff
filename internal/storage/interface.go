@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"context"
 	"time"
 )
 
@@ -80,15 +79,11 @@ type Storage interface {
 	MarkTargetDead(adapter, name string) error
 	RestartTarget(adapter, name string) error
 	TargetDead(adapter, name string) (bool, error)
-	PublishTargets(ctx context.Context, adapter string, targets []string) error
-
 	ListSources(adapter string) ([]string, error)
 	ListAllSources() ([]Source, error)
-	PublishSources(ctx context.Context, adapter string, sources []string) error
 
 	ListAckSources(adapter string) ([]string, error)
 	ListAllAckSources() ([]AckSource, error)
-	PublishAckSources(ctx context.Context, adapter string, ackSources []string) error
 	AckSourcePublished(adapter, name string) (bool, error)
 
 	GetCaseAck(caseID int64, adapter, target string) (*CaseAck, error)
@@ -101,6 +96,7 @@ type Storage interface {
 	ListActionTokens() ([]ActionToken, error)
 	DeleteActionTokensForCase(caseID int64) error
 	DeleteActionTokensForTarget(adapter, target string) error
+	DeleteAllActionTokens() error
 	PruneExpiredActionTokens(now time.Time) error
 
 	AddHeldMessage(msg HeldMessage) (*HeldMessage, error)
@@ -111,12 +107,17 @@ type Storage interface {
 	RemoveHeldMessagesForCase(caseID int64) error
 	RemoveHeldMessagesForTarget(adapter, target string) error
 
-	GetInfluentAdapterConfig(name string) (*AdapterConfig, error)
-	SaveInfluentAdapterConfig(cfg AdapterConfig) error
-	ListInfluentAdapterConfig() ([]AdapterConfig, error)
-	GetEffluentAdapterConfig(name string) (*AdapterConfig, error)
-	SaveEffluentAdapterConfig(cfg AdapterConfig) error
-	ListEffluentAdapterConfig() ([]AdapterConfig, error)
+	GetKindSettings(kind string) (*KindSettings, error)
+	SaveKindSettings(item KindSettings) error
+	ListKindSettings() ([]KindSettings, error)
+	CreateKindRow(table string, row KindRow) (*KindRow, error)
+	GetKindRow(table string, id int64) (*KindRow, error)
+	GetKindRowByName(table, kind, name string) (*KindRow, error)
+	ListKindRows(table, kind string) ([]KindRow, error)
+	SaveKindRow(table string, row KindRow) error
+	DeleteKindRow(table string, id int64) error
+	KindRowReferences(table string, id int64) ([]RowReference, error)
+	EnsureKindRow(table, kind, name string) (*KindRow, error)
 
 	GetTimezone() (string, error)
 	SetTimezone(timezone string) error
@@ -272,8 +273,10 @@ type MuteRule struct {
 
 // Target is one published effluent target, keyed by adapter and name.
 type Target struct {
+	ID                         int64
 	Adapter                    string
 	Name                       string
+	Enabled                    bool
 	ConsolidationQuantity      *int
 	ConsolidationPeriodSeconds *int
 	Dead                       bool
@@ -322,14 +325,6 @@ type HeldMessage struct {
 	HeldAt           time.Time
 	ResolutionNotice bool
 	DeliveryContent
-}
-
-// AdapterConfig is a plugin settings blob and its version. Storage saves the
-// blob as given; the core asks the plugin to validate before calling save.
-type AdapterConfig struct {
-	Name        string
-	Settings    string
-	BlobVersion int
 }
 
 // RetentionSettings are the log prune thresholds. Defaults are 30 days and

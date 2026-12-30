@@ -1,3 +1,5 @@
+Superseded by [docs/planning/adapterKinds.md](adapterKinds.md). The adapter design in this historical note is no longer the implemented design.
+
 # Core message path
 
 This document records decisions agreed so far for step 3, the core message path (issue #5). Agreed decisions are listed first. Open questions are listed separately. Nothing here should be read as a decision beyond what has been agreed.

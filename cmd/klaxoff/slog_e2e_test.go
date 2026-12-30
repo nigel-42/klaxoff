@@ -6,7 +6,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -19,40 +18,25 @@ import (
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
-func TestProcessUnknownEnabledEffluentPluginFailsLaunch(t *testing.T) {
-	bin := buildKlaxoff(t)
-	cmd := exec.Command(bin, "--influent-plugins", "http", "--effluent-plugins", "missing")
-	cmd.Dir = t.TempDir()
-	cmd.Env = withoutKlaxoffEnv(os.Environ())
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected unknown effluent plugin to fail launch, output=%q", out)
-	}
-	if !strings.Contains(string(out), `unknown effluent plugin "missing"`) {
-		t.Fatalf("output = %q, want unknown effluent plugin", out)
-	}
-}
-
 func TestSlogStdoutAndStderrDelivery(t *testing.T) {
 	bin := buildKlaxoff(t)
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "klaxoff.db")
+	listen := freeTCPAddr(t)
 	listenArgs := httpListenArgs(t, []string{
-		"--influent-plugins", "http",
-		"--effluent-plugins", "slog",
 		"--database-path", dbPath,
 		"--log-level", "error",
 	})
-	listen := listenFromArgs(t, listenArgs)
 
 	store := seedSlogRoute(t, dbPath, "slog", "out", false, nil, nil)
+	plaintext, _ := httpSetup(t, "src")
+	seedListen(t, store, "http", listen)
+	seedSource(t, store, "http", "src", plaintext)
+	seedSlogTarget(t, store, "out", "stdout", "text", 0)
+	seedSlogTarget(t, store, "err", "stderr", "text", 0)
 	_ = store.Close()
 
-	plaintext, setup := httpSetup(t, "src")
-	proc := startKlaxoffInDir(t, bin, dir, append(listenArgs,
-		"--influent-setup", "http="+string(setup),
-		"--effluent-setup", `slog={"targets":{"out":{"output":"stdout","format":"text"},"err":{"output":"stderr","format":"text"}}}`,
-	), withoutKlaxoffEnv(os.Environ()))
+	proc := startKlaxoffInDir(t, bin, dir, listenArgs, withoutKlaxoffEnv(os.Environ()))
 	waitForHTTP(t, "http://"+listen+"/healthz")
 
 	notice := e2eNotice("stdout-1", "src", "disk-out", "infra.storage", "critical", "Stdout title", "stdout body")
@@ -91,29 +75,18 @@ func TestSlogFileDeliveryPruneDigestResolutionAndTargetReset(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plaintext, setup := httpSetup(t, "src")
+	plaintext, _ := httpSetup(t, "src")
 	listen := freeTCPAddr(t)
 	limit := 32 << 10
-	effluentSetup, err := json.Marshal(map[string]any{
-		"targets": map[string]any{
-			"file": map[string]any{"output": filePath, "format": "text", "limit": limit},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
+	seedListen(t, store, "http", listen)
+	seedSource(t, store, "http", "src", plaintext)
+	seedSlogTarget(t, store, "file", filePath, "text", limit)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	go func() {
-		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http"},
-			EffluentPlugins: []string{"slog"},
-			InfluentConfig:  map[string]json.RawMessage{"http": json.RawMessage(`{"listen":"` + listen + `"}`)},
-			InfluentSetup:   map[string]json.RawMessage{"http": setup},
-			EffluentSetup:   map[string]json.RawMessage{"slog": effluentSetup},
-		}, store, logger, influent.CompiledRegistry(), noEnv)
+		done <- serve(ctx, config.Config{}, store, logger)
 	}()
 	defer func() {
 		cancel()
@@ -148,7 +121,7 @@ func TestSlogFileDeliveryPruneDigestResolutionAndTargetReset(t *testing.T) {
 	if status := postJSON(t, base+"/v1/notices", plaintext, repeated); status != 202 {
 		t.Fatalf("repeat notify status = %d", status)
 	}
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(2 * time.Second)
 	waitForFileContains(t, filePath, "title=Second title")
 	waitForFileContains(t, filePath, "title=Third title")
 
@@ -179,10 +152,11 @@ func TestSlogFileDeliveryPruneDigestResolutionAndTargetReset(t *testing.T) {
 	if err := store.MarkTargetDead("slog", "file"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PublishTargets(context.Background(), "slog", []string{}); err != nil {
+	row, err := store.GetKindRowByName(storage.RowTableTargets, "slog", "file")
+	if err != nil || row == nil {
 		t.Fatal(err)
 	}
-	if err := store.PublishTargets(context.Background(), "slog", []string{"file"}); err != nil {
+	if err := store.RestartTarget("slog", "file"); err != nil {
 		t.Fatal(err)
 	}
 	dead, err := store.TargetDead("slog", "file")
@@ -214,22 +188,16 @@ func TestSlogFilePruneDropsOldestRecords(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	plaintext, setup := httpSetup(t, "src")
+	plaintext, _ := httpSetup(t, "src")
 	listen := freeTCPAddr(t)
 	limit := 90
-	effluentSetup, _ := json.Marshal(map[string]any{
-		"targets": map[string]any{"file": map[string]any{"output": filePath, "format": "text", "limit": limit}},
-	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	seedListen(t, store, "http", listen)
+	seedSource(t, store, "http", "src", plaintext)
+	seedSlogTarget(t, store, "file", filePath, "text", limit)
 	go func() {
-		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http"},
-			EffluentPlugins: []string{"slog"},
-			InfluentConfig:  map[string]json.RawMessage{"http": json.RawMessage(`{"listen":"` + listen + `"}`)},
-			InfluentSetup:   map[string]json.RawMessage{"http": setup},
-			EffluentSetup:   map[string]json.RawMessage{"slog": effluentSetup},
-		}, store, slog.New(slog.NewTextHandler(io.Discard, nil)), influent.CompiledRegistry(), noEnv)
+		done <- serve(ctx, config.Config{}, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 	defer func() {
 		cancel()
@@ -289,22 +257,16 @@ func TestSlogShutdownLeavesUnsentWork(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plaintext, setup := httpSetup(t, "src")
+	plaintext, _ := httpSetup(t, "src")
 	_ = plaintext
 	listen := freeTCPAddr(t)
-	effluentSetup, _ := json.Marshal(map[string]any{
-		"targets": map[string]any{"file": map[string]any{"output": filePath, "format": "text"}},
-	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
+	seedListen(t, store, "http", listen)
+	seedSource(t, store, "http", "src", plaintext)
+	seedSlogTarget(t, store, "file", filePath, "text", 0)
 	go func() {
-		done <- serve(ctx, config.Config{
-			InfluentPlugins: []string{"http"},
-			EffluentPlugins: []string{"slog"},
-			InfluentConfig:  map[string]json.RawMessage{"http": json.RawMessage(`{"listen":"` + listen + `"}`)},
-			InfluentSetup:   map[string]json.RawMessage{"http": setup},
-			EffluentSetup:   map[string]json.RawMessage{"slog": effluentSetup},
-		}, store, slog.New(slog.NewTextHandler(io.Discard, nil)), influent.CompiledRegistry(), noEnv)
+		done <- serve(ctx, config.Config{}, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 	waitForHTTP(t, "http://"+listen+"/healthz")
 	cancel()
