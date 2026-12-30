@@ -115,6 +115,16 @@ Each step is one commit.
 - 152.11 Config seeding.
 - 152.12 Per-kind reference pages, examples, and container docs.
 
+## What was built
+
+The implementation on `feat/adapter-kinds` matches the decisions above.
+
+- Kinds live in `internal/kinds/slog`, `internal/kinds/ntfy`, `internal/kinds/http`, and `internal/kinds/httpack`, with shared helpers in `internal/kinds/shared` and `internal/kinds/httpio`.
+- Core stores `targets`, `sources`, `ack_sources`, and `kind_settings`. The config service validates writes. The admin API exposes kind, row, and action routes and does not mount kind listeners.
+- The reconciler starts and stops kind listeners from the config snapshot.
+- Launch seeding reads `kinds`, `targets`, `sources`, and `ack_sources`. Legacy adapter launch keys, flags, and environment variables fail launch and name the replacement sections.
+- Temporary storage shims and the old adapter registries were removed after the kind ports landed.
+
 ## Open questions
 
 No open questions remain for the adapter kind redesign.

@@ -1,3 +1,5 @@
+Superseded by [docs/planning/adapterKinds.md](adapterKinds.md). The adapter design in this historical note is no longer the implemented design.
+
 # Core and adapter configuration interface
 
 This document records decisions agreed so far for the core and adapter configuration interface (issue #98). Agreed decisions are listed first. Open questions are listed separately. Nothing here should be read as a decision beyond what has been agreed.
