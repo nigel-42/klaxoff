@@ -233,27 +233,23 @@ Launch fails when an enabled effluent plugin is unknown, matching influent. Mess
 
 Different targets can be sent concurrently. One target's messages stay in order. A server-level configurable cap limits sending concurrency and defaults to 10. Only running sends count against that cap. The launch setting is `send_concurrency_cap`, default 10. It is set through YAML, `KLAXOFF_SEND_CONCURRENCY_CAP`, and `--send-concurrency-cap`. Zero or negative values fail launch. The setting is launch-only and is not stored in SQLite.
 
-### Plugin loading
+### Adapter kinds
 
-Plugins are compiled into the binary and registered behind small Go interfaces. That keeps images pure Go. Input adapters use the same approach: every adapter implements one Go interface.
+Adapters are compiled-in kinds. There are no runtime plugins, no `influent_plugins` or `effluent_plugins` lists, and no unknown-adapter launch failure. Every compiled kind is always registered.
 
-Each adapter lives in its own file under `internal/influent/` or `internal/effluent/` and self-registers into the compiled registry via `init()`. Adding an adapter file does not require editing core. Adapters still run only when listed in `influent_plugins` or `effluent_plugins`. Launch fails when an enabled influent plugin is unknown or unavailable. Launch fails when an enabled effluent plugin is unknown, matching influent.
+Each kind declares typed settings and row structs, schema tags, `Describe()`, `Validate()`, behavior, actions, and optional raw routes on its own listener. Field types are string, int, bool, duration, and `[]string`. There are no nested objects. See [docs/planning/adapterKinds.md](planning/adapterKinds.md).
 
-Startup, config, and bind errors fail launch before the run loop starts. Both influent and effluent adapters share `Name`, `Prepare`, `Start`, `Health`, and `ValidateConfig`. Use a single shared `Supervisor` codebase, working against a common runnable and health-checked adapter interface, for both influent and effluent adapters. Once running, core wraps each adapter's `Start` in a supervisor loop with panic recovery and backoff, so a runtime failure in one adapter restarts that adapter instead of taking down the whole binary. Core polls `Health(ctx)` every `supervision_health_poll_interval` and cancels and restarts an adapter after `supervision_health_failure_threshold` consecutive failures. #16 plans the `internal/effluent` registry (`Register`, `Lookup`, `Enable`, `RegisterCompiled`, `CompiledRegistry`) mirroring `internal/influent`, without `Available`. Remove the unused `influent.Registry.Available()` helper.
+Core owns `targets`, `sources`, `ack_sources`, and `kind_settings`. Topic levels reference those rows by id. The admin API never mounts adapter routes.
 
-Supervision values are core launch-only settings and are not stored in SQLite: `supervision_health_poll_interval` (default 1s), `supervision_health_failure_threshold` (default 3), `supervision_restart_backoff_initial` (default 200ms), `supervision_restart_backoff_max` (default 5s), and `supervision_dead_after_failures` (default 10). They are set through YAML, environment variables named `KLAXOFF_` plus the uppercase key, and hyphenated flags. Zero or negative values fail launch.
+A reconciler starts an influent or ack listener while that kind has an enabled row, and starts an effluent worker only when the kind declares one and has an enabled target. It reconciles at startup, after config writes, and every 60 seconds. Kind settings changes restart that kind. Row changes do not. After 10 consecutive failures the kind is marked failed. Saving that kind's settings resets the failure count. Every kind has a Restart action.
 
-After `supervision_dead_after_failures` consecutive failed runs, the adapter is declared dead and is not restarted. A successful healthcheck resets the consecutive-failure count and resets backoff to `supervision_restart_backoff_initial`. `Supervisor.Restart` clears the failure counter and backoff, clears the dead state, and starts the adapter again, including a dead one. The config API exposes supervisor status at `GET /core/adapters` and restart at `POST /core/adapters/{direction}/{name}/restart`. `main.serve` retains the supervisor so those routes can reach it.
-
-Core writes adapter failures and dead states through the normal notice path. The source is `klaxoffCore`, the subject is `influent/<adapterName>` or `effluent/<adapterName>`, and the topic is `klaxoffCore.influent.<adapterName>` or `klaxoffCore.effluent.<adapterName>`. A failure is `warning`. Dead is `critical`. Recovery writes `klaxoff.resolve`. Effluent adapter failures go to `klaxoffCore.effluent.<adapterName>`. Failure to write an internal notice is logged and supervision continues. If an internal `klaxoffCore` topic has no matching route, just write to slog.
-
-Klaxoff stays a single Go executable with in-process adapters. Distributed plugin processes, IPC, and gRPC are not part of this design.
+Klaxoff stays a single Go executable with in-process kinds. Distributed plugin processes, IPC, and gRPC are not part of this design.
 
 ### Storage
 
 - SQLite is the store.
 - SQLite is kept behind a Go interface so the store stays database-agnostic.
-- Settings specific to each plugin are stored as versioned JSON blobs in `influent_adapter_config` and `effluent_adapter_config`. Those tables were previously named `influent_channels` and `effluent_channels`. Storage exposes the save method. Before calling that save method, the core passes the new blob to the plugin for validation. Storage does not call the plugin. Both influent and effluent plugins validate this way. Because blobs are versioned, a plugin can migrate a stored blob when the plugin is newer than the blob. Storage has no method that asks the plugin to validate or migrate a blob. Mutable runtime adapter config is owned and validated by each adapter. Target definitions live in the stored SQLite blob in `effluent_adapter_config`, so they can be changed while Klaxoff is running. Adapters validate config with `ValidateConfig`. The adapter validates the proposed target config and can fill its own defaults. Core writes the target config only when that validation passes. A failed save writes nothing. The whole list is rejected and the stored list stays as it was. A failed target config save routes to `klaxoffCore.targetUpdateFailure` at warning severity. Influent adapters use `ValidateConfig` to validate proposed source config, and can fill defaults, on save. If validation fails or required fields are missing, the save writes nothing, leaving the stored config unchanged, returns an error to the caller, and routes that error to `klaxoffCore.sourceUpdateFailure` at warning severity with a subject matching the adapter and source name. Core writes the config only when validation passes. Add `ListInfluentAdapterConfig()` to `storage.Storage`, mirroring `ListEffluentAdapterConfig()`.
+- Kind rows live in core-owned `targets`, `sources`, and `ack_sources` tables. Each row stores id, name unique per kind, kind, enabled, timestamps, `settings_version`, non-secret `settings` JSON, and secret `secrets` JSON. `kind_settings` stores kind-wide settings the same way. Secrets are never returned by the API. Topic levels reference targets and ack sources by id. Per-kind `settings_version` stays 1 before 1.0. The old adapter blob tables are removed.
 - The storage package handles schema validation. Storage operations include validate-schema. A fresh database receives the current schema in one application, recorded as version 1. A database recorded as version 1 is validated before launch. If a database already exists and is not the current v1 schema, launch fails, storage does not migrate that database, and the original file is left untouched. The current schema version is 1. Until Klaxoff 1.0, schema changes stay at version 1. ETL and migration logic come only after Klaxoff 1.0.
 - The cases table holds one open case per source and subject. Lookup of an open case uses source and subject. The case also stores the topic so a config change can find that topic's open cases. The `cases` table stores notice content alongside its identity and escalation state: notice `id`, sender `time`, `received_at`, `title`, and `body`. Every scheduled message for that case, including repeats, escalations, and resolution notices, can be built from the case. Cases already store `next_escalation_at`. Index `next_escalation_at` so core can find cases whose level is due to change. When a case is resolved, by a user or by the source, the case is removed from that table, along with any scheduled messages and outbox entries for that case.
 - The scheduled messages table is the durable queue of messages that are due to be sent later. That includes next escalation sends for a case and similar later sends. The message queue lives in the database. Routing and sending later work from that table. There is no separate inbox table. Index `scheduled_messages` on `due_at`. Delivery messages are stored in native SQLite columns and passed to effluent adapters as Go structs. This covers scheduled messages, outbox entries, and held messages. Scheduled messages, outbox entries, and held messages store that notice content in their own native SQLite columns, plus adapter, target, and delivery kind. Delivery kinds are notice, resolution notice, and digest.
@@ -284,28 +280,18 @@ Klaxoff stays a single Go executable with in-process adapters. Distributed plugi
 
 Static settings live in a config file. These include:
 
-- enabled plugins
-- opaque per-adapter launch config and setup values
+- core launch settings
+- seed sections `kinds`, `targets`, `sources`, and `ack_sources`
 - supervision settings
 - send concurrency cap (`send_concurrency_cap`, default 10)
 - config API listen address (`api_listen`, default `127.0.0.1:8082`)
 - optional config API bearer token (`api_token`, default empty)
 
-Core stays completely blind to adapter config schemas. Each adapter owns its own config parsing, defaults, and validation.
+Core validates kind settings and rows against the kind schema. Environment variables cover only core settings.
 
 The post-launch configuration and status API is plain HTTP + JSON in `internal/api`, using Go stdlib `net/http` with no new dependencies and `CGO_ENABLED=0`. `api_listen` and `api_token` follow the normal precedence: defaults, then YAML, then environment (`KLAXOFF_API_LISTEN`, `KLAXOFF_API_TOKEN`), then flags (`--api-listen`, `--api-token`). An explicit empty `api_listen` disables the API server. Graceful shutdown is tied to the server context. See [docs/planning/coreAndAdapterConfigInterface.md](planning/coreAndAdapterConfigInterface.md).
 
-`influent_config.<name>` is static launch-only config, such as the HTTP adapter's `listen` address. It is read on every launch and never written to SQLite. It is supported via YAML (`influent_config`), environment (`KLAXOFF_INFLUENT_CONFIG_<UPPER_NAME>`), and flag (`--influent-config <name>=...`).
-
-`influent_setup.<name>` holds runtime or mutable config setup values. It is used only to seed an empty SQLite row on first launch, the same pattern as core's `setup_*` values. It is supported via YAML (`influent_setup`), environment (`KLAXOFF_INFLUENT_SETUP_<UPPER_NAME>`), and flag (`--influent-setup <name>=...`).
-
-Effluent config reuses the influent pattern. `effluent_config.<name>` is static launch-only config, read on every launch and never written to SQLite. It is supported via YAML (`effluent_config`), environment (`KLAXOFF_EFFLUENT_CONFIG_<UPPER_NAME>`), and flag (`--effluent-config <name>=...`). `effluent_setup.<name>` holds runtime or mutable config setup values and seeds `effluent_adapter_config` only when that adapter has no stored row. It is supported via YAML (`effluent_setup`), environment (`KLAXOFF_EFFLUENT_SETUP_<UPPER_NAME>`), and flag (`--effluent-setup <name>=...`). Target definitions live in the stored SQLite blob in `effluent_adapter_config`, so they can be changed while Klaxoff is running. #16 plans `effluent_config` and `effluent_setup` in the YAML config file, env vars, flags, and `internal/config`, mirroring `influent_config` and `influent_setup`.
-
-YAML `influent_config`, `influent_setup`, `effluent_config`, and `effluent_setup` values are nested maps that core converts to JSON bytes. Environment and flag values accept JSON or `@/path`. The `@/path` form reads that file, and the file contents must be valid JSON. A flag value is `<name>=<json|@file>`.
-
-For any enabled plugin `<name>`, core automatically derives `KLAXOFF_INFLUENT_<UPPER_NAME>_` or `KLAXOFF_EFFLUENT_<UPPER_NAME>_` and passes a scoped lookup function to the adapter. Core does not name adapter-specific environment variables.
-
-Settings such as the HTTP `listen` address belong to the influent plugin, not the core config. Slog backoff, give-up time, and consecutive-failure count belong to the slog adapter's launch-only config, not the core config.
+Kind settings and rows are seeded from `kinds`, `targets`, `sources`, and `ack_sources` only when missing. `${ENV_VAR}` expands only inside `secrets` blocks. Levels reference rows as `kind/name`. Retry and backoff live in kind settings and can be edited while Klaxoff is running.
 
 The following live in SQLite and are edited through the post-launch config API, which writes through core so open cases reconcile live:
 
