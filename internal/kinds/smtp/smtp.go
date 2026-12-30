@@ -13,6 +13,7 @@ import (
 
 	"github.com/nigel-42/klaxoff/internal/kind"
 	"github.com/nigel-42/klaxoff/internal/kinds/shared"
+	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
 func init() {
@@ -23,6 +24,7 @@ func init() {
 type Kind struct {
 	settings func() (kindSettings, error)
 	tlsConf  *tls.Config
+	db       storage.Storage
 }
 
 type kindSettings struct {
@@ -83,7 +85,8 @@ func (k *Kind) Actions() []kind.Action {
 }
 
 // Bind records the settings lookup used by this kind.
-func (k *Kind) Bind(settings func() (map[string]any, map[string]any, error)) {
+func (k *Kind) Bind(store storage.Storage, settings func() (map[string]any, map[string]any, error)) {
+	k.db = store
 	k.settings = func() (kindSettings, error) {
 		plain, secrets, err := settings()
 		if err != nil {
@@ -109,6 +112,15 @@ func (k *Kind) current() (kindSettings, error) {
 }
 
 func (k *Kind) RunAction(ctx context.Context, name string, row *kind.Row, input map[string]any) kind.ActionResult {
+	if name == "send_test" {
+		if row == nil {
+			return kind.ActionResult{Message: "item action requires a target"}
+		}
+		if err := k.sendTest(ctx, *row); err != nil {
+			return kind.ActionResult{Message: publicSMTPError(err)}
+		}
+		return kind.ActionResult{OK: true, Message: "test sent"}
+	}
 	if name != "verify_connection" {
 		return kind.ActionResult{Message: "unknown action"}
 	}

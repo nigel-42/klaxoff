@@ -111,7 +111,7 @@ func boundKind(server *smtpServer, security string, pool *x509.CertPool) *Kind {
 	if pool != nil {
 		k.tlsConf = &tls.Config{RootCAs: pool, ServerName: "localhost"}
 	}
-	k.Bind(func() (map[string]any, map[string]any, error) {
+	k.Bind(nil, func() (map[string]any, map[string]any, error) {
 		return map[string]any{
 			"host": server.host, "port": server.port, "security": security,
 			"username": server.user, "from_address": "klaxoff@example.com",
