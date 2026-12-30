@@ -4,8 +4,6 @@ package kind
 import (
 	"context"
 	"time"
-
-	"github.com/nigel-42/klaxoff/internal/effluent"
 )
 
 const (
@@ -139,7 +137,7 @@ type Kind interface {
 // EffluentKind sends deliveries to one target row.
 type EffluentKind interface {
 	Kind
-	Send(ctx context.Context, target Row, delivery effluent.Delivery) error
+	Send(ctx context.Context, target Row, delivery any) error
 	HasWorker() bool
 }
 
