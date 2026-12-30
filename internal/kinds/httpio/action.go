@@ -26,6 +26,9 @@ func HandleActionConfirm(w http.ResponseWriter, r *http.Request, kind string) {
 		return
 	}
 	actionPath := "/v1/" + kind + "/" + html.EscapeString(token)
+	if actor := strings.TrimSpace(r.URL.Query().Get("actor")); actor != "" {
+		actionPath += "?actor=" + html.EscapeString(actor)
+	}
 	label := "Acknowledge"
 	if kind == ActionKindResolve {
 		label = "Resolve"
