@@ -81,6 +81,26 @@ type Config struct {
 
 	// SetupTopics seeds topic configuration for topics that are not already stored.
 	SetupTopics map[string]TopicSeed `yaml:"setup_topics"`
+
+	Kinds      map[string]KindSeed `yaml:"kinds"`
+	Targets    []RowSeed           `yaml:"targets"`
+	Sources    []RowSeed           `yaml:"sources"`
+	AckSources []RowSeed           `yaml:"ack_sources"`
+}
+
+// KindSeed is launch seed data for one kind's settings.
+type KindSeed struct {
+	Settings map[string]any `yaml:"settings"`
+	Secrets  map[string]any `yaml:"secrets"`
+}
+
+// RowSeed is launch seed data for one target, source, or ack source.
+type RowSeed struct {
+	Kind     string         `yaml:"kind"`
+	Name     string         `yaml:"name"`
+	Enabled  *bool          `yaml:"enabled"`
+	Settings map[string]any `yaml:"settings"`
+	Secrets  map[string]any `yaml:"secrets"`
 }
 
 // TopicSeed is launch-config topic configuration used only to fill a topic
@@ -535,16 +555,6 @@ func loadConfigFile(data []byte, cfg *Config) error {
 
 // Validate checks that required settings are present after all layers resolve.
 func (c Config) Validate() error {
-	var missing []string
-	if len(c.InfluentPlugins) == 0 {
-		missing = append(missing, "influent_plugins")
-	}
-	if len(c.EffluentPlugins) == 0 {
-		missing = append(missing, "effluent_plugins")
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
-	}
 	if err := c.validateSupervision(); err != nil {
 		return err
 	}

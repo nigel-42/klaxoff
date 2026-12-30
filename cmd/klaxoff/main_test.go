@@ -13,36 +13,21 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nigel-42/klaxoff/internal/config"
 	"github.com/nigel-42/klaxoff/internal/storage"
 	_ "modernc.org/sqlite"
 )
 
 func TestRunMissingRequiredSettingWritesError(t *testing.T) {
-	var stderr bytes.Buffer
-	code := run(nil, func(string) (string, bool) { return "", false }, nil, &stderr)
-	if code == 0 {
-		t.Fatal("expected nonzero status when required plugin lists are missing")
-	}
-	if !strings.Contains(stderr.String(), "influent_plugins") || !strings.Contains(stderr.String(), "effluent_plugins") {
-		t.Fatalf("stderr = %q, want missing plugin list names", stderr.String())
+	if err := config.Defaults().Validate(); err != nil {
+		t.Fatalf("plugin lists are no longer required: %v", err)
 	}
 }
 
 func TestProcessMissingRequiredSettingExitsNonzero(t *testing.T) {
 	bin := buildKlaxoff(t)
-	cmd := exec.Command(bin)
-	cmd.Dir = t.TempDir()
-	cmd.Env = withoutKlaxoffEnv(os.Environ())
-	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected nonzero exit, output=%q", out)
-	}
-	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() == 0 {
-		t.Fatalf("exit error = %v, output=%q", err, out)
-	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		t.Fatal("expected an error message on missing required settings")
-	}
+	proc := startKlaxoff(t, bin, []string{"--api-listen", ""}, withoutKlaxoffEnv(os.Environ()))
+	proc.assertStillRunning(t)
 }
 
 func TestProcessMissingFileSucceedsWithEnvPlugins(t *testing.T) {
@@ -269,7 +254,7 @@ func TestStartupFailsWhenSchemaValidationFails(t *testing.T) {
 
 func TestFailedValidationDoesNotWaitForSignal(t *testing.T) {
 	bin := buildKlaxoff(t)
-	cmd := exec.Command(bin)
+	cmd := exec.Command(bin, "--send-concurrency-cap", "0")
 	cmd.Dir = t.TempDir()
 	cmd.Env = withoutKlaxoffEnv(os.Environ())
 	done := make(chan error, 1)

@@ -13,9 +13,15 @@ import (
 	"github.com/nigel-42/klaxoff/internal/adaptercli"
 	"github.com/nigel-42/klaxoff/internal/api"
 	"github.com/nigel-42/klaxoff/internal/config"
+	"github.com/nigel-42/klaxoff/internal/configsvc"
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/effluent"
 	"github.com/nigel-42/klaxoff/internal/influent"
+	_ "github.com/nigel-42/klaxoff/internal/kinds/http"
+	_ "github.com/nigel-42/klaxoff/internal/kinds/httpack"
+	_ "github.com/nigel-42/klaxoff/internal/kinds/ntfy"
+	_ "github.com/nigel-42/klaxoff/internal/kinds/slog"
+	"github.com/nigel-42/klaxoff/internal/reconcile"
 	"github.com/nigel-42/klaxoff/internal/storage"
 	"github.com/nigel-42/klaxoff/internal/supervise"
 	"github.com/nigel-42/klaxoff/internal/version"
@@ -81,6 +87,16 @@ func run(args []string, lookupEnv func(string) (string, bool), environ []string,
 		logger.Error("storage setup failed", "err", err)
 		return 1
 	}
+	svc, err := configsvc.New(store, cfg.APIListen)
+	if err != nil {
+		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
+		return 1
+	}
+	if err := seedFromConfig(cfg, store, svc, lookupEnv); err != nil {
+		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
+		logger.Error("kind seed failed", "err", err)
+		return 1
+	}
 	if err := store.SeedTopicsIfMissing(topicSeedsFromConfig(cfg)); err != nil {
 		fmt.Fprintf(stderr, "klaxoff: %v\n", err)
 		logger.Error("topic seed failed", "err", err)
@@ -128,6 +144,10 @@ type preparedEffluent struct {
 }
 
 func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger *slog.Logger, registry *influent.Registry, lookupEnv func(string) (string, bool)) error {
+	svc, err := configsvc.New(store, cfg.APIListen)
+	if err != nil {
+		return err
+	}
 	handler := &core.Handler{
 		Store:                            store,
 		Logger:                           logger,
@@ -136,24 +156,32 @@ func serve(ctx context.Context, cfg config.Config, store storage.Storage, logger
 		SupervisionRestartBackoffMax:     cfg.SupervisionRestartBackoffMax,
 		SupervisionDeadAfterFailures:     cfg.SupervisionDeadAfterFailures,
 	}
-	supervisor, stop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv, handler)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return err
-	}
-	if supervisor == nil {
-		stop()
-		return fmt.Errorf("supervisor is required")
-	}
+	bindKinds(store, svc, handler)
+	rec := reconcile.New(svc, logger)
+	rec.Sink = noticeSink{handler}
+	rec.Actions = actionSink{handler}
+	svc.OnWrite(rec.Reconcile)
+	rec.Start(ctx)
 	apiServer := api.New(api.Options{
 		Config:     cfg,
 		Handler:    handler,
 		Store:      store,
-		Supervisor: supervisor,
+		ConfigSvc:  svc,
+		Reconciler: rec,
 		Logger:     logger,
 	})
+	stop := func() {}
+	if len(cfg.InfluentPlugins) > 0 || len(cfg.EffluentPlugins) > 0 {
+		supervisor, supervisorStop, err := startSupervisor(ctx, cfg, store, logger, registry, lookupEnv, handler)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		stop = supervisorStop
+		apiServer.SetSupervisor(supervisor)
+	}
 	if cfg.APIEnabled() {
 		if err := apiServer.Bind(); err != nil {
 			stop()

@@ -353,12 +353,7 @@ func prefixErrors(prefix string, errs []kind.FieldError) []kind.FieldError {
 func PublicRow(table string, row storage.KindRow) (map[string]any, error) {
 	k, err := kind.MustLookup(row.Kind)
 	if err != nil {
-		settings, _ := storage.DecodeJSONMap(row.Settings)
-		return map[string]any{
-			"id": row.ID, "kind": row.Kind, "name": row.Name, "enabled": row.Enabled,
-			"created_at": row.CreatedAt, "updated_at": row.UpdatedAt,
-			"settings_version": row.SettingsVersion, "settings": settings, "secrets": map[string]any{},
-		}, nil
+		return nil, err
 	}
 	rowType := rowTypeForTable(table)
 	schema, err := kind.SchemaOf(k.Row(rowType), k.DescribeRow(rowType))

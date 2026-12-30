@@ -355,8 +355,8 @@ func TestMissingFileSucceedsWhenPluginsComeFromFlags(t *testing.T) {
 
 func TestValidateMissingPluginLists(t *testing.T) {
 	cfg := Defaults()
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected missing plugin lists to fail validation")
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("plugin lists are no longer required: %v", err)
 	}
 }
 
