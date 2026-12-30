@@ -6,7 +6,6 @@
 Dockerfile
 Makefile
 bin
-docs
 README.md
 *.db
 klaxoff

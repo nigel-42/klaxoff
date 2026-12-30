@@ -6,11 +6,13 @@ import (
 	"github.com/nigel-42/klaxoff/internal/configsvc"
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/kind"
+	"github.com/nigel-42/klaxoff/internal/kinds/discord"
 	httpkind "github.com/nigel-42/klaxoff/internal/kinds/http"
 	"github.com/nigel-42/klaxoff/internal/kinds/httpack"
 	"github.com/nigel-42/klaxoff/internal/kinds/ntfy"
 	"github.com/nigel-42/klaxoff/internal/kinds/shared"
 	"github.com/nigel-42/klaxoff/internal/kinds/slog"
+	smtpkind "github.com/nigel-42/klaxoff/internal/kinds/smtp"
 	"github.com/nigel-42/klaxoff/internal/storage"
 )
 
@@ -35,6 +37,20 @@ func bindKinds(store storage.Storage, svc *configsvc.Service, handler *core.Hand
 		case *ntfy.Kind:
 			item.BindStore(store)
 			handler.SetEffluentAdapter("ntfy", shared.KindAdapter{Kind: item, Lookup: lookup("ntfy")})
+		case *discord.Kind:
+			item.BindStore(store)
+			handler.SetEffluentAdapter("discord", shared.KindAdapter{Kind: item, Lookup: lookup("discord")})
+		case *smtpkind.Kind:
+			item.Bind(store, func() (map[string]any, map[string]any, error) {
+				stored, ok := svc.Snapshot().Settings["smtp"]
+				if !ok {
+					return map[string]any{}, map[string]any{}, nil
+				}
+				settings, _ := storage.DecodeJSONMap(stored.Settings)
+				secrets, _ := storage.DecodeJSONMap(stored.Secrets)
+				return settings, secrets, nil
+			})
+			handler.SetEffluentAdapter("smtp", shared.KindAdapter{Kind: item, Lookup: lookup("smtp")})
 		case *httpkind.Kind:
 			item.Bind(store, func() []kind.Row { return rowsOf(svc, "http", false) })
 		case *httpack.Kind:
