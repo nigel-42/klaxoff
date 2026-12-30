@@ -73,7 +73,7 @@ A missing config file is not an error. Mount a YAML file at `/etc/klaxoff/klaxof
 | `8081` | `http-ack` influent | `:8081` |
 | `8082` | admin API | image `0.0.0.0:8082` |
 
-Publish the ports the enabled adapters and the admin API actually use.
+Publish the ports the running kinds and the admin API actually use.
 
 ## Healthcheck
 

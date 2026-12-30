@@ -1,10 +1,10 @@
-# Influent adapter interface
+# Influent kind interface
 
 Influent kinds are compiled into the binary under `internal/kinds/`. Notice intake and keygen remain available through the HTTP kinds and `klaxoff influent <name> keygen`.
 
 ## Registration
 
-Kinds register themselves with `kind.Register` from `init()`. Every compiled kind is always available. There is no enabled-plugin list.
+Kinds register themselves with `kind.Register` from `init()`. Every compiled kind is always available. There is no enabled-kind list.
 
 Optional CLI:
 
@@ -12,114 +12,23 @@ Optional CLI:
 adaptercli.Register(adaptercli.DirectionInfluent, "<name>", "<command>", fn)
 ```
 
-Invocation: `klaxoff influent <name> <command>`. Commands work when the adapter is disabled and do not need the database.
+Invocation: `klaxoff influent <name> <command>`. Commands do not need the database.
 
-## Lifecycle
+## Kind contract
 
-```go
-type Adapter interface {
-    Name() string
-    Prepare(ctx context.Context, opts Options) error
-    Start(ctx context.Context) error
-    Health(ctx context.Context) error
-    ValidateConfig(raw json.RawMessage) (json.RawMessage, error)
-}
+An influent kind declares its name, settings schema, row schema, and actions. A listener kind starts while it has an enabled source row. `http` needs sources. `http-ack` needs sources or ack sources.
 
-type ConfigAPIProvider interface {
-    RegisterConfigRoutes(mux *http.ServeMux)
-}
-```
+Core owns source and ack-source rows. The admin API edits those rows. The kind reads the current snapshot and does not publish its own lists.
 
-| Method | Contract |
-| --- | --- |
-| `Name` | Stable plugin name |
-| `Prepare` | Runs before the run loop. Startup, config, and bind errors fail launch. |
-| `Start` | Runs until `ctx` is cancelled |
-| `Health` | Non-nil error counts as a healthcheck failure |
-| `ValidateConfig` | Validate raw JSON, apply defaults, return normalized JSON or an error |
+Raw HTTP routes stay on the kind's own listener. The admin API does not mount them.
 
-An adapter may be source-only, user-action-only, or dual.
+## Submission
 
-`ConfigAPIProvider` is optional. The admin API mounts those routes under `/influent/{name}/` with `http.StripPrefix`. Handlers see paths such as `/config`. After a supervised restart, mounted handlers dispatch to the live adapter from the latest `Prepare`. Runtime config changes reload in place and do not rebind the notice listener.
+A kind submits notices to core. A nil submit error means the durable save committed and the kind may acknowledge the source. `core.IsInvalid(err)` means reject. `core.IsTemporary(err)` means retry later. Other non-nil errors should be treated as temporary.
 
-## `influent.Options`
+## User actions
 
-```go
-type Options struct {
-    Config             json.RawMessage
-    Setup              json.RawMessage
-    LookupEnv          func(string) (string, bool)
-    Store              storage.Storage
-    Sink               Sink
-    SourcePublisher    SourcePublisher
-    ActionSink         ActionSink
-    AckSourcePublisher AckSourcePublisher
-}
-```
-
-| Field | Meaning |
-| --- | --- |
-| `Config` | Opaque `influent_config.<name>` launch blob |
-| `Setup` | Opaque `influent_setup.<name>` seed blob |
-| `LookupEnv` | Scoped lookup for `KLAXOFF_INFLUENT_<UPPER_NAME>_` suffixes |
-| `Store` | Persistence handle |
-| `Sink` | Notice submission |
-| `SourcePublisher` | Replace this adapter's published `sources` |
-| `ActionSink` | User ack/resolve submission; may be nil outside the production handler |
-| `AckSourcePublisher` | Replace this adapter's published `ack_sources` |
-
-Core binds the adapter name on the publishers.
-
-## Submission and publishing
-
-```go
-type Sink interface {
-    Submit(ctx context.Context, notice core.Notice) error
-}
-
-type SourcePublisher interface {
-    PublishSources(ctx context.Context, sources []string) error
-}
-
-type AckSourcePublisher interface {
-    PublishAckSources(ctx context.Context, ackSources []string) error
-}
-
-type ActionSink interface {
-    SubmitAction(ctx context.Context, action UserAction) error
-}
-```
-
-A nil `Submit` error means the durable save committed and the adapter may acknowledge the source. `core.IsInvalid(err)` means reject. `core.IsTemporary(err)` means retry later. Other non-nil errors should be treated as temporary.
-
-`PublishSources` and `PublishAckSources` replace that adapter's list in one transaction. Empty names are rejected. Duplicates are skipped. A failed publish emits `klaxoffCore.sourceUpdateFailure` or `klaxoffCore.ackSourceUpdateFailure` at `warning` and returns the error. Adapters may publish during `Prepare` or later while running.
-
-## Optional user actions
-
-```go
-type UserActionAdapter interface {
-    FormatAction(ctx context.Context, req ActionFormatRequest) (string, error)
-}
-
-type ActionFormatRequest struct {
-    Kind      string
-    Token     string
-    AckSource string
-    CaseID    int64
-    Adapter   string
-    Target    string
-}
-
-type UserAction struct {
-    Kind  string
-    Token string
-    Actor string
-}
-```
-
-`Kind` is `ack` or `resolve` (`influent.ActionKindAck`, `influent.ActionKindResolve`). `FormatAction` runs at delivery time. An empty formatted string is dropped. Core still sends the alert if formatting fails.
-
-`UserAction` is a type alias of `core.UserAction`. `ActionFormatRequest` and `UserActionAdapter` are aliases of the core types.
+An ack kind formats action links at delivery time and submits user acks and resolves to core. `Kind` is `ack` or `resolve`. An empty formatted string is dropped. Core still sends the alert if formatting fails.
 
 ## Notice
 
@@ -149,7 +58,7 @@ Optional: `severitydecrease` (default false; input-only, not delivered), `data.t
 
 `subject` is the source-chosen correlation key. Matching uses `source` + `subject`.
 
-`klaxoff.ack` and `klaxoff.userresolve` are not `Submit` types. They are written to the input log when `SubmitAction` succeeds.
+`klaxoff.ack` and `klaxoff.userresolve` are not notice submit types. They are written to the input log when a user action succeeds.
 
 ## Typed errors
 
@@ -160,9 +69,7 @@ Optional: `severitydecrease` (default false; input-only, not delivered), `data.t
 | `core.ErrInvalidActionToken` | Token missing, unknown, expired, or kind mismatch. `core.IsInvalidActionToken` |
 | `core.ErrCaseAlreadyClosed` | Token named a case that is no longer open. `core.IsCaseAlreadyClosed` |
 
-`SubmitAction` also returns `InvalidError` when `Kind` is not `ack` or `resolve`.
-
-## Core behavior adapters rely on
+## Core behavior kinds rely on
 
 - Unflagged repeats can only raise severity. A lower or equal unflagged repeat writes only the input log.
 - `severitydecrease` lowers a case only when the notify severity is actually lower.

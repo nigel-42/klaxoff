@@ -1,3 +1,5 @@
+Superseded in part by [docs/planning/adapterKinds.md](adapterKinds.md). Kind listeners replaced the adapter supervisor named below. Log pruning itself is unchanged.
+
 # Log pruning
 
 This document records decisions agreed so far for step 11, log pruning (issue #21). Agreed decisions are listed first. Open questions are listed separately. Nothing here should be read as a decision beyond what has been agreed.

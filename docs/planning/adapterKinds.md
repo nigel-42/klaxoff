@@ -64,7 +64,7 @@ Token protection stays as today. Routes:
 
 Topic/level config accepts `kind/name` references and returns both id and `kind/name`.
 
-`/influent/{name}/` and `/effluent/{name}/` are removed. `GET /core/adapters` and adapter restart routes are replaced by kind status and the Restart action.
+Kind listener routes stay on the kind. The admin API no longer mounts those listener routes. `GET /core/adapters` and adapter restart routes are replaced by kind status and the Restart action.
 
 ### Reconciler
 

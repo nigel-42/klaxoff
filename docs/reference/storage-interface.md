@@ -196,14 +196,13 @@ Required tables and columns:
 | `level_ack_sources` | `topic`, `severity`, `level`, `adapter`, `name` |
 | `level_targets` | `topic`, `severity`, `level`, `adapter`, `target`, `repeat_seconds`, `resolution_notice`, `consolidation_quantity`, `consolidation_period_seconds` |
 | `mute_rules` | `topic`, `severity`, `level`, `adapter`, `target`, `position`, `days`, `start_time`, `end_time`, `date`, `from_at`, `until_at` |
-| `targets` | `adapter`, `name`, `consolidation_quantity`, `consolidation_period_seconds`, `dead` |
+| `targets` | `id`, `kind`, `name`, `enabled`, `created_at`, `updated_at`, `settings_version`, `settings`, `secrets`, `consolidation_quantity`, `consolidation_period_seconds`, `dead` |
 | `case_acks` | `case_id`, `adapter`, `target`, `acked_at` |
 | `held_messages` | `id`, `case_id`, `adapter`, `target`, `window_ends_at`, `held_at`, `resolution_notice`, `notice_id`, `source`, `subject`, `topic`, `severity`, `time`, `received_at`, `title`, `body`, `kind`, `digest` |
-| `sources` | `adapter`, `name` |
-| `ack_sources` | `adapter`, `name` |
+| `sources` | `id`, `kind`, `name`, `enabled`, `created_at`, `updated_at`, `settings_version`, `settings`, `secrets` |
+| `ack_sources` | `id`, `kind`, `name`, `enabled`, `created_at`, `updated_at`, `settings_version`, `settings`, `secrets` |
+| `kind_settings` | `kind`, `settings_version`, `settings`, `secrets` |
 | `action_tokens` | `token_hash`, `salt`, `case_id`, `adapter`, `target`, `action_kind`, `created_at` |
-| `influent_adapter_config` | `name`, `settings`, `blob_version` |
-| `effluent_adapter_config` | `name`, `settings`, `blob_version` |
 | `settings` | `key`, `value` |
 | `input_log` | `id`, `received_at`, `payload` |
 | `output_log` | `id`, `recorded_at`, `case_id`, `target`, `escalation_level`, `result`, `receipt` |
