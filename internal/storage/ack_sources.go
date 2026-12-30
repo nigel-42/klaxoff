@@ -8,7 +8,7 @@ import (
 
 // ListAckSources returns the published influent ack sources for one adapter.
 func (s *Store) ListAckSources(adapter string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT name FROM ack_sources WHERE adapter = ? ORDER BY name`, adapter)
+	rows, err := s.db.Query(`SELECT name FROM ack_sources WHERE kind = ? ORDER BY name`, adapter)
 	if err != nil {
 		return nil, fmt.Errorf("list ack sources: %w", err)
 	}
@@ -33,7 +33,7 @@ func (s *Store) ListAckSources(adapter string) ([]string, error) {
 
 // ListAllAckSources returns every published influent ack source, qualified by adapter.
 func (s *Store) ListAllAckSources() ([]AckSource, error) {
-	rows, err := s.db.Query(`SELECT adapter, name FROM ack_sources ORDER BY adapter, name`)
+	rows, err := s.db.Query(`SELECT kind, name FROM ack_sources ORDER BY kind, name`)
 	if err != nil {
 		return nil, fmt.Errorf("list all ack sources: %w", err)
 	}
@@ -71,10 +71,8 @@ func (s *Store) PublishAckSources(ctx context.Context, adapter string, ackSource
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.Exec(`DELETE FROM ack_sources WHERE adapter = ?`, adapter); err != nil {
-		return fmt.Errorf("publish ack sources: %w", err)
-	}
 	seen := map[string]struct{}{}
+	now := nowStamp()
 	for _, name := range ackSources {
 		if name == "" {
 			return fmt.Errorf("publish ack sources: ack source name is required")
@@ -83,7 +81,40 @@ func (s *Store) PublishAckSources(ctx context.Context, adapter string, ackSource
 			continue
 		}
 		seen[name] = struct{}{}
-		if _, err := tx.Exec(`INSERT INTO ack_sources (adapter, name) VALUES (?, ?)`, adapter, name); err != nil {
+		if _, err := tx.Exec(`
+			INSERT INTO ack_sources (kind, name, enabled, created_at, updated_at, settings_version, settings, secrets)
+			VALUES (?, ?, 1, ?, ?, 1, '{}', '{}')
+			ON CONFLICT(kind, name) DO NOTHING
+		`, adapter, name, now, now); err != nil {
+			return fmt.Errorf("publish ack sources: %w", err)
+		}
+	}
+	rows, err := tx.Query(`SELECT id, name FROM ack_sources WHERE kind = ?`, adapter)
+	if err != nil {
+		return fmt.Errorf("publish ack sources: %w", err)
+	}
+	type existing struct {
+		id   int64
+		name string
+	}
+	var current []existing
+	for rows.Next() {
+		var item existing
+		if err := rows.Scan(&item.id, &item.name); err != nil {
+			rows.Close()
+			return fmt.Errorf("publish ack sources: %w", err)
+		}
+		current = append(current, item)
+	}
+	rows.Close()
+	for _, item := range current {
+		if _, keep := seen[item.name]; keep {
+			continue
+		}
+		if _, err := tx.Exec(`DELETE FROM level_ack_sources WHERE ack_source_id = ?`, item.id); err != nil {
+			return fmt.Errorf("publish ack sources: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM ack_sources WHERE id = ?`, item.id); err != nil {
 			return fmt.Errorf("publish ack sources: %w", err)
 		}
 	}
@@ -96,7 +127,7 @@ func (s *Store) PublishAckSources(ctx context.Context, adapter string, ackSource
 // AckSourcePublished reports whether an adapter has published the named ack source.
 func (s *Store) AckSourcePublished(adapter, name string) (bool, error) {
 	var found string
-	err := s.db.QueryRow(`SELECT name FROM ack_sources WHERE adapter = ? AND name = ?`, adapter, name).Scan(&found)
+	err := s.db.QueryRow(`SELECT name FROM ack_sources WHERE kind = ? AND name = ?`, adapter, name).Scan(&found)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}

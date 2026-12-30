@@ -6,90 +6,45 @@ import (
 	"strconv"
 )
 
-// GetInfluentAdapterConfig returns an influent adapter's settings blob and version.
 func (s *Store) GetInfluentAdapterConfig(name string) (*AdapterConfig, error) {
-	return getAdapterConfig(s.db, "influent_adapter_config", name)
+	return s.legacyKindBlob(name)
 }
-
-// SaveInfluentAdapterConfig saves an influent adapter settings blob and version.
-// The caller is responsible for plugin validation before this save.
-func (s *Store) SaveInfluentAdapterConfig(cfg AdapterConfig) error {
-	return saveAdapterConfig(s.db, "influent_adapter_config", cfg)
-}
-
-// GetEffluentAdapterConfig returns an effluent adapter's settings blob and version.
-func (s *Store) GetEffluentAdapterConfig(name string) (*AdapterConfig, error) {
-	return getAdapterConfig(s.db, "effluent_adapter_config", name)
-}
-
-// SaveEffluentAdapterConfig saves an effluent adapter settings blob and version.
-// The caller is responsible for plugin validation before this save.
-func (s *Store) SaveEffluentAdapterConfig(cfg AdapterConfig) error {
-	return saveAdapterConfig(s.db, "effluent_adapter_config", cfg)
-}
-
-// ListInfluentAdapterConfig returns configured influent adapters.
+func (s *Store) SaveInfluentAdapterConfig(cfg AdapterConfig) error { return s.saveLegacyKindBlob(cfg) }
 func (s *Store) ListInfluentAdapterConfig() ([]AdapterConfig, error) {
-	return listAdapterConfig(s.db, "influent_adapter_config")
+	return s.listLegacyKindBlobs()
 }
-
-// ListEffluentAdapterConfig returns configured effluent adapters.
+func (s *Store) GetEffluentAdapterConfig(name string) (*AdapterConfig, error) {
+	return s.legacyKindBlob(name)
+}
+func (s *Store) SaveEffluentAdapterConfig(cfg AdapterConfig) error { return s.saveLegacyKindBlob(cfg) }
 func (s *Store) ListEffluentAdapterConfig() ([]AdapterConfig, error) {
-	return listAdapterConfig(s.db, "effluent_adapter_config")
+	return s.listLegacyKindBlobs()
 }
 
-func listAdapterConfig(db *sql.DB, table string) ([]AdapterConfig, error) {
-	rows, err := db.Query(`SELECT name, settings, blob_version FROM ` + table + ` ORDER BY name`)
-	if err != nil {
-		return nil, fmt.Errorf("list adapter config: %w", err)
+func (s *Store) legacyKindBlob(name string) (*AdapterConfig, error) {
+	got, err := s.GetKindSettings(name)
+	if err != nil || got == nil {
+		return nil, err
 	}
-	defer rows.Close()
+	return &AdapterConfig{Name: name, Settings: got.Settings, BlobVersion: got.SettingsVersion}, nil
+}
 
-	var out []AdapterConfig
-	for rows.Next() {
-		var cfg AdapterConfig
-		if err := rows.Scan(&cfg.Name, &cfg.Settings, &cfg.BlobVersion); err != nil {
-			return nil, fmt.Errorf("list adapter config: %w", err)
-		}
-		out = append(out, cfg)
+func (s *Store) saveLegacyKindBlob(cfg AdapterConfig) error {
+	return s.SaveKindSettings(KindSettings{Kind: cfg.Name, SettingsVersion: cfg.BlobVersion, Settings: cfg.Settings, Secrets: "{}"})
+}
+
+func (s *Store) listLegacyKindBlobs() ([]AdapterConfig, error) {
+	items, err := s.ListKindSettings()
+	if err != nil {
+		return nil, err
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("list adapter config: %w", err)
-	}
-	if out == nil {
-		out = []AdapterConfig{}
+	out := make([]AdapterConfig, 0, len(items))
+	for _, item := range items {
+		out = append(out, AdapterConfig{Name: item.Kind, Settings: item.Settings, BlobVersion: item.SettingsVersion})
 	}
 	return out, nil
 }
 
-func getAdapterConfig(db *sql.DB, table, name string) (*AdapterConfig, error) {
-	var cfg AdapterConfig
-	err := db.QueryRow(`SELECT name, settings, blob_version FROM `+table+` WHERE name = ?`, name).
-		Scan(&cfg.Name, &cfg.Settings, &cfg.BlobVersion)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get adapter config %s: %w", name, err)
-	}
-	return &cfg, nil
-}
-
-func saveAdapterConfig(db *sql.DB, table string, cfg AdapterConfig) error {
-	if cfg.Name == "" {
-		return fmt.Errorf("save adapter config: name is required")
-	}
-	_, err := db.Exec(`
-		INSERT INTO `+table+` (name, settings, blob_version) VALUES (?, ?, ?)
-		ON CONFLICT(name) DO UPDATE SET settings = excluded.settings, blob_version = excluded.blob_version
-	`, cfg.Name, cfg.Settings, cfg.BlobVersion)
-	if err != nil {
-		return fmt.Errorf("save adapter config %s: %w", cfg.Name, err)
-	}
-	return nil
-}
-
-// GetTimezone reads the stored server time zone. An unset value returns UTC.
 func (s *Store) GetTimezone() (string, error) {
 	value, ok, err := s.setting(settingTimezone)
 	if err != nil {

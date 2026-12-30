@@ -7,7 +7,7 @@ import (
 
 // ListSources returns the published influent sources for one adapter.
 func (s *Store) ListSources(adapter string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT name FROM sources WHERE adapter = ? ORDER BY name`, adapter)
+	rows, err := s.db.Query(`SELECT name FROM sources WHERE kind = ? ORDER BY name`, adapter)
 	if err != nil {
 		return nil, fmt.Errorf("list sources: %w", err)
 	}
@@ -32,7 +32,7 @@ func (s *Store) ListSources(adapter string) ([]string, error) {
 
 // ListAllSources returns every published influent source, qualified by adapter.
 func (s *Store) ListAllSources() ([]Source, error) {
-	rows, err := s.db.Query(`SELECT adapter, name FROM sources ORDER BY adapter, name`)
+	rows, err := s.db.Query(`SELECT kind, name FROM sources ORDER BY kind, name`)
 	if err != nil {
 		return nil, fmt.Errorf("list all sources: %w", err)
 	}
@@ -70,10 +70,8 @@ func (s *Store) PublishSources(ctx context.Context, adapter string, sources []st
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.Exec(`DELETE FROM sources WHERE adapter = ?`, adapter); err != nil {
-		return fmt.Errorf("publish sources: %w", err)
-	}
 	seen := map[string]struct{}{}
+	now := nowStamp()
 	for _, name := range sources {
 		if name == "" {
 			return fmt.Errorf("publish sources: source name is required")
@@ -82,7 +80,33 @@ func (s *Store) PublishSources(ctx context.Context, adapter string, sources []st
 			continue
 		}
 		seen[name] = struct{}{}
-		if _, err := tx.Exec(`INSERT INTO sources (adapter, name) VALUES (?, ?)`, adapter, name); err != nil {
+		if _, err := tx.Exec(`
+			INSERT INTO sources (kind, name, enabled, created_at, updated_at, settings_version, settings, secrets)
+			VALUES (?, ?, 1, ?, ?, 1, '{}', '{}')
+			ON CONFLICT(kind, name) DO NOTHING
+		`, adapter, name, now, now); err != nil {
+			return fmt.Errorf("publish sources: %w", err)
+		}
+	}
+	rows, err := tx.Query(`SELECT name FROM sources WHERE kind = ?`, adapter)
+	if err != nil {
+		return fmt.Errorf("publish sources: %w", err)
+	}
+	var current []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return fmt.Errorf("publish sources: %w", err)
+		}
+		current = append(current, name)
+	}
+	rows.Close()
+	for _, name := range current {
+		if _, keep := seen[name]; keep {
+			continue
+		}
+		if _, err := tx.Exec(`DELETE FROM sources WHERE kind = ? AND name = ?`, adapter, name); err != nil {
 			return fmt.Errorf("publish sources: %w", err)
 		}
 	}
@@ -109,7 +133,7 @@ func (s *Store) PublishTargets(ctx context.Context, adapter string, targets []st
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rows, err := tx.Query(`SELECT name FROM targets WHERE adapter = ?`, adapter)
+	rows, err := tx.Query(`SELECT name FROM targets WHERE kind = ?`, adapter)
 	if err != nil {
 		return fmt.Errorf("publish targets: %w", err)
 	}
@@ -152,7 +176,13 @@ func (s *Store) PublishTargets(ctx context.Context, adapter string, targets []st
 		if _, err := tx.Exec(`DELETE FROM action_tokens WHERE adapter = ? AND target = ?`, adapter, name); err != nil {
 			return fmt.Errorf("publish targets: %w", err)
 		}
-		if _, err := tx.Exec(`DELETE FROM targets WHERE adapter = ? AND name = ?`, adapter, name); err != nil {
+		if _, err := tx.Exec(`DELETE FROM mute_rules WHERE target_id IN (SELECT id FROM targets WHERE kind = ? AND name = ?)`, adapter, name); err != nil {
+			return fmt.Errorf("publish targets: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM level_targets WHERE target_id IN (SELECT id FROM targets WHERE kind = ? AND name = ?)`, adapter, name); err != nil {
+			return fmt.Errorf("publish targets: %w", err)
+		}
+		if _, err := tx.Exec(`DELETE FROM targets WHERE kind = ? AND name = ?`, adapter, name); err != nil {
 			return fmt.Errorf("publish targets: %w", err)
 		}
 	}
@@ -162,9 +192,9 @@ func (s *Store) PublishTargets(ctx context.Context, adapter string, targets []st
 			continue
 		}
 		if _, err := tx.Exec(`
-			INSERT INTO targets (adapter, name, consolidation_quantity, consolidation_period_seconds, dead)
-			VALUES (?, ?, NULL, NULL, 0)
-		`, adapter, name); err != nil {
+			INSERT INTO targets (kind, name, enabled, created_at, updated_at, settings_version, settings, secrets, consolidation_quantity, consolidation_period_seconds, dead)
+			VALUES (?, ?, 1, ?, ?, 1, '{}', '{}', NULL, NULL, 0)
+		`, adapter, name, nowStamp(), nowStamp()); err != nil {
 			return fmt.Errorf("publish targets: %w", err)
 		}
 	}

@@ -266,20 +266,28 @@ func insertRoutingRule(tx *sql.Tx, rule RoutingRule) error {
 				continue
 			}
 			seenAck[key] = struct{}{}
+			ackRow, err := ensureKindRowTx(tx, RowTableAckSources, adapter, name)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`
-				INSERT INTO level_ack_sources (topic, severity, level, adapter, name)
-				VALUES (?, ?, ?, ?, ?)
-			`, rule.Topic, rule.Severity, level.Level, adapter, name); err != nil {
+				INSERT INTO level_ack_sources (topic, severity, level, ack_source_id)
+				VALUES (?, ?, ?, ?)
+			`, rule.Topic, rule.Severity, level.Level, ackRow); err != nil {
 				return err
 			}
 		}
 		for _, target := range level.Targets {
+			targetID, err := ensureKindRowTx(tx, RowTableTargets, target.Adapter, target.Target)
+			if err != nil {
+				return err
+			}
 			if _, err := tx.Exec(`
 				INSERT INTO level_targets (
-					topic, severity, level, adapter, target, repeat_seconds,
+					topic, severity, level, target_id, repeat_seconds,
 					resolution_notice, consolidation_quantity, consolidation_period_seconds
-				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			`, rule.Topic, rule.Severity, level.Level, target.Adapter, target.Target,
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			`, rule.Topic, rule.Severity, level.Level, targetID,
 				nullableInt(target.RepeatSeconds), boolToInt(target.ResolutionNotice),
 				nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds)); err != nil {
 				return err
@@ -295,10 +303,10 @@ func insertRoutingRule(tx *sql.Tx, rule RoutingRule) error {
 				}
 				if _, err := tx.Exec(`
 					INSERT INTO mute_rules (
-						topic, severity, level, adapter, target, position,
+						topic, severity, level, target_id, position,
 						days, start_time, end_time, date, from_at, until_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				`, rule.Topic, rule.Severity, level.Level, target.Adapter, target.Target, position,
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				`, rule.Topic, rule.Severity, level.Level, targetID, position,
 					days, nullIfEmpty(mute.StartTime), nullIfEmpty(mute.EndTime), nullIfEmpty(mute.Date),
 					nullIfEmpty(mute.FromAt), nullIfEmpty(mute.UntilAt)); err != nil {
 					return err
@@ -410,11 +418,12 @@ func (s *Store) loadLevels(topic, severity string) ([]EscalationLevel, error) {
 
 func (s *Store) loadLevelTargets(topic, severity string, level int) ([]LevelTarget, error) {
 	rows, err := s.db.Query(`
-		SELECT adapter, target, repeat_seconds, resolution_notice,
-		       consolidation_quantity, consolidation_period_seconds
-		FROM level_targets
-		WHERE topic = ? AND severity = ? AND level = ?
-		ORDER BY adapter, target
+		SELECT t.kind, t.name, lt.repeat_seconds, lt.resolution_notice,
+		       lt.consolidation_quantity, lt.consolidation_period_seconds
+		FROM level_targets lt
+		JOIN targets t ON t.id = lt.target_id
+		WHERE lt.topic = ? AND lt.severity = ? AND lt.level = ?
+		ORDER BY t.kind, t.name
 	`, topic, severity, level)
 	if err != nil {
 		return nil, err
@@ -456,7 +465,9 @@ func (s *Store) ListMuteRules(topic, severity string, level int, adapter, target
 	rows, err := s.db.Query(`
 		SELECT position, days, start_time, end_time, date, from_at, until_at
 		FROM mute_rules
-		WHERE topic = ? AND severity = ? AND level = ? AND adapter = ? AND target = ?
+		WHERE topic = ? AND severity = ? AND level = ? AND target_id = (
+			SELECT id FROM targets WHERE kind = ? AND name = ?
+		)
 		ORDER BY position
 	`, topic, severity, level, adapter, target)
 	if err != nil {
@@ -496,9 +507,10 @@ func (s *Store) ListMuteRules(topic, severity string, level int, adapter, target
 
 func (s *Store) loadLevelAckSources(topic, severity string, level int) ([]string, error) {
 	rows, err := s.db.Query(`
-		SELECT adapter, name FROM level_ack_sources
-		WHERE topic = ? AND severity = ? AND level = ?
-		ORDER BY adapter, name
+		SELECT a.kind, a.name FROM level_ack_sources las
+		JOIN ack_sources a ON a.id = las.ack_source_id
+		WHERE las.topic = ? AND las.severity = ? AND las.level = ?
+		ORDER BY a.kind, a.name
 	`, topic, severity, level)
 	if err != nil {
 		return nil, err
@@ -520,6 +532,26 @@ func (s *Store) loadLevelAckSources(topic, severity string, level int) ([]string
 		out = []string{}
 	}
 	return out, nil
+}
+
+func ensureKindRowTx(tx *sql.Tx, table, kindName, name string) (int64, error) {
+	var id int64
+	err := tx.QueryRow(`SELECT id FROM `+table+` WHERE kind = ? AND name = ?`, kindName, name).Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if err != sql.ErrNoRows {
+		return 0, err
+	}
+	now := nowStamp()
+	res, err := tx.Exec(`
+		INSERT INTO `+table+` (kind, name, enabled, created_at, updated_at, settings_version, settings, secrets)
+		VALUES (?, ?, 1, ?, ?, 1, '{}', '{}')
+	`, kindName, name, now, now)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
 }
 
 func splitQualifiedName(value string) (string, string, bool) {

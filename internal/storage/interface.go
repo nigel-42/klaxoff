@@ -101,6 +101,7 @@ type Storage interface {
 	ListActionTokens() ([]ActionToken, error)
 	DeleteActionTokensForCase(caseID int64) error
 	DeleteActionTokensForTarget(adapter, target string) error
+	DeleteAllActionTokens() error
 	PruneExpiredActionTokens(now time.Time) error
 
 	AddHeldMessage(msg HeldMessage) (*HeldMessage, error)
@@ -117,6 +118,18 @@ type Storage interface {
 	GetEffluentAdapterConfig(name string) (*AdapterConfig, error)
 	SaveEffluentAdapterConfig(cfg AdapterConfig) error
 	ListEffluentAdapterConfig() ([]AdapterConfig, error)
+
+	GetKindSettings(kind string) (*KindSettings, error)
+	SaveKindSettings(item KindSettings) error
+	ListKindSettings() ([]KindSettings, error)
+	CreateKindRow(table string, row KindRow) (*KindRow, error)
+	GetKindRow(table string, id int64) (*KindRow, error)
+	GetKindRowByName(table, kind, name string) (*KindRow, error)
+	ListKindRows(table, kind string) ([]KindRow, error)
+	SaveKindRow(table string, row KindRow) error
+	DeleteKindRow(table string, id int64) error
+	KindRowReferences(table string, id int64) ([]RowReference, error)
+	EnsureKindRow(table, kind, name string) (*KindRow, error)
 
 	GetTimezone() (string, error)
 	SetTimezone(timezone string) error
@@ -272,8 +285,10 @@ type MuteRule struct {
 
 // Target is one published effluent target, keyed by adapter and name.
 type Target struct {
+	ID                         int64
 	Adapter                    string
 	Name                       string
+	Enabled                    bool
 	ConsolidationQuantity      *int
 	ConsolidationPeriodSeconds *int
 	Dead                       bool

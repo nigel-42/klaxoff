@@ -130,17 +130,18 @@ func (s *Store) DeleteRoutingRule(topic, severity string) error {
 func (s *Store) GetTarget(adapter, name string) (*Target, error) {
 	var target Target
 	var quantity, period sql.NullInt64
-	var dead int
+	var dead, enabled int
 	err := s.db.QueryRow(`
-		SELECT adapter, name, consolidation_quantity, consolidation_period_seconds, dead
-		FROM targets WHERE adapter = ? AND name = ?
-	`, adapter, name).Scan(&target.Adapter, &target.Name, &quantity, &period, &dead)
+		SELECT id, kind, name, enabled, consolidation_quantity, consolidation_period_seconds, dead
+		FROM targets WHERE kind = ? AND name = ?
+	`, adapter, name).Scan(&target.ID, &target.Adapter, &target.Name, &enabled, &quantity, &period, &dead)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("get target: %w", err)
 	}
+	target.Enabled = enabled != 0
 	target.ConsolidationQuantity = intPtr(quantity)
 	target.ConsolidationPeriodSeconds = intPtr(period)
 	target.Dead = dead != 0
@@ -150,8 +151,8 @@ func (s *Store) GetTarget(adapter, name string) (*Target, error) {
 // ListTargets returns every published target.
 func (s *Store) ListTargets() ([]Target, error) {
 	rows, err := s.db.Query(`
-		SELECT adapter, name, consolidation_quantity, consolidation_period_seconds, dead
-		FROM targets ORDER BY adapter, name
+		SELECT id, kind, name, enabled, consolidation_quantity, consolidation_period_seconds, dead
+		FROM targets ORDER BY kind, name
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("list targets: %w", err)
@@ -162,10 +163,11 @@ func (s *Store) ListTargets() ([]Target, error) {
 	for rows.Next() {
 		var item Target
 		var quantity, period sql.NullInt64
-		var dead int
-		if err := rows.Scan(&item.Adapter, &item.Name, &quantity, &period, &dead); err != nil {
+		var dead, enabled int
+		if err := rows.Scan(&item.ID, &item.Adapter, &item.Name, &enabled, &quantity, &period, &dead); err != nil {
 			return nil, fmt.Errorf("list targets: %w", err)
 		}
+		item.Enabled = enabled != 0
 		item.ConsolidationQuantity = intPtr(quantity)
 		item.ConsolidationPeriodSeconds = intPtr(period)
 		item.Dead = dead != 0
@@ -185,7 +187,7 @@ func (s *Store) SaveTarget(target Target) error {
 	res, err := s.db.Exec(`
 		UPDATE targets
 		SET consolidation_quantity = ?, consolidation_period_seconds = ?
-		WHERE adapter = ? AND name = ?
+		WHERE kind = ? AND name = ?
 	`, nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds), target.Adapter, target.Name)
 	if err != nil {
 		return fmt.Errorf("save target: %w", err)
@@ -205,34 +207,44 @@ func (s *Store) CreateTarget(target Target) (*Target, error) {
 	if target.Adapter == "" || target.Name == "" {
 		return nil, fmt.Errorf("create target: adapter and name are required")
 	}
-	if _, err := s.db.Exec(`
-		INSERT INTO targets (adapter, name, consolidation_quantity, consolidation_period_seconds, dead)
-		VALUES (?, ?, ?, ?, ?)
-	`, target.Adapter, target.Name, nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds), boolToInt(target.Dead)); err != nil {
+	if existing, err := s.GetTarget(target.Adapter, target.Name); err != nil {
+		return nil, err
+	} else if existing != nil {
+		return existing, nil
+	}
+	now := nowStamp()
+	enabled := 1
+	res, err := s.db.Exec(`
+		INSERT INTO targets (kind, name, enabled, created_at, updated_at, settings_version, settings, secrets, consolidation_quantity, consolidation_period_seconds, dead)
+		VALUES (?, ?, ?, ?, ?, 1, '{}', '{}', ?, ?, ?)
+	`, target.Adapter, target.Name, enabled, now, now, nullableInt(target.ConsolidationQuantity), nullableInt(target.ConsolidationPeriodSeconds), boolToInt(target.Dead))
+	if err != nil {
 		return nil, fmt.Errorf("create target: %w", err)
 	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("create target: %w", err)
+	}
+	target.ID = id
+	target.Enabled = enabled != 0
 	return &target, nil
 }
 
 // DeleteTarget removes one published target.
 func (s *Store) DeleteTarget(adapter, name string) error {
-	res, err := s.db.Exec(`DELETE FROM targets WHERE adapter = ? AND name = ?`, adapter, name)
+	got, err := s.GetTarget(adapter, name)
 	if err != nil {
-		return fmt.Errorf("delete target: %w", err)
+		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("delete target: %w", err)
-	}
-	if n == 0 {
+	if got == nil {
 		return fmt.Errorf("delete target: %s/%s not found", adapter, name)
 	}
-	return nil
+	return s.DeleteKindRow(RowTableTargets, got.ID)
 }
 
 // MarkTargetDead stores that a target is dead so the state survives a restart.
 func (s *Store) MarkTargetDead(adapter, name string) error {
-	res, err := s.db.Exec(`UPDATE targets SET dead = 1 WHERE adapter = ? AND name = ?`, adapter, name)
+	res, err := s.db.Exec(`UPDATE targets SET dead = 1 WHERE kind = ? AND name = ?`, adapter, name)
 	if err != nil {
 		return fmt.Errorf("mark target dead: %w", err)
 	}
@@ -248,7 +260,7 @@ func (s *Store) MarkTargetDead(adapter, name string) error {
 
 // RestartTarget clears a target's dead state.
 func (s *Store) RestartTarget(adapter, name string) error {
-	res, err := s.db.Exec(`UPDATE targets SET dead = 0 WHERE adapter = ? AND name = ?`, adapter, name)
+	res, err := s.db.Exec(`UPDATE targets SET dead = 0 WHERE kind = ? AND name = ?`, adapter, name)
 	if err != nil {
 		return fmt.Errorf("restart target: %w", err)
 	}

@@ -148,6 +148,14 @@ func (s *Store) DeleteActionTokensForCase(caseID int64) error {
 }
 
 // DeleteActionTokensForTarget removes every token for one effluent target.
+// DeleteAllActionTokens removes every stored action token.
+func (s *Store) DeleteAllActionTokens() error {
+	if _, err := s.db.Exec(`DELETE FROM action_tokens`); err != nil {
+		return fmt.Errorf("delete action tokens: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) DeleteActionTokensForTarget(adapter, target string) error {
 	if _, err := s.db.Exec(`DELETE FROM action_tokens WHERE adapter = ? AND target = ?`, adapter, target); err != nil {
 		return fmt.Errorf("delete action tokens for target: %w", err)
