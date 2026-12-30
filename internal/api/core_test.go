@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	_ "github.com/nigel-42/klaxoff/internal/kinds/discord"
 	_ "github.com/nigel-42/klaxoff/internal/kinds/http"
 	_ "github.com/nigel-42/klaxoff/internal/kinds/httpack"
 	_ "github.com/nigel-42/klaxoff/internal/kinds/ntfy"

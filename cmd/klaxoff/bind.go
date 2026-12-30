@@ -6,6 +6,7 @@ import (
 	"github.com/nigel-42/klaxoff/internal/configsvc"
 	"github.com/nigel-42/klaxoff/internal/core"
 	"github.com/nigel-42/klaxoff/internal/kind"
+	"github.com/nigel-42/klaxoff/internal/kinds/discord"
 	httpkind "github.com/nigel-42/klaxoff/internal/kinds/http"
 	"github.com/nigel-42/klaxoff/internal/kinds/httpack"
 	"github.com/nigel-42/klaxoff/internal/kinds/ntfy"
@@ -35,6 +36,9 @@ func bindKinds(store storage.Storage, svc *configsvc.Service, handler *core.Hand
 		case *ntfy.Kind:
 			item.BindStore(store)
 			handler.SetEffluentAdapter("ntfy", shared.KindAdapter{Kind: item, Lookup: lookup("ntfy")})
+		case *discord.Kind:
+			item.BindStore(store)
+			handler.SetEffluentAdapter("discord", shared.KindAdapter{Kind: item, Lookup: lookup("discord")})
 		case *httpkind.Kind:
 			item.Bind(store, func() []kind.Row { return rowsOf(svc, "http", false) })
 		case *httpack.Kind:
