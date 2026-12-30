@@ -37,6 +37,10 @@ Adapter opaque blobs use the same order: YAML map, then `KLAXOFF_*_CONFIG_*` / `
 
 `setup_topics` is YAML-only. There is no environment variable or flag for it.
 
+## Kind seeding
+
+The config file may include `kinds`, `targets`, `sources`, and `ack_sources`. Missing rows and kind settings are created on launch and never overwritten. `${ENV_VAR}` expands only inside `secrets` blocks.
+
 ## Required settings
 
 After all layers resolve, launch fails unless both lists are non-empty:

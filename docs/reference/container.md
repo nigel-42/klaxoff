@@ -56,7 +56,7 @@ These values are image defaults. They do not change the binary defaults used out
 
 Other `KLAXOFF_*` variables keep the meanings in [server-cli-and-config.md](server-cli-and-config.md). Example configs omit settings that already have defaults.
 
-A missing config file is not an error, but launch still requires `influent_plugins` and `effluent_plugins`. Mount a YAML file at `/etc/klaxoff/klaxoff.yaml`, or set those plugin lists in the environment.
+A missing config file is not an error. Mount a YAML file at `/etc/klaxoff/klaxoff.yaml`. Kind rows and settings are seeded from `kinds`, `targets`, `sources`, and `ack_sources`. Environment variables cover core settings only.
 
 ## Volumes
 
