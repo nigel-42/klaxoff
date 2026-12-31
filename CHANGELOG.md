@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/nigel-42/klaxoff/compare/v0.3.0...v0.3.1) (2026-12-31)
+
+
+### Features
+
+* release binaries, multi-arch images, and current toolchains ([#186](https://github.com/nigel-42/klaxoff/issues/186)) ([b472972](https://github.com/nigel-42/klaxoff/commit/b47297293513ed4b008f8570bfe973817ba00c7a))
+
 ## [0.3.0](https://github.com/nigel-42/klaxoff/compare/v0.2.1...v0.3.0) (2026-12-31)
 
 
