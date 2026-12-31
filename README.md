@@ -15,7 +15,7 @@ docker build --target test .
 make build
 ```
 
-`make build` computes the local version on the host with `scripts/version.sh` and passes `VERSION`, `COMMIT`, and `BUILD_TIME` into the image build, then writes `./bin/klaxoff`. The `test` target runs `CGO_ENABLED=0 go test ./...`. A local Go 1.27 install can still run `make local-build`, `CGO_ENABLED=0 go build ./...`, and `go test ./...` directly. An unstamped `go build` reports a `dev` version.
+`make build` computes the local version on the host with `scripts/version.sh` and passes `VERSION`, `COMMIT`, and `BUILD_TIME` into the image build, then writes `./bin/klaxoff`. The `test` target runs `CGO_ENABLED=0 go test ./...`. A local Go 1.27.5 install can still run `make local-build`, `CGO_ENABLED=0 go build ./...`, and `go test ./...` directly. An unstamped `go build` reports a `dev` version.
 
 ## License
 

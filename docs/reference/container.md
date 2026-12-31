@@ -7,7 +7,7 @@ Klaxoff publishes a multi-arch runtime image. Launch knobs remain in [server-cli
 | Item | Value |
 | --- | --- |
 | Registry | `ghcr.io/nigel-42/klaxoff` |
-| Base | `gcr.io/distroless/static-debian12:nonroot` |
+| Base | `gcr.io/distroless/static-debian13:nonroot` |
 | User | distroless nonroot (`65532`) |
 | Platforms | `linux/amd64`, `linux/arm64` |
 | Entrypoint | `/klaxoff` |

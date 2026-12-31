@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS src
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS src
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -27,11 +27,11 @@ RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH:-$(go env GOARCH)} \
 FROM scratch AS build
 COPY --from=compile /out/klaxoff /klaxoff
 
-FROM debian:bookworm-slim AS runtime-dirs
+FROM debian:trixie-slim AS runtime-dirs
 RUN mkdir -p /data /etc/klaxoff \
     && chown 65532:65532 /data /etc/klaxoff
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=runtime-dirs --chown=65532:65532 /data /data
 COPY --from=runtime-dirs --chown=65532:65532 /etc/klaxoff /etc/klaxoff
 COPY --from=compile /out/klaxoff /klaxoff
