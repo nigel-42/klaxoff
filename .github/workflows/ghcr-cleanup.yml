@@ -1,0 +1,31 @@
+name: ghcr-cleanup
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Log deletions without deleting
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete old untagged images and sha tags
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          owner: nigel-42
+          package: klaxoff
+          delete-untagged: true
+          delete-tags: sha-*
+          exclude-tags: main,latest,*.*.*,*.*
+          older-than: 30 days
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+          validate: true
