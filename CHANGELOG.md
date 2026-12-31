@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/nigel-42/klaxoff/compare/v0.2.0...v0.2.1) (2026-12-30)
+
+
+### Features
+
+* Discord webhook and SMTP email effluent kinds ([#175](https://github.com/nigel-42/klaxoff/issues/175)) ([623f7a9](https://github.com/nigel-42/klaxoff/commit/623f7a939c22225b8993335637c2d71410abe77b))
+
 ## [0.2.0](https://github.com/nigel-42/klaxoff/compare/v0.1.0...v0.2.0) (2026-12-30)
 
 
