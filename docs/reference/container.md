@@ -7,9 +7,9 @@ Klaxoff publishes a multi-arch runtime image. Launch knobs remain in [server-cli
 | Item | Value |
 | --- | --- |
 | Registry | `ghcr.io/nigel-42/klaxoff` |
-| Base | `gcr.io/distroless/static-debian12:nonroot` |
+| Base | `gcr.io/distroless/static-debian13:nonroot` |
 | User | distroless nonroot (`65532`) |
-| Platforms | `linux/amd64`, `linux/arm64` |
+| Platforms | `linux/amd64`, `linux/arm64`, `linux/arm/v7`, `linux/ppc64le`, `linux/s390x`, `linux/riscv64` |
 | Entrypoint | `/klaxoff` |
 
 The runtime image has no shell, `wget`, or `curl`. Health checks use `klaxoff healthcheck`.
@@ -20,10 +20,10 @@ Packages stay private. Pulling requires a GHCR login.
 
 | Event | Tags |
 | --- | --- |
-| Push to `main` | `main`, `sha-<short>` |
+| Push to `main` | `main`, `latest`, `sha-<short>` |
 | Git tag `v1.2.3` or a release-please release | `1.2.3`, `1.2` |
 
-There is no `latest` tag before Klaxoff 1.0. Pull requests build the image and do not push.
+`latest` tracks the newest `main` build. Pull requests build the image and do not push. `linux/386` and `linux/arm/v6` are not published because the distroless base image does not provide them.
 
 The binary inside the image reports a version string:
 
