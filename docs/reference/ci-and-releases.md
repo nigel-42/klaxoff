@@ -9,6 +9,9 @@ Operator reference for GitHub Actions, image tags, version strings, and cutting 
 | `container` | `.github/workflows/container.yml` | Pull request; push to `main`; push of a `v*` tag; `workflow_call` from `release-please` | Test job: `docker build --target test .` (`CGO_ENABLED=0 go test ./...`) once on the runner. Image job: native cross-compile for `linux/amd64`, `linux/arm64`, `linux/arm/v7`, `linux/ppc64le`, `linux/s390x`, and `linux/riscv64`, with the buildx GitHub Actions cache. Push only when the event is not a pull request |
 | `release-please` | `.github/workflows/release-please.yml` | Push to `main` | Opens or updates the standing release PR. When that PR is merged and a release is created, calls `container` with the new `vX.Y.Z` tag and runs GoReleaser to attach binaries to that release |
 | `ghcr-cleanup` | `.github/workflows/ghcr-cleanup.yml` | Weekly schedule; `workflow_dispatch` | Deletes untagged GHCR versions and `sha-` tags older than 30 days. Keeps `main`, `latest`, and semver tags |
+| `codeql` | `.github/workflows/codeql.yml` | Push to `main`; pull request; weekly | CodeQL analysis for Go, uploaded to code scanning |
+| `scorecard` | `.github/workflows/scorecard.yml` | Push to `main`; weekly | OpenSSF Scorecard with published results and SARIF upload |
+| `govulncheck` | `.github/workflows/govulncheck.yml` | Push; pull request; weekly | `govulncheck ./...` |
 
 There is no separate test-only workflow. Tests on pull requests and `main` run as the `test` job of `container`.
 
@@ -52,6 +55,14 @@ It deletes untagged versions and `sha-` tags older than 30 days. It keeps `main`
 To rerun cleanup, open the `ghcr-cleanup` workflow and choose Run workflow. Leave `dry-run` off to delete, or turn it on to log the deletions only.
 
 To rerun an image build, re-run the `container` workflow for that commit, or push to `main` again. To rebuild release images and binaries, re-run the `release-please` workflow jobs for the release commit.
+
+## Security scanning
+
+CodeQL scans Go on pushes to `main`, on pull requests, and weekly. Scorecard runs on pushes to `main` and weekly, publishes results, and uploads SARIF to code scanning. `govulncheck ./...` runs on pushes, pull requests, and weekly. Dependabot opens weekly update pull requests for Go modules, GitHub Actions, and the Dockerfile.
+
+These workflows use least-privilege `permissions`. CodeQL and Scorecard can write security events. Scorecard also requests an OIDC token so it can publish results. The other scan jobs only read repository contents.
+
+To rerun a scan, open the workflow and choose Re-run jobs, or push to `main`.
 
 ## Image tags and baked versions
 
