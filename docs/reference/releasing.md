@@ -6,8 +6,8 @@ Klaxoff versions follow SemVer and are cut by release-please. The operator table
 
 1. Land conventional-commit squash titles on `main`.
 2. The `release-please` workflow opens or updates a standing release PR.
-3. Merging that PR tags `vX.Y.Z`, creates the GitHub release, and starts the reusable container workflow.
-4. The container workflow builds and pushes `ghcr.io/nigel-42/klaxoff:X.Y.Z` and `:X.Y`.
+3. Merging that PR tags `vX.Y.Z`, creates the GitHub release, and starts the reusable container workflow and GoReleaser.
+4. The container workflow builds and pushes `ghcr.io/nigel-42/klaxoff:X.Y.Z` and `:X.Y`. GoReleaser attaches the release archives and `checksums.txt`.
 
 Tags created with `GITHUB_TOKEN` do not trigger the `container` workflow's `push: tags` trigger. The release workflow therefore calls the container workflow itself after a release is created.
 

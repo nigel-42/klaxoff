@@ -1,6 +1,6 @@
 # Klaxoff: alerts and notifications
 
-[![container](https://github.com/nigel-42/klaxoff/actions/workflows/container.yml/badge.svg?branch=main)](https://github.com/nigel-42/klaxoff/actions/workflows/container.yml) [![release-please](https://github.com/nigel-42/klaxoff/actions/workflows/release-please.yml/badge.svg?branch=main)](https://github.com/nigel-42/klaxoff/actions/workflows/release-please.yml)
+[![container](https://github.com/nigel-42/klaxoff/actions/workflows/container.yml/badge.svg?branch=main)](https://github.com/nigel-42/klaxoff/actions/workflows/container.yml) [![release-please](https://github.com/nigel-42/klaxoff/actions/workflows/release-please.yml/badge.svg?branch=main)](https://github.com/nigel-42/klaxoff/actions/workflows/release-please.yml) [![release](https://img.shields.io/github/v/release/nigel-42/klaxoff)](https://github.com/nigel-42/klaxoff/releases) [![license](https://img.shields.io/github/license/nigel-42/klaxoff)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/nigel-42/klaxoff)](https://go.dev/) [![Go Report Card](https://goreportcard.com/badge/github.com/nigel-42/klaxoff)](https://goreportcard.com/report/github.com/nigel-42/klaxoff) [![pkg.go.dev](https://pkg.go.dev/badge/github.com/nigel-42/klaxoff.svg)](https://pkg.go.dev/github.com/nigel-42/klaxoff)
 
 Klaxoff is a core routing service for alerts and notifications.
 
